@@ -1,4 +1,7 @@
-import { BrowserWindow, shell, WebContentsView } from 'electron'
+import { app, BrowserWindow, shell, WebContentsView } from 'electron'
+import { spawn } from 'node:child_process'
+import { mkdirSync, readdirSync, statSync, unlinkSync } from 'node:fs'
+import { join } from 'node:path'
 import type {
   WorkspaceFindInput,
   WorkspaceFindRequest,
@@ -14,6 +17,108 @@ import { prepareInstanceView } from './webview/cookie-import'
 import { buildOpenViewPlan, type SessionCookie } from './webview/open-view-plan'
 import { isAllowedInstanceNavigation, openExternalSafely } from './window-host-policy'
 import { toWorkspaceHotkey } from './workspace-hotkey'
+import {
+  createRendererHealth,
+  type RendererHealthEvent,
+  type RendererHealthTarget
+} from './shell/renderer-health'
+
+/** 挂起样本保留数量；样本可能较大，只保留最近若干份。 */
+const HANG_SAMPLE_KEEP = 20
+
+/** 清理超量的挂起样本；失败不影响本次采样。 */
+function pruneHangSamples(dir: string): void {
+  try {
+    const files = readdirSync(dir)
+      .filter((name) => /^hang-.*\.txt$/.test(name))
+      .map((name) => ({ name, at: statSync(join(dir, name)).mtimeMs }))
+      .sort((a, b) => b.at - a.at)
+    for (const file of files.slice(HANG_SAMPLE_KEEP)) unlinkSync(join(dir, file.name))
+  } catch {
+    // 样本清理失败不能影响页面本身。
+  }
+}
+
+/**
+ * 抓取一次挂起进程的线程样本。
+ * 只在 macOS 可用；文件名含时间与 PID，写入 `<userData>/logs`，不包含页面内容。
+ */
+function captureHangSample(pid: number, instanceId: string): void {
+  if (process.platform !== 'darwin') {
+    console.warn(`[workspace-health] sample-skipped platform=${process.platform} pid=${pid}`)
+    return
+  }
+  try {
+    const dir = join(app.getPath('userData'), 'logs')
+    mkdirSync(dir, { recursive: true })
+    pruneHangSamples(dir)
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+    const file = join(dir, `hang-${stamp}-${pid}.txt`)
+    const child = spawn('sample', [String(pid), '5', '10', '-file', file], {
+      stdio: 'ignore',
+      detached: true
+    })
+    child.unref()
+    console.warn(`[workspace-health] sample-started instance=${instanceId} pid=${pid} file=${file}`)
+  } catch (error) {
+    console.error('[workspace-health] 挂起样本启动失败：', error)
+  }
+}
+
+/** 进程 CPU/内存快照；指标不可用时只返回 PID。 */
+function describeProcess(pid: number | null): string {
+  if (pid === null) return 'pid=unknown'
+  try {
+    const metric = app.getAppMetrics().find((item) => item.pid === pid)
+    if (!metric) return `pid=${pid}`
+    const cpu = metric.cpu.percentCPUUsage
+    const memoryMB = Math.round(metric.memory.workingSetSize / 1024)
+    return `pid=${pid} cpu=${Number.isFinite(cpu) ? cpu.toFixed(1) : 'unknown'}% mem=${memoryMB}MB`
+  } catch {
+    return `pid=${pid}`
+  }
+}
+
+/** 把 Electron WebContents 适配成健康监测的最小接口。 */
+function toHealthTarget(webContents: Electron.WebContents): RendererHealthTarget {
+  const listen = (
+    event: RendererHealthEvent,
+    listener: (...args: unknown[]) => void,
+    remove: boolean
+  ): void => {
+    if (event === 'render-process-gone') {
+      const typed = listener as (
+        event: Electron.Event,
+        details: Electron.RenderProcessGoneDetails
+      ) => void
+      if (remove) webContents.removeListener(event, typed)
+      else webContents.on(event, typed)
+      return
+    }
+    const typed = listener as () => void
+    if (event === 'unresponsive') {
+      if (remove) webContents.removeListener('unresponsive', typed)
+      else webContents.on('unresponsive', typed)
+      return
+    }
+    if (remove) webContents.removeListener('responsive', typed)
+    else webContents.on('responsive', typed)
+  }
+
+  return {
+    probe: () => webContents.executeJavaScript('0'),
+    isDestroyed: () => webContents.isDestroyed(),
+    processId: () => {
+      try {
+        return webContents.getOSProcessId()
+      } catch {
+        return null
+      }
+    },
+    on: (event, listener) => listen(event, listener, false),
+    off: (event, listener) => listen(event, listener, true)
+  }
+}
 
 export interface WorkspaceView {
   loadURL(url: string): Promise<void>
@@ -104,6 +209,12 @@ export function createWorkspaceHost(
   let findRequestId: number | null = null
   /** 面板是否处于查找态；查询被清空后仍为 true，使工作区持焦时的 Escape 仍能关面板。 */
   let findSessionActive = false
+  const health = createRendererHealth({
+    log: (line) => console.info(`[workspace-health] ${line}`),
+    warn: (line) => console.warn(`[workspace-health] ${line}`),
+    describeProcess,
+    captureSample: captureHangSample
+  })
 
   function touch(entry: Entry): void {
     useSequence += 1
@@ -231,6 +342,8 @@ export function createWorkspaceHost(
     installInstanceDownloadPolicy(webContents.session, {
       language: () => (workspaceLocale().toLowerCase().startsWith('zh') ? 'zh' : 'en')
     })
+    // 页面的无响应事件与心跳由同一处监测：只有当前可见视图参与探针。
+    health.register(entry.instanceId, toHealthTarget(webContents))
   }
 
   function prepare(instanceId: string, url: string): WorkspaceView {
@@ -281,6 +394,8 @@ export function createWorkspaceHost(
       candidate.view.setVisible(false)
       candidate.visible = false
     }
+    // 新目标是 prepare 之后才按边界显示；在此之前不跑心跳。
+    health.clearTarget()
     entry.view.setBounds({ x: 0, y: 0, width: 0, height: 0 })
     activeId = instanceId
     trimCache()
@@ -339,6 +454,7 @@ export function createWorkspaceHost(
       entry.view.setVisible(false)
       entry.visible = false
     }
+    health.clearTarget()
     activeId = null
     // 隐藏不会让 macOS 撤下该视图的键盘焦点;不交还的话按键继续落到不可见的
     // 工作区,宿主渲染层(浮层 Escape、Tab 圈闭)收不到任何输入。
@@ -360,6 +476,7 @@ export function createWorkspaceHost(
   function close(instanceId: string): void {
     const entry = entries.get(instanceId)
     if (!entry) return
+    health.unregister(instanceId)
     if (entry.instanceId === activeId) stopFindIn(entry)
     const win = getHubWindow()
     if (win && !win.isDestroyed()) win.contentView.removeChildView(entry.view)
@@ -442,6 +559,7 @@ export function createWorkspaceHost(
     // 只在「隐藏 → 显示」时接管焦点：后续每次布局变化都抢焦点会打断用户正在进行的输入。
     const becameVisible = visible && !active.visible
     active.visible = visible
+    health.setVisible(active.instanceId, visible)
     if (becameVisible) focusEntry(active, 'setBounds:becameVisible')
     return true
   }

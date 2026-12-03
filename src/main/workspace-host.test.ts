@@ -9,6 +9,8 @@ vi.mock('electron', () => {
     focus = vi.fn()
     isDestroyed = vi.fn(() => false)
     getURL = vi.fn(() => '')
+    executeJavaScript = vi.fn(async () => 0)
+    getOSProcessId = vi.fn(() => 4242)
     getUserAgent = vi.fn(() => 'DSH Hub Test Agent')
     setUserAgent = vi.fn()
     reload = vi.fn()
@@ -24,6 +26,9 @@ vi.mock('electron', () => {
     }
     on = vi.fn((event: string, listener: (...args: unknown[]) => void) => {
       this.handlers.set(event, listener)
+    })
+    removeListener = vi.fn((event: string) => {
+      this.handlers.delete(event)
     })
     close = vi.fn()
   }
@@ -60,6 +65,8 @@ interface TestView {
     focus: ReturnType<typeof vi.fn>
     isDestroyed: ReturnType<typeof vi.fn>
     getURL: ReturnType<typeof vi.fn>
+    executeJavaScript: ReturnType<typeof vi.fn>
+    getOSProcessId: ReturnType<typeof vi.fn>
     getUserAgent: ReturnType<typeof vi.fn>
     setUserAgent: ReturnType<typeof vi.fn>
     reload: ReturnType<typeof vi.fn>
@@ -71,6 +78,7 @@ interface TestView {
       setPermissionRequestHandler: ReturnType<typeof vi.fn>
       setPermissionCheckHandler: ReturnType<typeof vi.fn>
       on: ReturnType<typeof vi.fn>
+      removeListener: ReturnType<typeof vi.fn>
       cookies: { set: ReturnType<typeof vi.fn> }
     }
     close: ReturnType<typeof vi.fn>
@@ -211,6 +219,16 @@ describe('createWorkspaceHost', () => {
 
     void view.loadURL('http://127.0.0.1:3080/?token=abc')
     expect(created?.webContents.loadURL).toHaveBeenCalledWith('http://127.0.0.1:3080/?token=abc')
+  })
+
+  it('subscribes the guest view to renderer health monitoring', () => {
+    const host = createWorkspaceHost(() => hubWindow() as never)
+    host.prepare('12121212-1212-4212-8212-121212121212', 'http://127.0.0.1:3080/')
+    const wc = fakeViews()[0]?.webContents
+
+    expect(wc?.handlers.has('unresponsive')).toBe(true)
+    expect(wc?.handlers.has('responsive')).toBe(true)
+    expect(wc?.handlers.has('render-process-gone')).toBe(true)
   })
 
   it('弹窗 URL 走外跳白名单:危险协议不触达系统,外部 http(s) 才交给系统浏览器', () => {

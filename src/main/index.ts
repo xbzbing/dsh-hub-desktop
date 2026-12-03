@@ -70,6 +70,7 @@ import { createVaultControl } from './create-vault'
 import { auditWrite, createAudit } from './create-audit'
 import { installTopLevelFailureLoggers } from './shell/top-level-failure'
 import { installMainLogging } from './shell/main-log'
+import { formatChildProcessGone } from './shell/renderer-health'
 
 installTopLevelFailureLoggers({
   log: (line) => console.error(line),
@@ -123,6 +124,14 @@ const mainLog = installMainLogging({ dir: join(app.getPath('userData'), 'logs') 
 void mainLog
   .prune()
   .catch((error: unknown) => console.error('[main] 主进程日志归档清理失败：', error))
+
+// 渲染、GPU、Utility 子进程的退出都经此记录；渲染进程另有
+// `render-process-gone` 明细，两者按各自的粒度保留排查线索。
+app.on('child-process-gone', (_event, details) => {
+  // 正常退出（例如缓存视图被回收）不是故障，避免把关闭操作记成异常。
+  if (details.reason === 'clean-exit') return
+  console.error(`[workspace-health] ${formatChildProcessGone(details)}`)
+})
 
 /**
  * E2E 隐藏窗口模式（`DSH_HUB_E2E_HIDDEN=1`）：测试仍启动真实应用，但窗口不显示、
