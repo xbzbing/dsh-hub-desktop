@@ -501,6 +501,17 @@ h3,
   padding-bottom: 0;
   margin-bottom: 0;
 }
+.instance-restart-setting {
+  gap: 4px;
+}
+.instance-restart-setting > label {
+  line-height: 1;
+}
+.instance-restart-setting .info-tip-btn {
+  width: 18px;
+  height: 19px;
+  padding: 0;
+}
 /* 可折叠小节：标题行整体是按钮，箭头靠右；折叠后标题与状态徽标仍可见。 */
 .section-head {
   padding-bottom: 10px;

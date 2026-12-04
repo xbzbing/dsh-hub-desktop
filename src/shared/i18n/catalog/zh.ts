@@ -338,8 +338,9 @@ export const ZH_MESSAGES = {
   'detail.connection': '连接方式',
   'detail.instanceManagement': '实例管理',
   'detail.autoStartLabel': '应用启动时自动拉起',
-  'detail.autoRestartLabel': '进程意外退出时自动重启',
-  'detail.autoRestartHint': '按 1s、2s、4s… 退避（上限 30s）；手动停止会取消待执行的重启。',
+  'detail.autoRestartLabel': '意外退出时重启',
+  'detail.autoRestartHint':
+    '进程意外退出后自动重启，按 1s、2s、4s… 退避（上限 30s）；手动停止会取消待执行的重启。',
   'detail.instanceSettingsSaveFailed': '保存实例设置失败',
   'detail.loopback': '本机回环',
   'detail.tunnelEncrypted': '加密隧道',

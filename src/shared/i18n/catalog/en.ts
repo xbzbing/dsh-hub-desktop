@@ -361,9 +361,9 @@ export const EN_MESSAGES = {
   'detail.connection': 'Transport',
   'detail.instanceManagement': 'Instance management',
   'detail.autoStartLabel': 'Start automatically with the app',
-  'detail.autoRestartLabel': 'Restart automatically after an unexpected exit',
+  'detail.autoRestartLabel': 'Restart on unexpected exit',
   'detail.autoRestartHint':
-    'Retries with 1s, 2s, 4s… backoff (capped at 30s). Stopping the instance manually cancels pending restarts.',
+    'Automatically restarts the process after an unexpected exit with 1s, 2s, 4s… backoff (capped at 30s). Stopping the instance manually cancels pending restarts.',
   'detail.instanceSettingsSaveFailed': 'Failed to save instance settings',
   'detail.loopback': 'local loopback',
   'detail.tunnelEncrypted': 'encrypted tunnel',
