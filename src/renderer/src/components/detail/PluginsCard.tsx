@@ -260,9 +260,6 @@ export default function PluginsCard(props: { t: Translator; instanceId: string }
     localMutationPending
   )
   const activeOperations = operations.filter(isActivePluginOperation)
-  const operationHistory = operations.filter(
-    (operation) => isActivePluginOperation(operation) || operation.phase === 'error'
-  )
   const previousActiveOperations = useRef(new Set<string>())
   useEffect(() => {
     const active = new Set(
@@ -742,7 +739,7 @@ export default function PluginsCard(props: { t: Translator; instanceId: string }
           {t('detail.plugin.operation.queryFailed', { msg: operationError })}
         </p>
       )}
-      {operationHistory.map((operation) => (
+      {activeOperations.map((operation) => (
         <PluginOperationPanel
           key={operation.operationId}
           t={t}

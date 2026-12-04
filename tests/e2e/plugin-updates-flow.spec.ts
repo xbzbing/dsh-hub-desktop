@@ -12,6 +12,7 @@ import {
   type PluginFixture
 } from './plugins-fixture'
 import { E2E_TIMEOUT } from './timeouts'
+import { seedPluginWrappers } from './plugin-wrapper-fixture'
 
 const DATA_DIR = e2eDataDir('e2e-plugin-updates-flow')
 const ENV = {
@@ -78,9 +79,11 @@ async function selectVersion(version: string): Promise<void> {
   })
 }
 
-test('plugin rows highlight only the hovered or keyboard-operated row without shifting controls', async () => {
+test('plugin headers highlight on hover without tinting expanded details or shifting controls', async () => {
   const row = win.getByTestId('plugin-row-demo-plugin')
   const otherRow = win.getByTestId('plugin-row-other-plugin')
+  const head = row.locator('.plugin-row-head')
+  const otherHead = otherRow.locator('.plugin-row-head')
   const expand = win.getByTestId('plugin-expand-demo-plugin')
   const toggle = win.getByTestId('plugin-toggle-demo-plugin')
   const lock = win.getByTestId('plugin-version-lock-demo-plugin')
@@ -101,6 +104,9 @@ test('plugin rows highlight only the hovered or keyboard-operated row without sh
   await toggle.click()
   await expect(toggle).toHaveAttribute('aria-checked', 'false')
   await expect(row).toHaveClass(/plugin-row--disabled/)
+  await expand.click()
+  const detail = win.getByTestId('plugin-detail-demo-plugin')
+  await expect(detail).toBeVisible()
   const mutations = await readMutations(fixture.mutationLog)
   for (const theme of ['light', 'dark'] as const) {
     await win.emulateMedia({ colorScheme: theme })
@@ -113,14 +119,19 @@ test('plugin rows highlight only the hovered or keyboard-operated row without sh
       const baseline = await lockGeometry()
       for (const trigger of [expand, toggle, lock, win.getByTestId('plugin-remove-demo-plugin')]) {
         await trigger.hover()
-        await expect(row).toHaveCSS('background-color', highlight)
+        await expect(head).toHaveCSS('background-color', highlight)
+        await expect(row).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+        await expect(detail).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
         await expect(otherRow).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+        await expect(otherHead).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
         expect(await lockGeometry()).toEqual(baseline)
       }
       await expect(lock.locator('..').getByRole('tooltip')).toHaveCSS('opacity', '0')
       await win.getByTestId('plugin-toggle-other-plugin').hover()
       await expect(row).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
-      await expect(otherRow).toHaveCSS('background-color', highlight)
+      await expect(head).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+      await expect(otherHead).toHaveCSS('background-color', highlight)
+      await expect(otherRow).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
       await search.hover()
       await expand.focus()
       await win.keyboard.press('Tab')
@@ -141,12 +152,15 @@ test('plugin rows highlight only the hovered or keyboard-operated row without sh
       await search.focus()
       await search.hover()
       await expect(row).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+      await detail.hover()
+      await expect(head).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+      await expect(row).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+      await expect(detail).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+      await win.getByTestId('plugins-card').screenshot({
+        path: test.info().outputPath(`expanded-detail-hover-${theme}-${width}.png`)
+      })
     }
   }
-  await expand.click()
-  await expect(expand).toHaveAttribute('aria-expanded', 'true')
-  await row.hover({ position: { x: 12, y: (await row.boundingBox())!.height - 8 } })
-  await expect(row).toHaveCSS('background-color', 'rgb(23, 58, 93)')
   expect(await readMutations(fixture.mutationLog)).toEqual(mutations)
   await expect(toggle).toHaveAttribute('aria-checked', 'false')
 })
@@ -432,7 +446,7 @@ test('background preparation keeps disabled version controls neutral and explain
   expect(await readMutations(fixture.mutationLog)).toEqual([])
 })
 
-test('failed installation rolls back the original version without enabling a disabled plugin', async () => {
+test('failed upgrades and installs retain error feedback without accumulating list history', async () => {
   await app.close()
   const launched = await launchPluginApp(DATA_DIR, { ...ENV, DSH_E2E_PLUGIN_FAIL_VERSION: '1.2.0' })
   app = launched.app
@@ -448,6 +462,13 @@ test('failed installation rolls back the original version without enabling a dis
   await expect(win.getByTestId('upgrade-confirm-error')).toContainText('已恢复旧版本', {
     timeout: E2E_TIMEOUT.operation
   })
+  const upgradeDialog = win.getByTestId('upgrade-confirm-dialog')
+  await expect(upgradeDialog.getByTestId('plugin-operation-panel')).toContainText('请核对结果')
+  await expect(win.locator('.toast.t-err').last()).toContainText('已恢复旧版本')
+  const listPanels = win
+    .getByTestId('plugins-card')
+    .locator(':scope > [data-testid="plugin-operation-panel"]')
+  await expect(listPanels).toHaveCount(0)
   const mutations = await readMutations(fixture.mutationLog)
   expect(mutations.map((item) => item.cmd)).toEqual(['remove', 'add', 'add'])
   expect(mutations.at(-1)?.args[0]).toBe('demo-plugin@1.0.0')
@@ -456,14 +477,44 @@ test('failed installation rolls back the original version without enabling a dis
   ) as { dependencies: Record<string, string>; dsh: { profile: { bundles: string[] } } }
   expect(profile.dependencies['demo-plugin']).toBe('1.0.0')
   expect(profile.dsh.profile.bundles).not.toContain('demo-plugin')
+  await win.getByTestId('upgrade-confirm-cancel').click()
+  await expect(upgradeDialog).toBeHidden()
+  await expect(win.getByTestId('plugin-check-demo-plugin')).toBeEnabled()
+  await win.getByTestId('plugins-install-btn').click()
+  const installDialog = win.getByTestId('install-plugin-dialog')
+  await win.getByTestId('install-plugin-input').fill('demo-plugin@1.2.0')
+  await win.getByTestId('install-plugin-submit').click()
+  await expect(win.getByTestId('install-confirm-version')).toContainText('1.2.0', {
+    timeout: E2E_TIMEOUT.operation
+  })
+  await win.getByTestId('install-confirm-enable-after').uncheck()
+  await win.getByTestId('install-plugin-submit').click()
+  await expect(win.getByTestId('install-plugin-error')).toContainText('已恢复旧版本', {
+    timeout: E2E_TIMEOUT.operation
+  })
+  await expect(installDialog.getByTestId('plugin-operation-panel')).toContainText('请核对结果')
+  await expect(listPanels).toHaveCount(0)
+  await win.getByTestId('install-plugin-cancel').click()
+  await expect(installDialog).toBeHidden()
+  await expect(win.getByTestId('plugins-install-btn')).toBeEnabled()
+  await win.reload()
+  await openDetail(win)
+  await expect(win.getByTestId('plugin-row-demo-plugin')).toContainText('1.0.0')
+  await expect(listPanels).toHaveCount(0)
+  const operations = await win.evaluate((id) => window.dshHub.plugin.operations(id), instanceId)
+  expect(operations.ok).toBe(true)
+  if (!operations.ok) throw new Error('Operation history is required for verification')
+  expect(operations.value.filter((operation) => operation.phase === 'error')).toHaveLength(2)
 })
 
-async function startFixtureRuntime(): Promise<{ pid: number; port: number }> {
+async function startFixtureRuntime(
+  launcher: 'dush' | 'duush' | null = null
+): Promise<{ pid: number; port: number }> {
   const beforeStart = await win.evaluate((id) => window.dshHub.instances.get(id), instanceId)
   expect(beforeStart.ok).toBe(true)
   if (!beforeStart.ok || beforeStart.value?.transport !== 'local')
     throw new Error('Missing isolated local fixture instance')
-  expect(beforeStart.value.launcher).toBeNull()
+  expect(beforeStart.value.launcher).toBe(launcher)
   expect(beforeStart.value.runCommand).toBeNull()
   const started = await win.evaluate(
     async (id) =>
@@ -509,7 +560,7 @@ async function startFixtureRuntime(): Promise<{ pid: number; port: number }> {
   expect(afterStart.ok).toBe(true)
   if (!afterStart.ok || afterStart.value?.transport !== 'local')
     throw new Error('Missing started local fixture instance')
-  expect(afterStart.value.launcher).toBeNull()
+  expect(afterStart.value.launcher).toBe(launcher)
   expect(afterStart.value.runCommand).toBe(started.command)
   const events = await runtimeEvents()
   expect(events).toHaveLength(1)
@@ -572,53 +623,85 @@ async function saveLiveRpcEvidence(calls: Awaited<ReturnType<typeof liveRpcCalls
     .attach('official-live-rpc', { path: evidencePath, contentType: 'application/json' })
 }
 
-test('running managed instance updates through official RPC without stop consent and keeps PID, port and status', async () => {
-  await win.getByTestId('plugin-toggle-demo-plugin').click()
-  await expect(win.getByTestId('plugin-toggle-demo-plugin')).toHaveAttribute(
-    'aria-checked',
-    'false'
-  )
-  const before = await startFixtureRuntime()
-  await selectVersion('1.1.0')
-  await win.getByTestId('upgrade-confirm-submit').click()
-  const panel = win.getByTestId('upgrade-confirm-dialog').getByTestId('plugin-operation-panel')
-  await expect(panel).toContainText('运行中的 dsh', { timeout: E2E_TIMEOUT.operation })
-  await expect(panel.locator('strong')).not.toHaveText('停止实例')
-  await expect(win.getByTestId('upgrade-confirm-dialog')).toBeHidden({
-    timeout: E2E_TIMEOUT.operation
+for (const launcher of [null, 'dush', 'duush'] as const) {
+  test(`running ${launcher ?? 'managed'} instance updates through official RPC without stop consent and keeps PID, port and status`, async () => {
+    if (launcher !== null) {
+      await app.close()
+      const launched = await launchPluginApp(DATA_DIR, {
+        ...ENV,
+        ...(await seedPluginWrappers(DATA_DIR))
+      })
+      app = launched.app
+      win = launched.win
+      win.on('pageerror', (error) => rendererErrors.push(error.message))
+      const edited = await win.evaluate(
+        ({ id, launcher }) => window.dshHub.instances.update(id, { launcher }),
+        { id: instanceId, launcher }
+      )
+      expect(edited.ok).toBe(true)
+      await openDetail(win)
+      await expect(win.getByTestId('plugin-row-demo-plugin')).toBeVisible({
+        timeout: E2E_TIMEOUT.operation
+      })
+    }
+    await win.getByTestId('plugin-toggle-demo-plugin').click()
+    await expect(win.getByTestId('plugin-toggle-demo-plugin')).toHaveAttribute(
+      'aria-checked',
+      'false'
+    )
+    const before = await startFixtureRuntime(launcher)
+    if (launcher !== null) {
+      const spawned = JSON.parse(await readFile(join(DATA_DIR, 'wrapper-spawn.json'), 'utf8')) as {
+        entry: string
+        home: string
+        args: string[]
+      }
+      expect(spawned.entry).toBe(join(fixture.entryDir, 'bin.js'))
+      expect(spawned.home).toBe(join(DATA_DIR, 'homes', instanceId))
+      expect(spawned.args).toContain('--profile')
+      expect(spawned.args).toContain('web')
+    }
+    await selectVersion('1.1.0')
+    await win.getByTestId('upgrade-confirm-submit').click()
+    const panel = win.getByTestId('upgrade-confirm-dialog').getByTestId('plugin-operation-panel')
+    await expect(panel).toContainText('运行中的 dsh', { timeout: E2E_TIMEOUT.operation })
+    await expect(panel.locator('strong')).not.toHaveText('停止实例')
+    await expect(win.getByTestId('upgrade-confirm-dialog')).toBeHidden({
+      timeout: E2E_TIMEOUT.operation
+    })
+    await expect(win.getByTestId('plugin-row-demo-plugin')).toContainText('1.1.0')
+    await expect(win.getByTestId('plugin-toggle-demo-plugin')).toHaveAttribute(
+      'aria-checked',
+      'false'
+    )
+    await expect(win.getByTestId('plugin-restart-prompt')).toHaveCount(0)
+    await assertRuntimeUnchanged(before)
+    const calls = await liveRpcCalls()
+    expect(calls.map((call) => call.method)).toEqual(['listBundles', 'updateBundle', 'listBundles'])
+    const update = calls.find((call) => call.method === 'updateBundle')!
+    expect(update.args).toMatchObject({
+      name: 'demo-plugin',
+      version: '1.1.0',
+      options: { registry: 'https://registry.npmmirror.com', requestId: expect.any(String) }
+    })
+    expect(update.result).toMatchObject({
+      from: '1.0.0',
+      to: '1.1.0',
+      step: 'install',
+      result: { application: 'applied', enabled: false }
+    })
+    await saveLiveRpcEvidence(calls)
+    await win
+      .getByTestId('plugins-card')
+      .screenshot({ path: test.info().outputPath('running-update-applied.png') })
+    expect((await readMutations(fixture.mutationLog)).map((mutation) => mutation.cmd)).toEqual([
+      'remove',
+      'add'
+    ])
+    const managed = await readFile(join(DATA_DIR, 'plugin-managed.jsonl'), 'utf8')
+    expect(managed).not.toMatch(/"command":"(?:add|remove)"/)
   })
-  await expect(win.getByTestId('plugin-row-demo-plugin')).toContainText('1.1.0')
-  await expect(win.getByTestId('plugin-toggle-demo-plugin')).toHaveAttribute(
-    'aria-checked',
-    'false'
-  )
-  await expect(win.getByTestId('plugin-restart-prompt')).toHaveCount(0)
-  await assertRuntimeUnchanged(before)
-  const calls = await liveRpcCalls()
-  expect(calls.map((call) => call.method)).toEqual(['listBundles', 'updateBundle', 'listBundles'])
-  const update = calls.find((call) => call.method === 'updateBundle')!
-  expect(update.args).toMatchObject({
-    name: 'demo-plugin',
-    version: '1.1.0',
-    options: { registry: 'https://registry.npmmirror.com', requestId: expect.any(String) }
-  })
-  expect(update.result).toMatchObject({
-    from: '1.0.0',
-    to: '1.1.0',
-    step: 'install',
-    result: { application: 'applied', enabled: false }
-  })
-  await saveLiveRpcEvidence(calls)
-  await win
-    .getByTestId('plugins-card')
-    .screenshot({ path: test.info().outputPath('running-update-applied.png') })
-  expect((await readMutations(fixture.mutationLog)).map((mutation) => mutation.cmd)).toEqual([
-    'remove',
-    'add'
-  ])
-  const managed = await readFile(join(DATA_DIR, 'plugin-managed.jsonl'), 'utf8')
-  expect(managed).not.toMatch(/"command":"(?:add|remove)"/)
-})
+}
 
 for (const application of ['applied', 'restart-required'] as const) {
   test(`running new installation needs no stop consent and ${application} never stops the instance`, async () => {
