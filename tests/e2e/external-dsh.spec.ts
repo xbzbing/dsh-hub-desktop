@@ -6,7 +6,7 @@ import { pickOption } from './select'
 import { closeAboutWithEscape, expectAboutClosed, openAboutViaMenu } from './about-menu'
 import { backToOverview } from './overview'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
-import { mkdir, readFile, rm } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { E2E_TIMEOUT } from './timeouts'
 
@@ -15,8 +15,8 @@ import { E2E_TIMEOUT } from './timeouts'
  * - HTTP 实例无需启动即可打开视图
  * - 可探测并接管本机已运行的 dsh web，然后直接开窗
  *
- * 假 dsh web:用 `node -e` 起一个**监听端口的进程**,并让它的命令行包含
- * dsh 的入口与 web profile 参数(探测器按命令行识别,不依赖真实 dsh 安装)。
+ * 假 dsh web：从自有 dsh.js 入口启动监听端口的进程，
+ * profile 参数属于实际入口而不是 Node eval 的附加数据，不依赖真实 dsh 安装。
  * 命令行形态与当前 dsh CLI 一致(`<dsh 入口> --profile web …`),旧形态
  * `dsh web …` 同样被支持 —— 两种形态各起一个进程,验证探测不挑形态。
  */
@@ -86,13 +86,14 @@ test.beforeAll(async () => {
     // HTML 必须显式声明 UTF-8(响应头 + meta):缺省时 Chromium 按非 UTF-8 猜测编码,中文渲染成乱码
     `const server = http.createServer((req, res) => { const page = (body) => { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end('<html><head><meta charset="utf-8"></head>' + body + '</html>') }; if (req.url.startsWith('/login')) { page('<body><h1>本地网关登录</h1></body>'); return } const token = new URL(req.url, 'http://127.0.0.1').searchParams.get('token'); if (!['external-token', 'test-restart-token', 'legacy-token'].includes(token ?? '')) { res.writeHead(302, { location: '/login' }); res.end(); return } page('<body><h1 id="external-dsh">外部 dsh web</h1></body>') }); server.listen(0, '127.0.0.1', () => { console.log('PORT=' + server.address().port); setTimeout(() => {}, 600000) })`
   ].join('\n')
+  const fixtureScript = join(DATA_DIR, 'fake-cli', 'dsh.js')
+  await mkdir(join(DATA_DIR, 'fake-cli'), { recursive: true })
+  await writeFile(fixtureScript, script, 'utf8')
   // 当前 dsh CLI 形态:`<dsh 入口> --profile web …`
   fakeDsh = spawn(
     process.execPath,
     [
-      '-e',
-      script,
-      '/tmp/fake-dsh/dsh',
+      fixtureScript,
       '--patch',
       '/tmp/fake-dsh/cordis.dush.patch.yml',
       '--profile',
@@ -119,7 +120,7 @@ test.beforeAll(async () => {
   expect(fakeDshPort).toBeGreaterThan(0)
 
   // 旧命令行形态:`<dsh 入口> web …`。与新形态并存,验证探测器两种形态都认。
-  fakeDshLegacy = spawn(process.execPath, ['-e', script, '/tmp/fake-dsh/dsh', 'web', '--no-open'], {
+  fakeDshLegacy = spawn(process.execPath, [fixtureScript, 'web', '--no-open'], {
     stdio: ['ignore', 'pipe', 'ignore'],
     detached: false
   })

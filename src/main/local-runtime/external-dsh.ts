@@ -29,6 +29,7 @@ import {
   type ProcessEntry
 } from './process-table'
 import { selectDshWebProcesses, type ExternalDshWeb } from './dsh-processes'
+import { dshProfileOf } from './dsh-command'
 import { parseListeningPorts, parseWindowsListeningPorts } from './listening-ports'
 
 export type { ExternalDshWeb } from './dsh-processes'
@@ -78,9 +79,11 @@ export interface ExternalDshScanner {
   scan(): Promise<ExternalDshWeb[]>
 }
 
-export function createExternalDshScanner(
-  options: ExternalDshScannerOptions
-): ExternalDshScanner & { hasUnmanagedWeb(): Promise<boolean> } {
+export function createExternalDshScanner(options: ExternalDshScannerOptions): ExternalDshScanner & {
+  hasUnmanagedWeb(): Promise<boolean>
+  /** 同名 profile 命令是共享空间可能占用证据；不证明 DSH_HOME。查询失败会抛错。 */
+  hasUnmanagedProfile(profile: string): Promise<boolean>
+} {
   const platform = options.platform ?? process.platform
   const hubPid = options.hubPid
   const run =
@@ -111,15 +114,27 @@ export function createExternalDshScanner(
         )
       }))
 
+  async function queryProfileProcessTable(): Promise<ProcessEntry[]> {
+    const queried =
+      platform === 'win32'
+        ? await run('powershell.exe', ['-NoProfile', '-Command', WIN_PROCESS_SCRIPT])
+        : await run('ps', ['-axo', 'pid=,ppid=,command='])
+    const entries = parseProcessTable(queried.stdout)
+    if (queried.code !== 0 || entries.length === 0)
+      throw new Error('The process table could not establish an exclusive shared profile')
+    return entries
+  }
+
   return {
+    async hasUnmanagedProfile(profile): Promise<boolean> {
+      const entries = await queryProfileProcessTable()
+      const owned = collectDescendants(hubPid, entries)
+      return entries.some(
+        (entry) => !owned.has(entry.pid) && dshProfileOf(entry.command) === profile
+      )
+    },
     async hasUnmanagedWeb(): Promise<boolean> {
-      const queried =
-        platform === 'win32'
-          ? await run('powershell.exe', ['-NoProfile', '-Command', WIN_PROCESS_SCRIPT])
-          : await run('ps', ['-axo', 'pid=,ppid=,command='])
-      const entries = parseProcessTable(queried.stdout)
-      if (queried.code !== 0 || entries.length === 0)
-        throw new Error('The process table could not establish an exclusive shared profile')
+      const entries = await queryProfileProcessTable()
       // 共享空间保护不能把查询失败当成无人使用，也不能以尚未监听为由忽略正在启动的外部 Host。
       return selectDshWebProcesses(entries, collectDescendants(hubPid, entries)).length > 0
     },

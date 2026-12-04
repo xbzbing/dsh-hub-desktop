@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { join } from 'node:path'
-import { findDshWebArgs, patchOf, portOf } from './dsh-command'
+import { dshProfileOf, findDshWebArgs, patchOf, portOf } from './dsh-command'
 import { DSH_BIN, DSH_PROFILE_CMD, DSH_WEB_CMD, HOME, PATCH } from './external-dsh.testkit'
 
 /**
@@ -154,5 +154,104 @@ describe('patchOf / portOf(参数解析)', () => {
     expect(portOf('dsh web --port=3080')).toBe(3080)
     expect(portOf('dsh web --port 99999')).toBeNull()
     expect(portOf('dsh web --no-open')).toBeNull()
+  })
+})
+
+describe('dshProfileOf(target profile command evidence)', () => {
+  it('returns the explicit profile and defaults legacy web to web', () => {
+    expect(dshProfileOf(`node ${DSH_BIN} --profile rescue --no-open`)).toBe('rescue')
+    expect(dshProfileOf(`node ${DSH_BIN} --profile=Rescue --no-open`)).toBe('Rescue')
+    expect(dshProfileOf(DSH_WEB_CMD)).toBe('web')
+    expect(dshProfileOf(`node ${DSH_BIN} web --profile other`)).toBe('other')
+    expect(dshProfileOf(`node ${DSH_BIN} web --profile=other`)).toBe('other')
+  })
+
+  it('does not identify plugin management or shell wrappers as profile hosts', () => {
+    expect(dshProfileOf(`node ${DSH_BIN} plugin --profile web list`)).toBeNull()
+    expect(dshProfileOf(`/bin/sh -c '${DSH_BIN} --profile web'`)).toBeNull()
+    expect(dshProfileOf(`powershell.exe -Command '${DSH_BIN} --profile web'`)).toBeNull()
+    expect(dshProfileOf(`cmd.exe /c ${DSH_BIN} --profile web`)).toBeNull()
+  })
+
+  it('supports quoted Windows paths and requires a genuine executable entry', () => {
+    expect(
+      dshProfileOf(
+        '"C:\\Program Files\\nodejs\\node.exe" "C:\\Users\\me\\node_modules\\@deepseek-ai\\dsh\\lib\\bin.js" --profile=other'
+      )
+    ).toBe('other')
+    expect(dshProfileOf(`node /x/not-dsh.js ${DSH_BIN} --profile web`)).toBeNull()
+    expect(dshProfileOf(`node -e 'runSomething()' ${DSH_BIN} --profile web`)).toBeNull()
+    expect(dshProfileOf(`npm exec ${DSH_BIN} --profile web`)).toBeNull()
+  })
+
+  it.each([
+    ['dsh web', 'web'],
+    ['/x/dsh --profile web', 'web'],
+    ['node dsh --profile=custom/profile', 'custom/profile'],
+    ['node --expose-internals --no-warnings /x/dsh.js --profile web', 'web'],
+    ['node --require /x/bootstrap.js /x/dsh --profile other', 'other'],
+    ['node --import=/x/bootstrap.js /x/dsh --profile other', 'other'],
+    ['node -- /x/dsh --profile web', 'web'],
+    ['node /x/dsh rescue --no-open', 'rescue'],
+    ['node /x/dsh --profile="other"', 'other'],
+    ['node /x/dsh --patch plugin --profile web', 'web'],
+    ['node /x/dsh plugin --profile=web add package', null],
+    ['node /x/dush --profile web', null],
+    ['node /x/duush --profile web', null],
+    ['node --require /x/dsh /x/not-dsh.js --profile web', null],
+    ['node --eval=runSomething() /x/dsh --profile web', null],
+    ['node -erunSomething() /x/dsh --profile web', null],
+    ['node -p2 /x/dsh --profile web', null],
+    ['node /x/dsh --version', null],
+    ['node /x/dsh web --profile', null],
+    ['node /x/dsh web --profile=', null],
+    ['node /x/dsh web --profile --port 3080', null],
+    ['python /x/dsh --profile web', null],
+    ['/usr/bin/pgrep -f /x/dsh web', null]
+  ] as const)('extracts only real DSH profile invocation evidence: %s', (command, expected) => {
+    expect(dshProfileOf(command)).toBe(expected)
+  })
+
+  it('does not let a legacy web token override an explicit different profile in the web scanner', () => {
+    expect(findDshWebArgs('node /x/dsh web --profile other')).toBeNull()
+    expect(findDshWebArgs('node /x/dsh web --profile=other')).toBeNull()
+  })
+
+  it('recognizes ps paths with spaces without treating another script argument as the DSH entry', () => {
+    expect(
+      dshProfileOf(
+        'node /Applications/DSH Hub.app/Contents/Resources/node_modules/@deepseek-ai/dsh/lib/bin.js --profile rescue'
+      )
+    ).toBe('rescue')
+    expect(dshProfileOf('node /Users/First Last/.local/bin/dsh --profile rescue')).toBe('rescue')
+    expect(dshProfileOf('node /x/not-dsh.js relative/dsh --profile web')).toBeNull()
+    expect(dshProfileOf('node /x/not-dsh /x/dsh --profile web')).toBeNull()
+  })
+
+  it.each([
+    '/Applications/Electron.app/Contents/MacOS/Electron',
+    '"/Applications/Electron.app/Contents/Frameworks/Electron Helper.app/Contents/MacOS/Electron Helper"',
+    '/Applications/DSH Hub.app/Contents/MacOS/DSH Hub',
+    '/Applications/DSH Hub.app/Contents/Frameworks/DSH Hub Helper.app/Contents/MacOS/DSH Hub Helper',
+    '"C:\\Program Files\\DSH Hub\\DSH Hub.exe"',
+    '"C:\\Development\\electron\\electron.exe"'
+  ])('accepts only the actual DSH script for the known Node-mode carrier %s', (carrier) => {
+    expect(dshProfileOf(`${carrier} --expose-internals /x/dsh --profile rescue`)).toBe('rescue')
+    expect(
+      dshProfileOf(`${carrier} --expose-internals /x/other.js /x/dsh --profile rescue`)
+    ).toBeNull()
+    expect(dshProfileOf(`${carrier} --eval=runSomething() /x/dsh --profile rescue`)).toBeNull()
+    expect(dshProfileOf(`${carrier} -p2 /x/dsh --profile rescue`)).toBeNull()
+    expect(dshProfileOf(`${carrier} /x/dsh plugin --profile rescue list`)).toBeNull()
+  })
+
+  it('does not treat another Electron-based application as a known Node-mode carrier', () => {
+    expect(
+      dshProfileOf('"/Applications/Other App.app/Contents/MacOS/Other App" /x/dsh --profile rescue')
+    ).toBeNull()
+    expect(
+      dshProfileOf('"C:\\Program Files\\Other App\\Other App.exe" /x/dsh --profile rescue')
+    ).toBeNull()
+    expect(dshProfileOf('/bin/sh -c "Electron /x/dsh --profile rescue"')).toBeNull()
   })
 })
