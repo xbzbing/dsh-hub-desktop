@@ -7,6 +7,7 @@ import type { ElectronApplication, Page } from '@playwright/test'
 import { mkdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { inflateSync } from 'node:zlib'
+import { E2E_TIMEOUT } from './timeouts'
 
 /**
  * 解码 PNG(RGBA/8bit)为像素缓冲,只支持 Playwright 截图产出的形态。
@@ -715,7 +716,6 @@ test('向导三选项卡:间距与边框关系正常(截图目验)', async () =>
 
 test('认证链路:按钮状态化 + 密码屏/OTP 屏 + 无 OTP 直连 + pill hover', async () => {
   const { server, port } = await startFakeGateway(true)
-  test.setTimeout(60_000)
   try {
     // 创建 OTP 网关实例(http + auto)
     const created = await win.evaluate(async (p) => {
@@ -881,7 +881,6 @@ test('从已连接的工作区重新登录成功后自动重开工作区', async
   await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', resolveListen))
   const address = server.address()
   const port = typeof address === 'object' && address ? address.port : 0
-  test.setTimeout(60_000)
   try {
     const created = await win.evaluate(async (p) => {
       const r = await window.dshHub.instances.create({
@@ -943,7 +942,6 @@ test('从已连接的工作区重新登录成功后自动重开工作区', async
 
 test('OTP 屏无已存密码时密码输入框持续可见且可提交', async () => {
   const { server, port } = await startFakeOtpGateway()
-  test.setTimeout(60_000)
   try {
     const created = await win.evaluate(async (p) => {
       const r = await window.dshHub.instances.create({
@@ -996,7 +994,6 @@ test('OTP 屏无已存密码时密码输入框持续可见且可提交', async (
 })
 
 test('侧边栏拖拽排序 + 首页表格同步', async () => {
-  test.setTimeout(60_000)
   // 创建三个实例
   const ids: string[] = []
   for (const name of ['排序实例 C', '排序实例 A', '排序实例 B']) {
@@ -1078,7 +1075,6 @@ test('侧边栏拖拽排序 + 首页表格同步', async () => {
 })
 
 test('收起侧栏时原生工作区跟随扩大（DOM 与原生边界一致）', async () => {
-  test.setTimeout(60_000)
   const server = createServer((_req, res) => {
     res.writeHead(200, { 'content-type': 'text/html' })
     res.end('<!doctype html><title>workspace</title><p>bounds probe</p>')
@@ -1188,7 +1184,9 @@ test('收起侧栏时原生工作区跟随扩大（DOM 与原生边界一致）'
     await win.waitForTimeout(400)
     expect((await contentRect())?.left, '断开后收起：内容区左缘应到 64').toBe(64)
     await win.getByTestId('open-view-btn').click()
-    await expect(win.getByTestId('workspace-back-btn')).toBeVisible({ timeout: 20_000 })
+    await expect(win.getByTestId('workspace-back-btn')).toBeVisible({
+      timeout: E2E_TIMEOUT.operation
+    })
     await win.waitForTimeout(600)
     const reopened = { dom: await contentRect(), native: await nativeBounds() }
     console.log('[bounds-diag reopened]', JSON.stringify(reopened))

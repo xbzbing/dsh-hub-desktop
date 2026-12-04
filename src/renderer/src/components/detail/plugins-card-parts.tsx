@@ -3,13 +3,11 @@ import type { PluginInfo } from '@shared/contracts'
 import type { Translator } from '@shared/i18n'
 import { Icon } from '../../lib/icons'
 import { fmtLogTime } from '../../lib/format'
-import { BtnSwap } from '../BtnSwap'
 import { CopyableValue } from '../CopyableValue'
 import { HoverTip } from '../InfoTip'
 import { Modal } from '../Modal'
 import Switch from '../Switch'
 import {
-  canOfferUpgrade,
   pluginSourceKey,
   showsIncompatibleWarning,
   showsUnknownCompatibility,
@@ -38,9 +36,12 @@ export function PluginRow(props: {
   check: PluginCheckState
   busy: RowBusy
   /** 批量（系统）检查进行中：锁定单行检查按钮，同一时刻只让系统检查在跑。 */
-  locked: boolean
+  batchChecking: boolean
+  policyBusy: boolean
+  profileBusy: boolean
+  onVersionLock: () => void
   onCheck: () => void
-  onUpgrade: (version: string) => void
+  onSelectVersion: () => void
   onToggleEnabled: (enabled: boolean) => void
   onRemove: () => void
   onOpenLink: (url: string | null) => void
@@ -52,14 +53,21 @@ export function PluginRow(props: {
     onToggle,
     check,
     busy,
-    locked,
+    batchChecking,
+    policyBusy,
+    profileBusy,
+    onVersionLock,
     onCheck,
-    onUpgrade,
+    onSelectVersion,
     onToggleEnabled,
     onRemove,
     onOpenLink
   } = props
   const disabled = plugin.enabled === false
+  const versionLocked = Boolean(plugin.versionLock)
+  const hasCandidates =
+    check.status === 'done' &&
+    Boolean(check.result?.catalog?.versions.length || check.result?.hasUpdate)
   // 图标解码失败（data-uri 的 MIME 与内容不符等）时回落到默认图标，不留破图占位。
   const iconSrc = plugin.iconDataUri
   const [failedIconSrc, setFailedIconSrc] = useState<string | null>(null)
@@ -123,41 +131,66 @@ export function PluginRow(props: {
         <div className="row plugin-actions" style={{ gap: 8 }}>
           {/* 检查结果内联在操作行最左，不换行占整行：已最新 / 不兼容警告 / 检查失败。
               只对参与 npm 检查的插件展示；本地/GitHub 安装的插件没有「新版本」概念。 */}
-          {plugin.updateCheckable && showsUpToDate(check) && (
+          {plugin.updateCheckable && !versionLocked && check.status === 'idle' && (
+            <span className="meta plugin-status-inline">{t('detail.plugin.notChecked')}</span>
+          )}
+          {versionLocked && (
+            <span className="meta plugin-status-inline">
+              <Icon name="lock" />{' '}
+              {t('detail.plugin.versionLocked', { version: plugin.versionLock!.version })}
+              {plugin.versionLock!.version !== plugin.version && (
+                <span className="err-text"> · {t('detail.plugin.versionChangedExternally')}</span>
+              )}
+            </span>
+          )}
+          {plugin.updateCheckable && !versionLocked && hasCandidates && (
+            <span className="badge">
+              {t('detail.plugin.availableVersions', {
+                count: check.result?.catalog?.versions.length ?? 1
+              })}
+            </span>
+          )}
+          {plugin.updateCheckable && !versionLocked && showsUpToDate(check) && (
             <span
               className="meta plugin-status-inline"
               data-testid={`plugin-uptodate-${plugin.name}`}
             >
-              {t('detail.plugin.uptodate')}
+              <Icon name="check" /> {t('detail.plugin.noStableUpdate')}
             </span>
           )}
-          {plugin.updateCheckable && showsIncompatibleWarning(check) && check.result !== null && (
-            // 行内宽度有限必然截断：完整说明由 hover/聚焦气泡给出（原 title 由气泡取代）。
-            <HoverTip text={incompatibleText}>
-              <span
-                className="meta err-text plugin-status-inline"
-                data-testid={`plugin-incompatible-${plugin.name}`}
-              >
-                {incompatibleText}
-              </span>
-            </HoverTip>
-          )}
-          {plugin.updateCheckable && check.status === 'error' && check.error !== null && (
-            <HoverTip text={t('detail.plugin.checkFailed', { msg: check.error })}>
-              <span
-                className="meta err-text plugin-status-inline"
-                data-testid={`plugin-check-error-${plugin.name}`}
-              >
-                {t('detail.plugin.checkFailed', { msg: check.error })}
-              </span>
-            </HoverTip>
-          )}
+          {plugin.updateCheckable &&
+            !versionLocked &&
+            showsIncompatibleWarning(check) &&
+            check.result !== null && (
+              // 行内宽度有限必然截断：完整说明由 hover/聚焦气泡给出（原 title 由气泡取代）。
+              <HoverTip text={incompatibleText}>
+                <span
+                  className="meta err-text plugin-status-inline"
+                  data-testid={`plugin-incompatible-${plugin.name}`}
+                >
+                  {incompatibleText}
+                </span>
+              </HoverTip>
+            )}
+          {plugin.updateCheckable &&
+            !versionLocked &&
+            check.status === 'error' &&
+            check.error !== null && (
+              <HoverTip text={t('detail.plugin.checkFailed', { msg: check.error })}>
+                <span
+                  className="meta err-text plugin-status-inline"
+                  data-testid={`plugin-check-error-${plugin.name}`}
+                >
+                  {t('detail.plugin.checkFailed', { msg: check.error })}
+                </span>
+              </HoverTip>
+            )}
           {/* 启用/禁用开关：开=已加载。纯 client 插件不由清单控制，开关置灰并说明原因。
               升级放到后台后本行仍可点击，升级期间一并锁住改 profile 的操作，避免与升级并发写同一份清单。 */}
           <Switch
             checked={!disabled}
             onChange={(next) => onToggleEnabled(next)}
-            disabled={plugin.enabled === null || busy.toggling || busy.upgrading}
+            disabled={plugin.enabled === null || busy.toggling || profileBusy}
             title={
               plugin.enabled === null
                 ? t('detail.plugin.cannotDisable')
@@ -166,59 +199,81 @@ export function PluginRow(props: {
             ariaLabel={t('detail.plugin.enableToggle')}
             testId={`plugin-toggle-${plugin.name}`}
           />
-          {/* 检查升级按钮恒在：不查 npm 的插件（本地/GitHub 安装）保持禁用，悬停说明原因，
-              避免行内布局在两种插件间跳动。 */}
-          {plugin.updateCheckable ? (
+          {plugin.updateCheckable && !versionLocked ? (
             <button
               className="btn btn-secondary btn-sm plugin-check-btn"
               onClick={onCheck}
-              disabled={check.status === 'checking' || locked}
-              title={locked ? t('detail.plugin.checkLocked') : undefined}
+              disabled={
+                check.status === 'checking' ||
+                check.status === 'queued' ||
+                batchChecking ||
+                profileBusy ||
+                policyBusy
+              }
+              title={
+                profileBusy
+                  ? t('detail.plugin.profileBusy')
+                  : batchChecking
+                    ? t('detail.plugin.checkLocked')
+                    : undefined
+              }
               data-testid={`plugin-check-${plugin.name}`}
             >
               <Icon name="sync" />
-              {/* 两个候选文案叠放在同一 grid 单元，宽度取最大值：切「检查中…/检查升级」按钮不跳动，
-                  中英文各自按各自的最长文案自适应。 */}
-              <BtnSwap
-                active={check.status === 'checking' ? 'busy' : 'idle'}
-                idle={t('detail.plugin.checkUpdate')}
-                busy={t('detail.plugin.checking')}
-              />
+              {check.status === 'queued'
+                ? t('detail.plugin.checkQueued')
+                : check.status === 'checking'
+                  ? t('detail.plugin.checking')
+                  : check.status === 'error'
+                    ? t('detail.plugin.retryCheck')
+                    : check.status === 'done'
+                      ? t('detail.plugin.recheck')
+                      : t('detail.plugin.checkUpdate')}
             </button>
-          ) : (
-            // 禁用按钮本身收不到指针事件，气泡挂在包裹层上（HoverTip 转发 hover 与键盘聚焦）。
-            <HoverTip text={t('detail.plugin.checkUnsupported')}>
-              <button
-                className="btn btn-secondary btn-sm plugin-check-btn"
-                disabled
-                data-testid={`plugin-check-${plugin.name}`}
-              >
-                <Icon name="sync" />
-                <span className="btn-swap">
-                  <span className="btn-swap-cell" data-active>
-                    {t('detail.plugin.checkUpdate')}
-                  </span>
-                </span>
-              </button>
-            </HoverTip>
-          )}
-          {canOfferUpgrade(check) && check.result !== null && (
+          ) : !plugin.updateCheckable ? (
+            <span
+              className="plugin-source-state"
+              data-testid={`plugin-source-state-${plugin.name}`}
+            >
+              {t(
+                plugin.installSource === 'file'
+                  ? 'detail.plugin.sourceState.file'
+                  : plugin.installSource === 'github'
+                    ? 'detail.plugin.sourceState.github'
+                    : 'detail.plugin.sourceState.bundled'
+              )}
+            </span>
+          ) : null}
+          {hasCandidates && !versionLocked && (
             <button
               className="btn btn-primary btn-sm"
-              onClick={() => onUpgrade(check.result!.latest)}
-              disabled={busy.upgrading}
+              onClick={onSelectVersion}
+              disabled={profileBusy || policyBusy}
               data-testid={`plugin-upgrade-${plugin.name}`}
             >
               <Icon name="refresh" />
-              {busy.upgrading
-                ? t('detail.plugin.upgrading')
-                : t('detail.plugin.upgradeTo', { version: check.result.latest })}
+              {t('detail.plugin.selectVersion')}
             </button>
+          )}
+          {plugin.updateCheckable && (
+            <button
+              className="btn btn-secondary btn-sm"
+              aria-pressed={versionLocked}
+              disabled={profileBusy || policyBusy}
+              onClick={onVersionLock}
+              data-testid={`plugin-version-lock-${plugin.name}`}
+            >
+              <Icon name="lock" />
+              {t(versionLocked ? 'detail.plugin.unlockVersion' : 'detail.plugin.lockVersion')}
+            </button>
+          )}
+          {profileBusy && (
+            <span className="meta plugin-status-inline">{t('detail.plugin.profileBusy')}</span>
           )}
           <button
             className="btn btn-danger btn-sm btn-icon plugin-remove-btn"
             onClick={onRemove}
-            disabled={busy.removing || busy.upgrading}
+            disabled={busy.removing || profileBusy}
             aria-label={t('detail.plugin.remove')}
             title={
               busy.upgrading

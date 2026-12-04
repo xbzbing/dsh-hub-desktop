@@ -5,6 +5,8 @@ import type {
   PluginInfo,
   PluginInstallPlan,
   PluginRegistryOption,
+  PluginVersionCatalog,
+  PluginVersionLock,
   PluginUpdateCheck
 } from '@shared/contracts'
 import type { Translator } from '@shared/i18n'
@@ -21,6 +23,7 @@ import {
   initialCheckState,
   orderPluginsForDisplay,
   pluginApplyNotice,
+  pluginCheckEligibility,
   pruneChecks,
   restoreChecks,
   type PluginCheckState
@@ -28,6 +31,9 @@ import {
 import InstallPluginDialog from './InstallPluginDialog'
 import type { InstallConfirmation } from './InstallPluginDialog'
 import UpgradeConfirmDialog from './UpgradeConfirmDialog'
+import PluginVersionDialog from './PluginVersionDialog'
+import PluginOperationPanel from './PluginOperationPanel'
+import { isActivePluginOperation, usePluginOperations } from '../../lib/use-plugin-operations'
 import type { UpgradeOutcome } from './UpgradeConfirmDialog'
 import {
   PluginRow,
@@ -52,6 +58,7 @@ const IDLE_ROW_BUSY: RowBusy = { upgrading: false, removing: false, toggling: fa
 interface UpgradeTarget {
   name: string
   version: string
+  registry: PluginRegistryOption
 }
 
 /** 重启提醒目标（改动含 host 半后弹出）。 */
@@ -69,8 +76,6 @@ export default function PluginsCard(props: { t: Translator; instanceId: string }
   /** 领取「已自动禁用」提示的发送权（每实例每个 dsh 版本只发一次）。 */
   const notifyAutoDisabledOnce = useAppStore((state) => state.notifyAutoDisabledOnce)
   const workspaceConnected = useAppStore((state) => state.workspaceConnected[instanceId] ?? false)
-  /** 实例是否运行中：决定改动提示是「已保存」还是「已生效/需重启」。 */
-  const instanceRunning = useAppStore((state) => state.statuses[instanceId]?.status === 'running')
 
   /** 把一条插件操作日志写入实例底部信息栏（与运行时状态同一时间线）。 */
   const logActivity = useCallback(
@@ -89,6 +94,15 @@ export default function PluginsCard(props: { t: Translator; instanceId: string }
   const [showInstall, setShowInstall] = useState(false)
   const [removeTarget, setRemoveTarget] = useState<RemoveTarget | null>(null)
   const [upgradeTarget, setUpgradeTarget] = useState<UpgradeTarget | null>(null)
+  const [versionTarget, setVersionTarget] = useState<{
+    plugin: PluginInfo
+    catalog?: PluginVersionCatalog
+  } | null>(null)
+  const [policyBusy, setPolicyBusy] = useState<Record<string, boolean>>({})
+  const policyRevision = useRef(new Map<string, number>())
+  const policyOverrides = useRef(new Map<string, PluginVersionLock | null>())
+  const checksInFlight = useRef(new Set<string>())
+  const [batchSummary, setBatchSummary] = useState<string | null>(null)
   const [restartPrompt, setRestartPrompt] = useState<RestartPrompt | null>(null)
   /** 上次「检查更新」完成时刻（对整卡的批量或单条检查都刷新）；null = 本会话尚未检查。 */
   const [lastCheckedAt, setLastCheckedAt] = useState<string | null>(null)
@@ -117,12 +131,27 @@ export default function PluginsCard(props: { t: Translator; instanceId: string }
       ])
       setLoading(false)
       if (result.ok) {
-        setPlugins(result.value)
+        const currentPlugins = result.value.map((plugin) => ({
+          ...plugin,
+          versionLock: policyOverrides.current.has(plugin.name)
+            ? policyOverrides.current.get(plugin.name)
+            : (plugin.versionLock ?? (state.ok ? state.value.versionLocks?.[plugin.name] : null))
+        }))
+        setPlugins(currentPlugins)
         if (options?.keepChecks) {
-          const names = result.value.map((plugin) => plugin.name)
-          setChecks((prev) => pruneChecks(prev, names))
+          const names = currentPlugins
+            .filter((plugin) => !plugin.versionLock && plugin.updateCheckable)
+            .map((plugin) => plugin.name)
+          setChecks((prev) => {
+            const next = pruneChecks(prev, names)
+            for (const plugin of currentPlugins) {
+              const result = next[plugin.name]?.result
+              if (result && result.current !== plugin.version) delete next[plugin.name]
+            }
+            return next
+          })
         } else {
-          setChecks(restoreChecks(result.value, state.ok ? state.value : null))
+          setChecks(restoreChecks(currentPlugins, state.ok ? state.value : null))
         }
         if (state.ok) {
           setLastCheckedAt(state.value.lastCheckedAt)
@@ -222,6 +251,71 @@ export default function PluginsCard(props: { t: Translator; instanceId: string }
   }, [plugins, instanceId, load])
 
   const checkOf = (name: string): PluginCheckState => checks[name] ?? initialCheckState
+  const localMutationPending =
+    backgroundInstalls.length > 0 ||
+    Object.values(busy).some((row) => row.upgrading || row.removing || row.toggling)
+  const { operations, error: operationError } = usePluginOperations(
+    instanceId,
+    localMutationPending
+  )
+  const activeOperations = operations.filter(isActivePluginOperation)
+  const operationHistory = operations.filter(
+    (operation) => isActivePluginOperation(operation) || operation.phase === 'error'
+  )
+  const previousActiveOperations = useRef(new Set<string>())
+  useEffect(() => {
+    const active = new Set(
+      operations.filter(isActivePluginOperation).map((operation) => operation.operationId)
+    )
+    const completed = operations.some(
+      (operation) =>
+        previousActiveOperations.current.has(operation.operationId) &&
+        !active.has(operation.operationId)
+    )
+    previousActiveOperations.current = active
+    if (completed) void load({ keepChecks: true })
+  }, [operations, load])
+  const profileBusy = localMutationPending || activeOperations.length > 0
+  const eligibility = (plugin: PluginInfo): ReturnType<typeof pluginCheckEligibility> =>
+    pluginCheckEligibility(
+      plugin,
+      profileBusy ||
+        policyBusy[plugin.name] ||
+        checksInFlight.current.has(plugin.name) ||
+        ['queued', 'checking'].includes(checkOf(plugin.name).status)
+    )
+  const eligibleCount =
+    visiblePlugins?.filter((plugin) => eligibility(plugin) === 'eligible').length ?? 0
+
+  const toggleVersionLock = async (plugin: PluginInfo): Promise<void> => {
+    if (profileBusy || policyBusy[plugin.name]) return
+    setPolicyBusy((prev) => ({ ...prev, [plugin.name]: true }))
+    const result = await BRIDGE.plugin.setVersionLocked(
+      instanceId,
+      plugin.name,
+      !plugin.versionLock
+    )
+    setPolicyBusy((prev) => ({ ...prev, [plugin.name]: false }))
+    if (!result.ok) {
+      toast('err', t('detail.plugin.lockFailed'), result.message)
+      return
+    }
+    policyRevision.current.set(plugin.name, (policyRevision.current.get(plugin.name) ?? 0) + 1)
+    policyOverrides.current.set(plugin.name, result.value)
+    setPlugins(
+      (prev) =>
+        prev?.map((item) =>
+          item.name === plugin.name ? { ...item, versionLock: result.value } : item
+        ) ?? null
+    )
+    setChecks((prev) => {
+      const next = { ...prev }
+      delete next[plugin.name]
+      return next
+    })
+    setVersionTarget((prev) => (prev?.plugin.name === plugin.name ? null : prev))
+    setUpgradeTarget((prev) => (prev?.name === plugin.name ? null : prev))
+  }
 
   /**
    * 一次检查结果写入底部信息栏：有更新与异常（不兼容 / 无法判定）各记一条；
@@ -252,8 +346,23 @@ export default function PluginsCard(props: { t: Translator; instanceId: string }
   /** 检查单个插件；返回是否成功（供批量检查汇总）。 */
   const runCheck = async (name: string): Promise<void> => {
     if (!BRIDGE) return
+    const plugin = plugins?.find((item) => item.name === name)
+    if (
+      !plugin ||
+      pluginCheckEligibility(
+        plugin,
+        profileBusy || policyBusy[name] || checksInFlight.current.has(name)
+      ) !== 'eligible'
+    )
+      return
+    const revision = policyRevision.current.get(name) ?? 0
+    if (policyOverrides.current.get(name)) return
+    checksInFlight.current.add(name)
     setChecks((prev) => ({ ...prev, [name]: { status: 'checking', result: null, error: null } }))
     const result = await BRIDGE.plugin.check(instanceId, name)
+    checksInFlight.current.delete(name)
+    if ((policyRevision.current.get(name) ?? 0) !== revision || policyOverrides.current.get(name))
+      return
     if (result.ok) {
       setChecks((prev) => ({
         ...prev,
@@ -280,21 +389,50 @@ export default function PluginsCard(props: { t: Translator; instanceId: string }
   const runCheckAll = async (): Promise<void> => {
     if (!BRIDGE || visiblePlugins === null || checkingAll) return
     // 只检查当前搜索结果里的插件：与列表展示一致，用户搜到谁就查谁。
-    const targets = visiblePlugins.filter((plugin) => plugin.updateCheckable)
+    const targets = visiblePlugins.filter((plugin) => eligibility(plugin) === 'eligible')
+    const scheduledRevisions = new Map(
+      targets.map((plugin) => [plugin.name, policyRevision.current.get(plugin.name) ?? 0])
+    )
+    const skipped = { locked: 0, source: 0, busy: 0 }
+    for (const plugin of visiblePlugins) {
+      const reason = eligibility(plugin)
+      if (reason !== 'eligible') skipped[reason]++
+    }
     if (targets.length === 0) return
     setCheckingAll(true)
     try {
       for (const plugin of targets) {
         setChecks((prev) => ({
           ...prev,
-          [plugin.name]: { status: 'checking', result: null, error: null }
+          [plugin.name]: { status: 'queued', result: null, error: null }
         }))
       }
       const updated: string[] = []
       const incompatible: string[] = []
       const failed: string[] = []
+      let checkedCount = 0
       await runWithConcurrency(targets, CHECK_CONCURRENCY, async (plugin) => {
+        if (
+          policyOverrides.current.get(plugin.name) ||
+          scheduledRevisions.get(plugin.name) !== (policyRevision.current.get(plugin.name) ?? 0)
+        ) {
+          skipped.locked++
+          return
+        }
+        const revision = policyRevision.current.get(plugin.name) ?? 0
+        checksInFlight.current.add(plugin.name)
+        setChecks((prev) => ({
+          ...prev,
+          [plugin.name]: { status: 'checking', result: null, error: null }
+        }))
+        checkedCount++
         const result = await BRIDGE.plugin.check(instanceId, plugin.name)
+        checksInFlight.current.delete(plugin.name)
+        if (
+          (policyRevision.current.get(plugin.name) ?? 0) !== revision ||
+          policyOverrides.current.get(plugin.name)
+        )
+          return
         if (result.ok) {
           setChecks((prev) => ({
             ...prev,
@@ -313,6 +451,7 @@ export default function PluginsCard(props: { t: Translator; instanceId: string }
         }
       })
       setLastCheckedAt(new Date().toISOString())
+      setBatchSummary(t('detail.plugin.batchSummary', { count: checkedCount, ...skipped }))
       const separator = t('common.listSeparator')
       if (updated.length > 0) {
         logActivity(
@@ -349,7 +488,10 @@ export default function PluginsCard(props: { t: Translator; instanceId: string }
    * 「是否需要重启」只看该 profile 是否可用 HMR，与插件有没有 host 半、是否替换已装包无关。
    */
   const afterMutation = (name: string, application: 'applied' | 'restart-required'): void => {
-    const notice = pluginApplyNotice({ running: instanceRunning, application })
+    const notice = pluginApplyNotice({
+      running: useAppStore.getState().statuses[instanceId]?.status === 'running',
+      application
+    })
     if (notice === 'restart-required') {
       logActivity(t('detail.plugin.log.restartHint', { name }))
       setRestartPrompt({ name })
@@ -373,16 +515,30 @@ export default function PluginsCard(props: { t: Translator; instanceId: string }
     name: string,
     version: string,
     registry: PluginRegistryOption,
-    securityAcknowledged: boolean
+    securityAcknowledged: boolean,
+    compatibilityAcknowledged: boolean,
+    allowStopInstance: boolean,
+    operationId: string
   ): Promise<UpgradeOutcome> => {
     if (!BRIDGE) return { ok: false }
+    if (
+      policyOverrides.current.get(name) ||
+      plugins?.find((item) => item.name === name)?.versionLock
+    )
+      return { ok: false, message: t('detail.plugin.unlockVersion') }
     setRowBusy(name, { upgrading: true })
     logActivity(t('detail.plugin.log.upgrading', { name, version }))
     // 登记在飞升级：确认框可「放到后台」，本卡卸载后重新挂载时据此认出这行仍在升级。
     const result = await trackPluginUpgrade(
       instanceId,
       name,
-      BRIDGE.plugin.upgrade(instanceId, name, version, { registry, securityAcknowledged })
+      BRIDGE.plugin.upgrade(instanceId, name, version, {
+        registry,
+        securityAcknowledged,
+        compatibilityAcknowledged,
+        allowStopInstance,
+        operationId
+      })
     )
     setRowBusy(name, { upgrading: false })
     if (!result.ok) {
@@ -452,6 +608,8 @@ export default function PluginsCard(props: { t: Translator; instanceId: string }
       return
     }
     logActivity(t('detail.plugin.log.removed', { name }))
+    policyOverrides.current.delete(name)
+    policyRevision.current.set(name, (policyRevision.current.get(name) ?? 0) + 1)
     await load({ keepChecks: true })
     afterMutation(name, result.value.application)
   }
@@ -538,25 +696,45 @@ export default function PluginsCard(props: { t: Translator; instanceId: string }
           <button
             className="btn btn-secondary btn-sm"
             onClick={() => void runCheckAll()}
-            disabled={
-              checkingAll ||
-              visiblePlugins === null ||
-              !visiblePlugins.some((plugin) => plugin.updateCheckable)
-            }
+            disabled={checkingAll || visiblePlugins === null || eligibleCount === 0}
             data-testid="plugins-check-all-btn"
           >
             <Icon name="sync" />
-            {checkingAll ? t('detail.plugin.checkingAll') : t('detail.plugin.checkAll')}
+            {checkingAll
+              ? t('detail.plugin.checkingAll')
+              : t('detail.plugin.checkCurrentList', { count: eligibleCount })}
           </button>
           <button
             className="btn btn-primary btn-sm"
             onClick={() => setShowInstall(true)}
+            disabled={profileBusy}
             data-testid="plugins-install-btn"
           >
             <Icon name="plus" /> {t('detail.plugin.install')}
           </button>
         </div>
       </div>
+
+      {batchSummary && (
+        <p className="meta" role="status" data-testid="plugins-batch-summary">
+          {batchSummary}
+        </p>
+      )}
+      {operationError && (
+        <p className="meta err-text" role="status">
+          {t('detail.plugin.operation.queryFailed', { msg: operationError })}
+        </p>
+      )}
+      {operationHistory.map((operation) => (
+        <PluginOperationPanel
+          key={operation.operationId}
+          t={t}
+          instanceId={instanceId}
+          operation={operation}
+          operationId={operation.operationId}
+          error={operationError}
+        />
+      ))}
 
       {autoDisabled !== null && (
         <div className="plugin-auto-disabled" data-testid="plugins-auto-disabled">
@@ -614,9 +792,14 @@ export default function PluginsCard(props: { t: Translator; instanceId: string }
               onToggle={() => setExpanded((prev) => (prev === plugin.name ? null : plugin.name))}
               check={checkOf(plugin.name)}
               busy={rowBusy(plugin.name)}
-              locked={checkingAll}
+              batchChecking={checkingAll}
+              policyBusy={policyBusy[plugin.name] ?? false}
+              profileBusy={profileBusy}
+              onVersionLock={() => void toggleVersionLock(plugin)}
               onCheck={() => void runCheck(plugin.name)}
-              onUpgrade={(version) => setUpgradeTarget({ name: plugin.name, version })}
+              onSelectVersion={() =>
+                setVersionTarget({ plugin, catalog: checkOf(plugin.name).result?.catalog })
+              }
               onToggleEnabled={(enabled) => void runToggle(plugin.name, enabled)}
               onRemove={() => setRemoveTarget({ name: plugin.name })}
               onOpenLink={openLink}
@@ -636,19 +819,43 @@ export default function PluginsCard(props: { t: Translator; instanceId: string }
         />
       )}
 
+      {versionTarget !== null && (
+        <PluginVersionDialog
+          t={t}
+          instanceId={instanceId}
+          plugin={versionTarget.plugin}
+          catalog={versionTarget.catalog}
+          onClose={() => setVersionTarget(null)}
+          onSelect={(version, registry) => {
+            setVersionTarget(null)
+            setUpgradeTarget({ name: versionTarget.plugin.name, version, registry })
+          }}
+        />
+      )}
+
       {upgradeTarget !== null && (
         <UpgradeConfirmDialog
           t={t}
           instanceId={instanceId}
           name={upgradeTarget.name}
           version={upgradeTarget.version}
+          initialRegistry={upgradeTarget.registry}
           onClose={() => setUpgradeTarget(null)}
-          onConfirm={(registry, securityAcknowledged) =>
+          onConfirm={(
+            registry,
+            securityAcknowledged,
+            compatibilityAcknowledged,
+            allowStopInstance,
+            operationId
+          ) =>
             performUpgrade(
               upgradeTarget.name,
               upgradeTarget.version,
               registry,
-              securityAcknowledged
+              securityAcknowledged,
+              compatibilityAcknowledged,
+              allowStopInstance,
+              operationId
             )
           }
         />

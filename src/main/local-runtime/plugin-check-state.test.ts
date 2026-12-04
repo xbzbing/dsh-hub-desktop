@@ -18,7 +18,8 @@ const EMPTY: PluginCheckState = {
   published: {},
   bundleIndex: {},
   runtimeVersion: null,
-  autoDisabled: []
+  autoDisabled: [],
+  versionLocks: {}
 }
 
 /** 内存版状态存储：可预设初值，也可让写入失败。 */
@@ -39,6 +40,25 @@ function fakeStore(initial: PluginCheckState = EMPTY): {
 }
 
 describe('createCheckStateWriter.persistCheck', () => {
+  it('writeState 的改动读取队列内最新快照，不覆盖并发检查', async () => {
+    const { store } = fakeStore()
+    const writer = createCheckStateWriter(store)
+    const record = {
+      current: '1.0.0',
+      latest: '1.1.0',
+      compatible: true,
+      dshPeer: null,
+      dshVersion: null
+    }
+    await Promise.all([
+      writer.persistCheck('inst-1', 'demo-plugin', record, null),
+      writer.writeState('inst-1', (state) => ({ ...state, bundleIndex: { 'demo-plugin': 7 } }))
+    ])
+    const state = await store.read('inst-1')
+    expect(state.updates['demo-plugin']).toEqual(record)
+    expect(state.bundleIndex['demo-plugin']).toBe(7)
+  })
+
   it('有新版时记下候选信息并刷新「上次检查」时刻', async () => {
     const { store, written } = fakeStore()
     const writer = createCheckStateWriter(store)

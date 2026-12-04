@@ -112,6 +112,8 @@ export interface LauncherDeps {
   watchStdout: (id: string, entry: Entry) => void
   /** 杀子进程组（外部接管条目为空操作）；停止路径与启动失败路径共用同一实现。 */
   killTree: (entry: Entry, signal: NodeJS.Signals) => void
+  /** 最后一次异步准备后的硬门禁；失败必须阻止 spawn，不作为启动前软检查忽略。 */
+  beforeActualSpawn?: (instance: LocalInstance) => Promise<void>
   /**
    * 非停止原因的子进程退出。失败状态与自动重启由管理器统一发布/调度：
    * 它要在退出时重读注册表里的最新开关，启动管线不持有这份配置。
@@ -394,6 +396,7 @@ export function createLauncher(deps: LauncherDeps): Launcher {
               args: [...nodeArgs, scriptPath, ...profileArgs, ...serverArgs],
               env: { ...runtimeEnv, ...nodeInvocation.env, DSH_HOME: home }
             }
+    if (deps.beforeActualSpawn !== undefined) await deps.beforeActualSpawn(instance)
     const child = spawnImpl({
       ...invocation,
       cwd: home,

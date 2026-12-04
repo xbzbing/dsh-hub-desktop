@@ -2,17 +2,49 @@
  * 插件卡片的纯展示派生（保持无副作用，便于测试）：升级按钮是否可见、检查结果文案分支、
  * 改动生效方式与安装来源的文案选择。UI 组件只消费这里的判定结果，不内联条件逻辑。
  */
-import type { PluginCheckSnapshot, PluginInfo, PluginUpdateCheck } from '@shared/contracts'
+import type {
+  PluginCheckSnapshot,
+  PluginInfo,
+  PluginUpdateCheck,
+  PluginVersion,
+  PluginVersionCatalog
+} from '@shared/contracts'
 import type { MessageKey } from '@shared/i18n/messages'
 
 /** 单个插件行的检查态：未检查 / 检查中 / 已出结果 / 检查失败。 */
 export interface PluginCheckState {
-  status: 'idle' | 'checking' | 'done' | 'error'
+  status: 'idle' | 'queued' | 'checking' | 'done' | 'error'
   result: PluginUpdateCheck | null
   error: string | null
 }
 
 export const initialCheckState: PluginCheckState = { status: 'idle', result: null, error: null }
+
+/** 批量范围与单项共用资格：禁用态不影响查询资格。 */
+export function pluginCheckEligibility(
+  plugin: PluginInfo,
+  busy = false
+): 'eligible' | 'locked' | 'source' | 'busy' {
+  if (!plugin.updateCheckable) return 'source'
+  if (plugin.versionLock) return 'locked'
+  return busy ? 'busy' : 'eligible'
+}
+
+export function selectablePluginVersion(version: PluginVersion): boolean {
+  return version.bundle && version.compatible !== null
+}
+
+/** 目录推荐还需核对稳定/兼容属性，不能默选预发布。 */
+export function defaultPluginVersion(catalog: PluginVersionCatalog): string | null {
+  const recommended = catalog.versions.find((item) => item.version === catalog.recommended)
+  return recommended &&
+    selectablePluginVersion(recommended) &&
+    recommended.compatible &&
+    !recommended.prerelease &&
+    !recommended.deprecated
+    ? recommended.version
+    : null
+}
 
 /**
  * 按最新插件名集合剪除检查结果映射：安装/升级/卸载后刷新列表时保留仍在册插件的检查状态，
@@ -47,7 +79,12 @@ export function restoreChecks(
   const checking = new Set(snapshot.checking)
   for (const plugin of plugins) {
     // 不查 npm 的插件没有「新版本」概念：历史遗留的记录（换安装方式前留下的）一律不恢复。
-    if (!plugin.updateCheckable) continue
+    if (
+      !plugin.updateCheckable ||
+      plugin.versionLock ||
+      (plugin.versionLock === undefined && snapshot.versionLocks?.[plugin.name])
+    )
+      continue
     if (checking.has(plugin.name)) {
       next[plugin.name] = { status: 'checking', result: null, error: null }
       continue
@@ -62,12 +99,15 @@ export function restoreChecks(
         name: plugin.name,
         current: plugin.version,
         latest: record.latest,
-        hasUpdate: true,
+        hasUpdate: record.catalog
+          ? record.catalog.versions.length > 0
+          : record.latest !== plugin.version,
         compatible: record.compatible,
         dshPeer: record.dshPeer,
         dshVersion: record.dshVersion,
         // 持久化的可升级标记不带发布时间：该字段由 PluginInfo.publishedAt（主进程按版本回填）提供。
-        publishedAt: null
+        publishedAt: null,
+        ...(record.catalog ? { catalog: record.catalog } : {})
       },
       error: null
     }

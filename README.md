@@ -43,9 +43,9 @@ Windows 安装包当前**未经代码签名**，首次运行会出现 SmartScree
 - **审计日志**：显式白名单投影，绝不落凭据
 - **SSH 安全**：TOFU 主机指纹确认（首次信任 / 变更一律拒绝），口令经内存通道瞬时传递
 - **插件管理**：在实例详情列出该实例环境已装插件（图标 / 名称 / 版本 / npm / GitHub / 安装来源），
-  支持按名称或包名搜索、安装（可放到后台）、检查升级、卸载；本机路径与 GitHub 安装的插件版本由安装来源维护，
-  不查 npm 更新；检查升级按 dsh 主包与子包 peer 判定兼容性，不兼容只提示不误升级；
-  含 host 端代码的插件改动后提醒重启实例；元信息按界面语言本地化
+  支持搜索、后台安装、检查较新版本、选择精确版本、版本锁定和卸载；本机路径与 GitHub 来源不查 npm 更新。
+  安装 / 替换 / 卸载采用受控包操作：准备后停止可确认的 Hub 托管实例，校验实际包与启用选择，
+  返回下次启动生效，不因 profile 含 HMR 就宣称已热生效；元信息与操作提示按界面语言本地化
 - **安装前安全检查**：解析版本后静态检查来源/发布者、包体完整性、安装脚本、代码特征、名称仿冒与已知漏洞；
   哈希或包名与元数据不符、包内路径穿越直接阻止，其余提醒（含代码特征与恶意包通告）确认「仍要安装」后放行；可在设置中整体关闭
 - **托盘 / 通知 / 自启**：可配置
@@ -58,6 +58,68 @@ Windows 安装包当前**未经代码签名**，首次运行会出现 SmartScree
 |                 _实例总览_                 |              _实例详情 · 插件管理_               |
 | ![实例详情](docs/images/instance-show.png) | ![收起侧边栏](docs/images/sidebar-collapsed.png) |
 |                _实例详情页_                |             _侧边栏收起 · 图标模式_              |
+
+## 插件版本与安全更新
+
+### 选择版本与锁定
+
+- 「检查更新」读取所选 npm 源中**严格高于已装版本**的版本目录，最多展示 20 个较新版本，
+  列出发布时间、标签、弃用状态、bundle 声明与实际目标 dsh 的兼容性。默认隐藏预发布版本；
+  有候选时优先选择兼容、未弃用且声明 bundle 的稳定版本，不把 `latest` 标签直接当作安装目标。
+- 兼容性优先读取 `engines.dsh`，未声明时检查全部 DSH peer；无法准确判断显示「未知」，不能直接安装。
+  不兼容版本需要对**精确插件版本与 dsh 版本组合**明确确认风险，安全检查的结构性阻止仍不可绕过。
+- 点击「锁定版本」保存当前版本；锁定后不发起该插件的更新检查，也不能通过普通升级或 npm 重装入口替换。
+  「检查全部」跳过锁定项，解除锁定后才能继续检查与更新。锁定不阻止卸载，成功卸载会清除对应版本锁和更新标记。
+  GitHub / 本机路径来源的版本由原来源维护，不参与 npm 版本目录；已确认的来源包也不能借来源安装绕过已有锁定。
+- 插件行的更新、锁定与卸载按钮采用相同的 29px 高度；禁用状态与来源说明不会假扮成可操作按钮。
+
+### 操作阶段与生效时机
+
+1. **准备**：复核精确包名、版本、bundle、兼容性和安全检查，取得并验证目标 gzip tar 包体；
+   可复用已扫描包体并导入 pnpm store，同时准备可确认的旧版本恢复来源。准备失败不会先卸载旧插件。
+   包体缓存不等于所有传递依赖已经下载完毕；真正安装仍可能联网、下载依赖或进行构建。
+2. **停止与互斥**：切换前再次核对实例配置、实际 dsh 入口和 profile。
+   运行中的目标实例必须获得明确的停止许可，并确认其进程树和待启动任务排空。
+   canonical DSH_HOME / profile 租约阻止共享 profile 的新实例启动、接管、自动重启或运行时升级；
+   不能靠修改实例 ID、配置或目录别名绕过。共享 profile 的其它运行中实例不会被本次许可一并停止。
+3. **切换与校验**：停止后才移除旧 npm 版本，由目标 dsh 的官方 `operations` 接口执行
+   `pnpm add <name>@<version> --save-exact`。安装步骤不自动激活新 bundle；
+   核对实际包名、版本、bundle 与兼容性后才保存启用选择和加载顺序。
+   普通更新保留原启用态，重装未明确选择启用状态时保留旧 npm 插件的启用态。
+4. **完成或恢复**：安装 / 替换 / 卸载完成返回 `restart-required`，新状态在下次启动时加载；
+   Hub 不会自动把已停止的实例重新启动，也不承诺工作区不断线。
+   npm 替换失败时尝试恢复旧精确版本、原来源、加载顺序与启用态；恢复失败会明确提示人工核验。
+   GitHub / 本机路径安装不具备同样的 npm 版本恢复保证，结果不明时应核对实际 profile。
+
+当前 Hub 没有与运行中 dsh Host 建立可确认的 Remote/HMR 更新服务接线，
+因此**即使启用了 HMR，也不能把磁盘包操作等同于热生效**；无 HMR 时也不会在实例继续运行的情况下覆盖包。
+缺少官方安全包操作接口、外部接管的 dsh 进程、任意自定义运行命令，或无法确认运行态与进程树时，
+自动包更新会被拒绝。卸载同样要求实例已停止，运行中需先手动停止再提交。
+
+操作面板显示主进程的真实阶段，不推算百分比。安装可放到后台，切换页面不会重新提交操作；
+只有准备区可请求取消，取消会等待当前工作结束，不能把「已发出取消」当成「取消完成」。
+进入停止 / 切换区后不再接受取消。若官方包操作没有可信完成回执，状态为错误 / 结果待确认，而不是成功或已取消。
+
+### 结果待确认时的人工恢复
+
+托管包命令启动前会在实际 profile 目录写入固定标记 `.dsh-hub-plugin-quarantine.json`。
+只有可信完成回执才能自动解除；控制器被 SIGKILL、退出却无有效回执、操作启动后异常抛出，
+或取消超期未确认结束时会保留隔离，**重启 Hub 也不能解除该 profile 的写入与启动阻止**。
+单看控制器 PID 已不存在，不能证明 pnpm、修复进程或其它后代已经停止。
+
+人工恢复必须按以下顺序完成，不能只删除标记后直接重试：
+
+1. 退出 Hub，确认实际 DSH_HOME / profile，检查该 profile 的包写入者及其全部后代；
+   确认 pnpm / npm / 修复命令与残余实例进程都已停止，不再有未结束的写入。
+2. 核对该 profile 的 `package.json`、`pnpm-lock.yaml`、`node_modules` 中实际包名与版本，
+   以及 bundles 的加载顺序 / 启用态和 Hub 保存的版本锁；必要时先人工修复到一致、可确认的状态。
+3. 仅在上述条件成立后，显式移除**该实际 profile** 中的 `.dsh-hub-plugin-quarantine.json`，再重新打开 Hub。
+   不要删除其它 profile、包管理器锁文件或操作 nonce claims 来假装完成。
+4. 重新读取已装插件并核对结果；需要继续安装时重新确认目标，使用新的操作标识。
+   原操作标识用于防止重复执行，不是恢复按钮。
+
+Windows 进程树停止的相关边界目前由单元测试模拟覆盖，尚未完成真实 Windows OS 验证。
+完整生命周期与安全边界见 [ADR-0023](docs/adr/0023-plugin-update-lifecycle.md)。
 
 ## 技术栈
 
@@ -131,12 +193,18 @@ ELECTRON_CACHE=/tmp/electron-cache node node_modules/electron/install.js  # post
 | `pnpm dev`           | dev server + Electron 窗口                                                                            |
 | `pnpm typecheck`     | node + web + e2e 三工程类型检查                                                                       |
 | `pnpm lint`          | ESLint（flat config）                                                                                 |
+| `pnpm format:check`  | Prettier 格式检查                                                                                     |
 | `pnpm test`          | 单测（vitest）                                                                                        |
 | `pnpm build`         | 三端产物（E2E 前置）                                                                                  |
 | `pnpm test:e2e`      | Playwright `_electron`                                                                                |
 | `pnpm test:contract` | 对本地 dsh-auth-gateway 源码运行认证契约测试；需设置 `DSH_AUTH_GATEWAY_SRC=/path/to/dsh-auth-gateway` |
 
 **测试说明**：E2E 用例使用 `DSH_HUB_DATA_DIR` 指向的隔离临时目录，实例与凭据均为测试环境构造的数据。CI 失败时收集的产物只包含 Playwright 错误上下文、trace、界面截图与审计日志；凭据保险库文件（`vault/credentials.json`）即使内容是密文也不上传。若未来某条测试必须预置保险库数据，必须使用测试环境构造的 mock 数据并在此处记录其构造方式。
+
+修改后至少执行相关测试；提交前运行 `CI=true pnpm typecheck`、`CI=true pnpm lint`、
+`CI=true pnpm format:check`、`CI=true pnpm test` 和一次 `CI=true pnpm test:e2e`。
+认证协议变更还需运行 `pnpm test:contract`。本机 E2E 可设置 `DSH_HUB_E2E_HIDDEN=1`，
+使用仓库内隔离数据且不抢占桌面焦点；不能用真实用户数据目录验证更新或恢复流程。
 
 发布相关命令分为“本地打包与验证”和“公开 Release”两类。公开 Release 支持两种分发模式，由发布说明的「分发方式」小节声明：`source-only`（只发布源码、tag 和 Release Note）与 `windows-unsigned`（额外附带构建的未签名 Windows 安装包 `DSH-Hub-Setup-<版本>.exe` 与 `SHA256SUMS.txt`）。任何模式都不上传 macOS 二进制（`.app`、`.dmg`、`.zip`）、自动更新元数据（`latest-*.yml`）或差分中间产物（`.blockmap`）；`scripts/release/lib.mjs` 做形态白名单校验。未签名 Windows 安装包首次运行会触发 SmartScreen「未知发布者」提示。
 
@@ -165,6 +233,15 @@ Electron 44 起二进制按需下载：`pnpm install` 之后 `node_modules/elect
   实例注册表在 `<userData>/registry/instances.json`
 - 主进程日志：`<userData>/logs/main.log`（按日轮转为 `main.log.<YYYY-MM-DD>`，归档保留 90 天；
   仅主进程 console 输出，落盘前脱敏，不含凭据）
+- 插件策略：`<userData>/plugin-state/<instanceId>.json`，保存检查快照、发布时间、启用顺序与实例级版本锁
+- 插件操作：`<userData>/plugin-operations/<instanceId>.json` 保留最近 20 条阶段回执；
+  `plugin-operations/claims/<operationId>.json` 独立保留操作标识的实例 / 意图指纹，防止旧操作再次执行，
+  不随最近 20 条回执淘汰；指纹为 hash，不保存原始来源 URL 或凭据
+- 插件准备包体：`<userData>/plugin-artifacts/prepared-*/package.tgz`，由主进程创建自有临时目录；
+  可信操作完成后核验所有权再清理，结果未知或应用异常退出可能保留，需要核验后处理。
+  pnpm 自身的 store 由其配置决定，不随这些临时文件一并删除
+- 托管包操作隔离标记：实际 `<DSH_HOME>/profiles/<profile>/.dsh-hub-plugin-quarantine.json`；
+  公共空间可位于用户的 `~/.dsh` 下，不一定在 Hub 的 `<userData>` 中
 - 仓库内 `hub-data/` 为本地运行 / E2E 数据（已 gitignore；E2E 自动隔离到 `hub-data/e2e*`）
 
 ## 安全与凭据纪律
@@ -180,6 +257,7 @@ Electron 44 起二进制按需下载：`pnpm install` 之后 `node_modules/elect
 ## 文档
 
 - 发布策略（入库）：[`docs/release-policy.md`](docs/release-policy.md)
+- 架构决策索引：[`docs/adr/README.md`](docs/adr/README.md)，插件更新生命周期见 [ADR-0023](docs/adr/0023-plugin-update-lifecycle.md)
 - 历史存档：第一个 demo 阶段的设计 / 需求 / 实现计划 / UI demo / 设计 token 等文档已归档至
   [`docs/archive/`](docs/archive/)（不再作为实现依据，仅供回溯）
 - 任务追踪类文档（开发任务清单、评审报告、交付清单、打包 / 发布演练 / 安全走查报告等）

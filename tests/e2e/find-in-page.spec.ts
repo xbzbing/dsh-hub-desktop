@@ -4,6 +4,7 @@ import { _electron as electron, expect, test } from '@playwright/test'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { e2eDataDir, e2eEnv } from './data-dir'
 import { buildLaunchArgs } from './launch-args'
+import { E2E_TIMEOUT } from './timeouts'
 
 /**
  * 页内查找走真实工作区：Hub 顶栏的查找条通过 WebContents.findInPage 搜索
@@ -54,7 +55,6 @@ test.afterAll(async () => {
 })
 
 test('顶栏查找条搜索当前工作区并循环匹配，页面自行处理快捷键时让位', async () => {
-  test.setTimeout(120_000)
   const created = await win.evaluate(async (endpointPort) => {
     const r = await window.dshHub.instances.create({
       transport: 'http',
@@ -73,7 +73,9 @@ test('顶栏查找条搜索当前工作区并循环匹配，页面自行处理�
   await win.getByTestId('instances-table').getByText('页内查找实例', { exact: true }).click()
   await expect(win.getByTestId('view-detail')).toBeVisible()
   await win.getByTestId('open-view-btn').click()
-  await expect(win.getByTestId('workspace-back-btn')).toBeVisible({ timeout: 20_000 })
+  await expect(win.getByTestId('workspace-back-btn')).toBeVisible({
+    timeout: E2E_TIMEOUT.operation
+  })
 
   // 菜单入口：走真实 MenuItem，只命中 id=workspace-find 的项，并确认兜底快捷键仍挂在菜单上。
   const accelerator = await app.evaluate(({ Menu }) => {

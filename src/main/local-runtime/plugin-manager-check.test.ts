@@ -8,8 +8,32 @@ import {
   memoryStore,
   okResult,
   stateWith,
+  fakeMetadata,
   fakeRun
 } from './plugin-manager.testkit'
+
+/** Registry 桩分别响应目录字段与精确版本 manifest，不把 latest 答案当成目录。 */
+function catalogRun(metadataJson: string, list = LIST_JSON) {
+  const metadata = JSON.parse(metadataJson) as {
+    version: string
+    time?: Record<string, string>
+    peerDependencies?: Record<string, string>
+  }
+  return fakeRun((args) => {
+    if (args.includes('versions'))
+      return JSON.stringify({
+        versions: [metadata.version],
+        time: metadata.time ?? {},
+        'dist-tags': { latest: metadata.version }
+      })
+    return JSON.stringify({
+      name: '@xbzbing/dsh-git-panel',
+      version: metadata.version,
+      peerDependencies: metadata.peerDependencies ?? {},
+      dsh: { bundle: { patch: 'cordis.patch.yml' } }
+    })
+  }, list)
+}
 
 describe('createPluginManager.check', () => {
   /** 假 registry 应答：latest 1.2.0，time 是「版本 → 发布时刻」映射。 */
@@ -25,7 +49,7 @@ describe('createPluginManager.check', () => {
   })
 
   it('兼容判定：latest peer 满足实例 dsh 版本', async () => {
-    const run = fakeRun(VIEW_JSON)
+    const run = catalogRun(VIEW_JSON)
     const manager = createPluginManager(baseOptions(run))
     const check = await manager.check(localInstance(), '@xbzbing/dsh-git-panel')
     expect(check.current).toBe('1.1.0')
@@ -36,8 +60,8 @@ describe('createPluginManager.check', () => {
     expect(check.publishedAt).toBe('2026-09-20T02:30:00.000Z')
   })
 
-  it('命令拼装：view 取 version / peerDependencies / time（版本发布时间映射），固定默认安装源', async () => {
-    const run = fakeRun(VIEW_JSON)
+  it('命令拼装：先取版本目录，再查精确版本 manifest，固定默认安装源', async () => {
+    const run = catalogRun(VIEW_JSON)
     const manager = createPluginManager(baseOptions(run))
     await manager.check(localInstance({ profile: 'tui' }), '@xbzbing/dsh-git-panel')
     expect(run.mock.calls[1]![1]).toEqual([
@@ -47,18 +71,38 @@ describe('createPluginManager.check', () => {
       'tui',
       'view',
       '@xbzbing/dsh-git-panel',
-      'version',
-      'peerDependencies',
+      'versions',
       'time',
+      'dist-tags',
       '--json',
       '--registry',
-      'https://registry.npmmirror.com'
+      'https://registry.npmmirror.com',
+      '--config.@xbzbing:registry=https://registry.npmmirror.com'
     ])
+    expect(run.mock.calls[2]![1]).toEqual([
+      '/runtimes/dsh-0.1.7-rc.2/bin.js',
+      'plugin',
+      '--profile',
+      'tui',
+      'view',
+      '@xbzbing/dsh-git-panel@1.2.0',
+      'name',
+      'version',
+      'engines',
+      'peerDependencies',
+      'deprecated',
+      'dsh',
+      '--json',
+      '--registry',
+      'https://registry.npmmirror.com',
+      '--config.@xbzbing:registry=https://registry.npmmirror.com'
+    ])
+    expect(run.mock.calls.filter((call) => call[1].includes('list'))).toHaveLength(2)
   })
 
   it('registry 未收录已装版本：publishedAt=null，不覆盖已有快照', async () => {
     // 已装 1.1.0 不在 time 里（本地 file: 安装 / 版本已下架）。
-    const run = fakeRun(JSON.stringify({ version: '1.2.0', time: { '1.2.0': 'x' } }))
+    const run = catalogRun(JSON.stringify({ version: '1.2.0', time: { '1.2.0': 'x' } }))
     const stateStore = memoryStore()
     await stateStore.write(
       'inst-1',
@@ -86,13 +130,14 @@ describe('createPluginManager.check', () => {
         'Command failed with exit code 1: pnpm view dsh-opencode-zen-provider version peerDependencies time --json\nERR_PNPM_FETCH_404 GET https://registry.npmjs.org/dsh-opencode-zen-provider: Not Found - 404'
     })
     const manager = createPluginManager(baseOptions(run))
-    await expect(manager.check(localInstance(), '@xbzbing/dsh-git-panel')).rejects.toThrow(
-      /未发布到 npm registry/
-    )
+    await expect(manager.check(localInstance(), '@xbzbing/dsh-git-panel')).rejects.toMatchObject({
+      code: 'io-error',
+      message: '无法读取 @xbzbing/dsh-git-panel 的版本目录，请检查插件源或网络后重试'
+    })
   })
 
   it('不兼容：latest peer 要求高于实例 dsh 版本', async () => {
-    const run = fakeRun(
+    const run = catalogRun(
       JSON.stringify({
         version: '2.0.0',
         peerDependencies: { '@deepseek-ai/dsh': '>=0.2.0' }
@@ -107,10 +152,10 @@ describe('createPluginManager.check', () => {
     expect(check.dshPeer).toBe('>=0.2.0')
   })
 
-  it('不兼容：主包满足但 dsh 子包锁 ^0.2.0-rc.1（better-sidebar 0.24.1 真实场景）', async () => {
-    const run = fakeRun(
+  it('不兼容：未声明主包但新版 dsh 子包锁 ^0.2.0-rc.1', async () => {
+    const run = catalogRun(
       JSON.stringify({
-        version: '0.24.1',
+        version: '1.2.0',
         peerDependencies: {
           react: '^18.2.0',
           '@deepseek-ai/dsh-llm': '^0.2.0-rc.1',
@@ -130,7 +175,7 @@ describe('createPluginManager.check', () => {
   })
 
   it('检查到有新版：结果落盘，checkState 可读回（切走再回来仍有标记）', async () => {
-    const run = fakeRun(
+    const run = catalogRun(
       JSON.stringify({
         version: '2.0.0',
         peerDependencies: { '@deepseek-ai/dsh': '>=0.1.7-rc.2' },
@@ -139,7 +184,7 @@ describe('createPluginManager.check', () => {
     )
     const stateStore = memoryStore()
     const manager = createPluginManager({ ...baseOptions(run), stateStore })
-    await manager.check(localInstance(), '@xbzbing/dsh-git-panel')
+    const check = await manager.check(localInstance(), '@xbzbing/dsh-git-panel')
 
     const snapshot = await manager.checkState(localInstance())
     expect(snapshot.updates['@xbzbing/dsh-git-panel']).toEqual({
@@ -147,7 +192,15 @@ describe('createPluginManager.check', () => {
       latest: '2.0.0',
       compatible: true,
       dshPeer: '>=0.1.7-rc.2',
-      dshVersion: '0.1.7-rc.2'
+      dshVersion: '0.1.7-rc.2',
+      catalog: check.catalog
+    })
+    expect(check.catalog).toMatchObject({
+      current: '1.1.0',
+      recommended: '2.0.0',
+      registry: 'npmmirror',
+      omitted: 0,
+      versions: [{ version: '2.0.0', compatible: true, bundle: true, prerelease: false }]
     })
     expect(snapshot.lastCheckedAt).not.toBeNull()
     expect(snapshot.checking).toEqual([])
@@ -160,7 +213,7 @@ describe('createPluginManager.check', () => {
 
   it('已装版本高于 registry latest（手动装了更新版）→ 不算有更新，也不落盘标记', async () => {
     // 已装 1.1.0，registry latest 1.0.9（更旧）→ 不应报「有更新」。
-    const run = fakeRun(
+    const run = catalogRun(
       JSON.stringify({
         version: '1.0.9',
         peerDependencies: { '@deepseek-ai/dsh': '>=0.1.7-rc.2' }
@@ -175,7 +228,7 @@ describe('createPluginManager.check', () => {
 
   it('已是最新：清掉可升级标记，但发布时间快照留下（同一版本发布时间恒定）', async () => {
     // 已装 1.1.0，registry latest 也是 1.1.0 → 无更新
-    const run = fakeRun(
+    const run = catalogRun(
       JSON.stringify({
         version: '1.1.0',
         peerDependencies: {},
@@ -253,7 +306,8 @@ describe('createPluginManager.check', () => {
     const run = fakeRun(
       (args) => {
         // add 之后已装版本切到 2.0.0：list 随之反映新版本。
-        if (args.includes('add')) {
+        if (args.includes('view') && args.includes('name')) return fakeMetadata(args)
+        if (args.includes('add') && !args.includes('store')) {
           upgraded = true
           return okResult()
         }
@@ -308,7 +362,8 @@ describe('createPluginManager.check', () => {
     let upgraded = false
     const run = fakeRun(
       (args) => {
-        if (args.includes('add')) {
+        if (args.includes('view') && args.includes('name')) return fakeMetadata(args)
+        if (args.includes('add') && !args.includes('store')) {
           upgraded = true
           return okResult()
         }
@@ -383,7 +438,15 @@ describe('createPluginManager.check', () => {
     })
     const run = fakeRun(async () => {
       await gate
-      return okResult(JSON.stringify({ version: '2.0.0', peerDependencies: {} }))
+      return okResult(
+        JSON.stringify({
+          versions: ['2.0.0'],
+          name: '@xbzbing/dsh-git-panel',
+          version: '2.0.0',
+          peerDependencies: {},
+          dsh: { bundle: { patch: 'cordis.patch.yml' } }
+        })
+      )
     })
     const manager = createPluginManager({ ...baseOptions(run), stateStore: memoryStore() })
     const pending = manager.check(localInstance(), '@xbzbing/dsh-git-panel')
@@ -404,15 +467,15 @@ describe('createPluginManager.check', () => {
   })
 
   it('兼容判定按实际执行命令的 dsh 版本（注册表固定版本未装、回落到 hub 副本时不再误报兼容）', async () => {
-    const run = fakeRun(
+    const run = catalogRun(
       JSON.stringify({
-        version: '0.24.1',
+        version: '1.2.0',
         peerDependencies: { '@deepseek-ai/dsh-llm': '^0.2.0-rc.1' }
       })
     )
     const manager = createPluginManager(baseOptions(run))
     // 注册表固定 0.2.0-rc.1（hub 未装、PATH 未探到）→ 命令实际由 hub 的 0.1.7-rc.2 执行，
-    // 判定必须按 0.1.7-rc.2：0.24.1 的 ^0.2.0-rc.1 不满足 → 不给升级按钮。
+    // 判定必须按 0.1.7-rc.2：新版的 ^0.2.0-rc.1 不满足 → 不给升级按钮。
     const check = await manager.check(
       localInstance({ dshVersion: '0.2.0-rc.1' }),
       '@xbzbing/dsh-git-panel'
@@ -422,9 +485,9 @@ describe('createPluginManager.check', () => {
   })
 
   it('公共空间 + 自定义启动器：按系统 dsh 版本判兼容（0.2.0-rc.1 满足 ^0.2.0-rc.1）', async () => {
-    const run = fakeRun(
+    const run = catalogRun(
       JSON.stringify({
-        version: '0.24.1',
+        version: '1.2.0',
         peerDependencies: { '@deepseek-ai/dsh-llm': '^0.2.0-rc.1' }
       })
     )
@@ -443,11 +506,11 @@ describe('createPluginManager.check', () => {
   })
 
   it('本地安装的插件不查 npm：明确拒绝，且不发起 view 命令', async () => {
-    const run = fakeRun(VIEW_JSON, LOCAL_LIST_JSON)
+    const run = catalogRun(VIEW_JSON, LOCAL_LIST_JSON)
     const manager = createPluginManager(baseOptions(run))
     await expect(manager.check(localInstance(), 'local-plugin')).rejects.toMatchObject({
       code: 'invalid-state',
-      message: expect.stringContaining('不检查 npm 更新')
+      message: expect.stringContaining('不是可更新的 npm 来源')
     })
     // 只跑了 list；view 根本没有发起。
     expect(run).toHaveBeenCalledTimes(1)

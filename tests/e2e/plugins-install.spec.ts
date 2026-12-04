@@ -7,17 +7,19 @@ import {
   LATEST_VERSION,
   launchPluginApp,
   openDetail,
+  openUpgradeConfirmation,
   readMutations,
   seedInstance,
   seedPluginFixture,
   type PluginFixture
 } from './plugins-fixture'
 import { openSelect } from './select'
+import { E2E_TIMEOUT } from './timeouts'
 
 /**
  * 插件安装：两步确认（解析出最大稳定版、确认后才下发 add）、安装源默认档跟随应用镜像设置。
  *
- * 假 dsh 只记录 add 参数，不改真实依赖；因此这些用例之间没有状态耦合。
+ * 假官方 operations 会更新隔离 profile，断言实际精确版本与安全替换步骤。
  */
 const DATA_DIR = e2eDataDir('e2e-plugins-install')
 
@@ -27,7 +29,7 @@ let fixture: PluginFixture
 
 test.beforeAll(async () => {
   fixture = await seedPluginFixture(DATA_DIR)
-  const launched = await launchPluginApp(DATA_DIR)
+  const launched = await launchPluginApp(DATA_DIR, { DSH_E2E_PLUGIN_SECOND: '1' })
   app = launched.app
   win = launched.win
   await seedInstance(win, DATA_DIR)
@@ -39,7 +41,6 @@ test.afterAll(async () => {
 })
 
 test('安装两步：确定解析出版本、确认后才下发带 --registry 的 name@版本', async () => {
-  test.setTimeout(120_000)
   await openDetail(win)
   const before = (await readMutations(fixture.mutationLog)).length
 
@@ -63,7 +64,7 @@ test('安装两步：确定解析出版本、确认后才下发带 --registry �
 
   // 第二步：解析出的版本是最大稳定版（假 registry 的 dist-tag 滞后、versions 乱序）。
   const versionRow = win.getByTestId('install-confirm-version')
-  await expect(versionRow).toBeVisible({ timeout: 20_000 })
+  await expect(versionRow).toBeVisible({ timeout: E2E_TIMEOUT.operation })
   await expect(versionRow).toContainText(LATEST_VERSION)
   // 版本演进：左旧右新 —— 已装 1.0.0 在左、目标徽标在右，箭头本身说明替换。
   await expect(versionRow).toContainText(INSTALLED_VERSION)
@@ -114,18 +115,20 @@ test('安装两步：确定解析出版本、确认后才下发带 --registry �
   await win.getByTestId('install-plugin-submit').click()
   await expect(dialog).toBeHidden({ timeout: 60_000 })
   const mutations = await readMutations(fixture.mutationLog)
-  expect(mutations.length).toBe(before + 1)
+  expect(mutations.length).toBe(before + 2)
+  expect(mutations.at(-2)?.cmd).toBe('remove')
   const add = mutations.at(-1)
   expect(add?.cmd).toBe('add')
   // 安装规格是解析出的具体版本，且与解析同源。
   expect(add?.args[0]).toBe(`demo-plugin@${LATEST_VERSION}`)
   expect(add?.args).toContain('--registry')
   expect(add?.args).toContain('https://registry.npmmirror.com')
+  expect(add?.args).toContain('--save-exact')
 
   // 输入变更作废确认区：重新打开后改内容应回到第一步。
   await win.getByTestId('plugins-install-btn').click()
   await expect(dialog).toBeVisible()
-  await win.getByTestId('install-plugin-input').fill('demo-plugin@1.0.0')
+  await win.getByTestId('install-plugin-input').fill(`demo-plugin@${LATEST_VERSION}`)
   await win.getByTestId('install-plugin-submit').click()
   await expect(versionRow).toContainText('重装', { timeout: 20_000 })
   // 同版本不走演进行：单徽标 + 重装说明，没有箭头。
@@ -137,7 +140,6 @@ test('安装两步：确定解析出版本、确认后才下发带 --registry �
 })
 
 test('安装源默认档跟随应用镜像设置：设为 npmjs 后对话框默认 npmjs', async () => {
-  test.setTimeout(120_000)
   // 应用级镜像设置为 npmjs（编辑实例对话框写的就是它），刷新让设置水合进渲染层。
   const saved = await win.evaluate(() =>
     window.dshHub.settings.update({ npmRegistry: 'https://registry.npmjs.org' })
@@ -145,7 +147,7 @@ test('安装源默认档跟随应用镜像设置：设为 npmjs 后对话框默�
   expect(saved.ok).toBe(true)
   await win.reload()
   await expect(win.getByTestId('view-home').or(win.getByTestId('view-detail'))).toBeVisible({
-    timeout: 15_000
+    timeout: E2E_TIMEOUT.operation
   })
   await openDetail(win)
 
@@ -157,15 +159,18 @@ test('安装源默认档跟随应用镜像设置：设为 npmjs 后对话框默�
   await expect(win.getByTestId('install-plugin-dialog')).toBeHidden()
 
   // 升级确认的默认档 = npmjs（与 check 同口径），且解析出的徽标同档。
-  const upgrade = win.getByTestId('plugin-upgrade-demo-plugin')
+  const upgrade = win.getByTestId('plugin-upgrade-other-plugin')
   if (!(await upgrade.isVisible())) {
-    await win.getByTestId('plugin-check-demo-plugin').click()
+    await win.getByTestId('plugin-check-other-plugin').click()
   }
-  await expect(upgrade).toBeVisible({ timeout: 20_000 })
-  await upgrade.click()
+  await expect(upgrade).toBeVisible({ timeout: E2E_TIMEOUT.operation })
+  await openUpgradeConfirmation(win, 'other-plugin')
   const dialog = win.getByTestId('upgrade-confirm-dialog')
   await expect(dialog).toBeVisible()
-  await expect(win.getByTestId('upgrade-confirm-source')).toHaveAttribute('data-value', 'npmjs')
+  await expect(win.getByTestId('install-confirm-version')).toBeVisible({
+    timeout: E2E_TIMEOUT.operation
+  })
+  await expect(dialog.locator('.section-summary')).toContainText('npmjs')
   await win.getByTestId('upgrade-confirm-cancel').click()
   await expect(dialog).toBeHidden()
 
@@ -174,6 +179,6 @@ test('安装源默认档跟随应用镜像设置：设为 npmjs 后对话框默�
   expect(restored.ok).toBe(true)
   await win.reload()
   await expect(win.getByTestId('view-home').or(win.getByTestId('view-detail'))).toBeVisible({
-    timeout: 15_000
+    timeout: E2E_TIMEOUT.operation
   })
 })

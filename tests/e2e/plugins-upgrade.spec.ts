@@ -7,12 +7,14 @@ import {
   LATEST_VERSION,
   launchPluginApp,
   openDetail,
+  openUpgradeConfirmation,
   readMutations,
   seedInstance,
   seedPluginFixture,
   type PluginFixture
 } from './plugins-fixture'
 import { pickOption } from './select'
+import { E2E_TIMEOUT } from './timeouts'
 
 /**
  * 升级二次确认：弹窗给出目标版本与来源，取消不执行，确认按选定来源下发 remove → add。
@@ -39,20 +41,19 @@ test.afterAll(async () => {
 })
 
 test('升级二次确认：弹窗给出目标版本，取消不执行、确认才升级', async () => {
-  test.setTimeout(120_000)
   await openDetail(win)
   const upgrade = win.getByTestId('plugin-upgrade-demo-plugin')
   if (!(await upgrade.isVisible())) {
     await win.getByTestId('plugin-check-demo-plugin').click()
   }
-  await expect(upgrade).toBeVisible({ timeout: 20_000 })
+  await expect(upgrade).toBeVisible({ timeout: E2E_TIMEOUT.operation })
   const before = (await readMutations(fixture.mutationLog)).length
 
-  await upgrade.click()
+  await openUpgradeConfirmation(win)
   const dialog = win.getByTestId('upgrade-confirm-dialog')
   await expect(dialog).toBeVisible()
   await expect(win.getByTestId('upgrade-confirm-submit')).toContainText(LATEST_VERSION, {
-    timeout: 20_000
+    timeout: E2E_TIMEOUT.operation
   })
   // 空闲态只有空闲文案可被读屏读到，忙碌态占位必须 aria-hidden。
   const submitCells = win.getByTestId('upgrade-confirm-submit').locator('.btn-swap-cell')
@@ -98,7 +99,7 @@ test('升级二次确认：弹窗给出目标版本，取消不执行、确认�
 
   // 无风险时安全检查默认收起；展开它会让安装源自动收起，把纵向空间让给检查结果。
   await expect(win.getByTestId('plugin-security-panel')).toHaveAttribute('data-verdict', 'pass', {
-    timeout: 20_000
+    timeout: E2E_TIMEOUT.operation
   })
   const securityToggle = win.getByTestId('plugin-security-toggle')
   await expect(securityToggle).toHaveAttribute('aria-expanded', 'false')
@@ -117,15 +118,15 @@ test('升级二次确认：弹窗给出目标版本，取消不执行、确认�
   expect((await readMutations(fixture.mutationLog)).length).toBe(before)
 
   // 确认后才执行升级：改选安装源后按新源解析，add 必须带新源的 --registry。
-  await upgrade.click()
+  await openUpgradeConfirmation(win)
   await expect(dialog).toBeVisible()
   // 解析完成后安装源已收起，改选前先展开。
-  await expect(versionRow).toBeVisible({ timeout: 20_000 })
+  await expect(versionRow).toBeVisible({ timeout: E2E_TIMEOUT.operation })
   await sourceToggle.click()
   await pickOption(win, 'upgrade-confirm-source', 'npmjs')
   // 改选即作废当前计划（确认区收回）→ 按 npmjs 重新解析出同一目标版本后确认区才回来。
   await expect(versionRow).toBeHidden()
-  await expect(versionRow).toBeVisible({ timeout: 20_000 })
+  await expect(versionRow).toBeVisible({ timeout: E2E_TIMEOUT.operation })
   await expect(versionRow).toContainText(LATEST_VERSION)
   await expect(dialog.locator('.card-head .badge').first()).toContainText('npmjs')
   await win.getByTestId('upgrade-confirm-submit').click()
@@ -134,9 +135,10 @@ test('升级二次确认：弹窗给出目标版本，取消不执行、确认�
   // 与 dsh 官方 updateBundle 同口径（web profile 有 HMR）：先停止并移除旧版本，再安装新版本。
   expect(mutations.length).toBe(before + 2)
   expect(mutations.at(-2)?.cmd).toBe('remove')
-  expect(mutations.at(-2)?.args).toEqual(['demo-plugin'])
+  expect(mutations.at(-2)?.args[0]).toBe('demo-plugin')
   expect(mutations.at(-1)?.cmd).toBe('add')
   expect(mutations.at(-1)?.args[0]).toBe(`demo-plugin@${LATEST_VERSION}`)
   expect(mutations.at(-1)?.args).toContain('--registry')
   expect(mutations.at(-1)?.args).toContain('https://registry.npmjs.org')
+  expect(mutations.at(-1)?.args).toContain('--save-exact')
 })

@@ -126,6 +126,13 @@ const bridge: DshHubBridge = {
     list: (id: string, locale?: 'zh' | 'en') =>
       ipcRenderer.invoke(PLUGIN_IPC.list, id, locale ?? 'zh'),
     check: (id: string, name: string) => ipcRenderer.invoke(PLUGIN_IPC.check, id, name),
+    listVersions: (id, name, options) =>
+      ipcRenderer.invoke(PLUGIN_IPC.listVersions, id, name, options ?? {}),
+    setVersionLocked: (id, name, locked) =>
+      ipcRenderer.invoke(PLUGIN_IPC.setVersionLocked, id, name, locked),
+    operations: (id) => ipcRenderer.invoke(PLUGIN_IPC.operations, id),
+    cancelOperation: (id, operationId) =>
+      ipcRenderer.invoke(PLUGIN_IPC.cancelOperation, id, operationId),
     checkState: (id: string) => ipcRenderer.invoke(PLUGIN_IPC.checkState, id),
     install: (id: string, spec: string, options?: PluginInstallOptions) =>
       ipcRenderer.invoke(PLUGIN_IPC.install, id, spec, options),

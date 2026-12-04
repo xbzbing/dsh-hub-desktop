@@ -2,6 +2,7 @@ import { rm } from 'node:fs/promises'
 import { expect, test } from '@playwright/test'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { e2eDataDir } from './data-dir'
+import { E2E_TIMEOUT } from './timeouts'
 import {
   LATEST_VERSION,
   launchPluginApp,
@@ -39,7 +40,6 @@ test.afterAll(async () => {
 })
 
 test('安装开始后不可取消：只能放到后台，后台安装结束刷新列表并留痕', async () => {
-  test.setTimeout(120_000)
   // 让假 dsh 的 view 慢 1.5 秒、add 慢 3 秒：分别拉开解析与安装的可观察窗口。
   await app.close()
   const launched = await launchPluginApp(DATA_DIR, {
@@ -62,7 +62,9 @@ test('安装开始后不可取消：只能放到后台，后台安装结束刷�
   await expect(win.getByTestId('install-plugin-cancel')).toBeVisible()
   await expect(win.getByTestId('install-plugin-background')).toHaveCount(0)
   await expect(dialog.locator('.x-btn')).toHaveCount(1)
-  await expect(win.getByTestId('install-confirm-version')).toBeVisible({ timeout: 20_000 })
+  await expect(win.getByTestId('install-confirm-version')).toBeVisible({
+    timeout: E2E_TIMEOUT.operation
+  })
   await win.getByTestId('install-plugin-submit').click()
 
   // 开始后不可取消：取消按钮收起、右上角关闭按钮隐藏，Escape 也关不掉。
@@ -85,8 +87,9 @@ test('安装开始后不可取消：只能放到后台，后台安装结束刷�
   // 安装完成（假 dsh 延迟 3 秒后写 add）：提示消失，信息栏有已安装记录。
   await expect
     .poll(async () => (await readMutations(fixture.mutationLog)).length, { timeout: 30_000 })
-    .toBe(before + 1)
+    .toBe(before + 2)
   const mutations = await readMutations(fixture.mutationLog)
+  expect(mutations.at(-2)?.cmd).toBe('remove')
   expect(mutations.at(-1)?.cmd).toBe('add')
   expect(mutations.at(-1)?.args[0]).toBe(`demo-plugin@${LATEST_VERSION}`)
   await expect(running).toBeHidden({ timeout: 15_000 })

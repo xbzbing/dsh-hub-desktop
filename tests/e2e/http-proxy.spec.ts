@@ -94,7 +94,6 @@ test.afterAll(async () => {
 })
 
 test('HTTP 实例经认证代理启动、打开，清空代理后直连', async () => {
-  test.setTimeout(180_000)
   const created = await win.evaluate(
     async ({ proxyPort: port, targetPort: destinationPort }) => {
       const result = await window.dshHub.instances.create({

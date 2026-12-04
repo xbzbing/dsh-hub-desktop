@@ -36,6 +36,71 @@ afterEach(async () => {
 const VALID_LOCAL = { transport: 'local', name: 'IPC 实例' }
 
 describe('registerIpc：插件管理', () => {
+  it('plugin:listVersions：目录来源经枚举校验，不能传任意地址', async () => {
+    const created = (await invoke('instances:create', VALID_LOCAL)) as {
+      ok: boolean
+      value: { id: string }
+    }
+    const result = await invoke('plugin:listVersions', created.value.id, 'demo-plugin', {
+      registry: 'npmjs'
+    })
+    expect(result).toMatchObject({ ok: true })
+    expect(pluginManagerFake.listVersions).toHaveBeenCalledWith(
+      expect.objectContaining({ id: created.value.id }),
+      'demo-plugin',
+      { registry: 'npmjs' }
+    )
+    expect(
+      await invoke('plugin:listVersions', created.value.id, 'demo-plugin', {
+        registry: 'https://evil.invalid'
+      })
+    ).toMatchObject({ ok: false, code: 'invalid-input' })
+  })
+
+  it('plugin:setVersionLocked：只接受本机实例、合法包名及布尔值', async () => {
+    const created = (await invoke('instances:create', VALID_LOCAL)) as {
+      ok: boolean
+      value: { id: string }
+    }
+    expect(
+      await invoke('plugin:setVersionLocked', created.value.id, 'demo-plugin', true)
+    ).toMatchObject({ ok: true })
+    expect(pluginManagerFake.setVersionLocked).toHaveBeenCalledWith(
+      expect.objectContaining({ id: created.value.id }),
+      'demo-plugin',
+      true
+    )
+    expect(
+      await invoke('plugin:setVersionLocked', created.value.id, 'demo-plugin', 'true')
+    ).toMatchObject({ ok: false, code: 'invalid-input' })
+    expect(
+      await invoke('plugin:setVersionLocked', created.value.id, '--unsafe', true)
+    ).toMatchObject({ ok: false, code: 'invalid-input' })
+  })
+
+  it('plugin:operations 和取消：操作标识不能作为任意命令', async () => {
+    const created = (await invoke('instances:create', VALID_LOCAL)) as {
+      ok: boolean
+      value: { id: string }
+    }
+    expect(await invoke('plugin:operations', created.value.id)).toMatchObject({
+      ok: true,
+      value: []
+    })
+    expect(
+      await invoke('plugin:cancelOperation', created.value.id, 'not-an-operation')
+    ).toMatchObject({ ok: false, code: 'invalid-input' })
+    const operationId = 'dc2b5b96-9a8c-4b5e-8a7a-37d4e5d69547'
+    expect(await invoke('plugin:cancelOperation', created.value.id, operationId)).toMatchObject({
+      ok: true,
+      value: { cancelled: false }
+    })
+    expect(pluginManagerFake.cancelOperation).toHaveBeenCalledWith(
+      expect.objectContaining({ id: created.value.id }),
+      operationId
+    )
+  })
+
   it('plugin:list：本机实例转发给 pluginManager', async () => {
     const created = (await invoke('instances:create', VALID_LOCAL)) as {
       ok: boolean

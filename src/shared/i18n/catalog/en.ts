@@ -415,6 +415,58 @@ export const EN_MESSAGES = {
   'detail.plugin.loading': 'Loading plugins…',
   'detail.plugin.checkUpdate': 'Check update',
   'detail.plugin.checking': 'Checking…',
+  'detail.plugin.notChecked': 'Not checked',
+  'detail.plugin.checkQueued': 'Queued…',
+  'detail.plugin.recheck': 'Check again',
+  'detail.plugin.retryCheck': 'Retry check',
+  'detail.plugin.checkCurrentList': 'Check current list ({count})',
+  'detail.plugin.batchSummary':
+    'Checked {count} · Skipped locked {locked} / unsupported {source} / busy {busy}',
+  'detail.plugin.profileBusy': 'A plugin operation is running on this profile',
+  'detail.plugin.lockVersion': 'Lock version',
+  'detail.plugin.unlockVersion': 'Unlock version',
+  'detail.plugin.versionLocked': 'Locked at {version}',
+  'detail.plugin.versionChangedExternally': 'Version changed externally',
+  'detail.plugin.lockFailed': 'Failed to save version lock',
+  'detail.plugin.sourceState.file': 'Locally maintained',
+  'detail.plugin.sourceState.github': 'Git source',
+  'detail.plugin.sourceState.bundled': 'Updated with dsh',
+  'detail.plugin.availableVersions': '{count} newer versions',
+  'detail.plugin.selectVersion': 'Select version',
+  'detail.plugin.currentVersion': 'Current {version}',
+  'detail.plugin.versionContinue': 'Continue to confirmation',
+  'detail.plugin.versionDefaultNote':
+    'Only compatible, non-deprecated stable releases are recommended. Selecting does not install.',
+  'detail.plugin.showPrerelease': 'Show prereleases',
+  'detail.plugin.newerVersions': 'Newer versions',
+  'detail.plugin.noStableUpdate': 'No stable update',
+  'detail.plugin.versionRecommended': 'Recommended',
+  'detail.plugin.versionPrerelease': 'Prerelease',
+  'detail.plugin.versionNotBundle': 'No valid bundle declaration; cannot install',
+  'detail.plugin.versionDeprecated': 'Deprecated: {reason}',
+  'detail.plugin.prereleaseHidden':
+    'Prereleases are available; enable the option above to view them.',
+  'detail.plugin.versionsOmitted': 'Bounded catalog: {count} more versions omitted.',
+  'detail.plugin.catalogStale': 'The installed version changed. Refresh the list and check again.',
+  'detail.plugin.stopConsent':
+    'If running, I agree to stop this Hub-managed instance before replacing plugins; I will restart it manually afterward. Externally managed instances must be stopped manually first.',
+  'detail.plugin.operation.preparing': 'Preparing resources and checking identity',
+  'detail.plugin.operation.stopping': 'Stopping instance',
+  'detail.plugin.operation.removing': 'Removing old version',
+  'detail.plugin.operation.installing': 'Installing exact version',
+  'detail.plugin.operation.validating': 'Validating installation',
+  'detail.plugin.operation.applying': 'Restoring enabled state',
+  'detail.plugin.operation.restoring': 'Restoring original version',
+  'detail.plugin.operation.done': 'Operation complete',
+  'detail.plugin.operation.error': 'Operation failed / verify the result',
+  'detail.plugin.operation.cancelled': 'Cancelled',
+  'detail.plugin.operation.waiting': 'Waiting for main-process operation state',
+  'detail.plugin.operation.queryFailed':
+    'Operation state unavailable: {msg}. Verify the result before retrying.',
+  'detail.plugin.operation.cancel': 'Cancel preparation',
+  'detail.plugin.operation.cancelling': 'Requesting cancellation…',
+  'detail.plugin.operation.cancelRejected':
+    'The operation can no longer be cancelled. Wait for completion or recovery.',
   'detail.plugin.checkAll': 'Check all',
   'detail.plugin.checkingAll': 'Checking…',
   'detail.plugin.checkLocked': 'Check all is running; single checks unlock when it finishes',
@@ -504,10 +556,10 @@ export const EN_MESSAGES = {
   'detail.plugin.upgradeInterruptNote':
     'Upgrading stops and removes the old version before installing the new one; features that depend on the plugin are briefly interrupted',
   'detail.plugin.upgradeRunningNote':
-    'Upgrade in progress and cannot be cancelled; send it to the background and you will be notified when it finishes',
+    'Preparation can be cancelled. After switching starts, only backgrounding is available; phases and results come from the main process',
   'detail.plugin.upgradeBackground': 'Send to background',
   'detail.plugin.installRunningNote':
-    'Installation has started and cannot be cancelled; run it in the background to keep working',
+    'Preparation can be cancelled. Once writing starts, only backgrounding is available; phases and results come from the main process',
   'detail.plugin.installBackground': 'Run in background',
   'detail.plugin.installBackgroundRunning': 'Installing in background: {specs}',
   'detail.plugin.upgradeFailedInline': 'Failed to upgrade: {msg}',
@@ -936,6 +988,186 @@ export const EN_MESSAGES = {
   'detail.plugin.security.code.vuln.malware': '{count} malware advisories matched',
   'detail.plugin.security.code.vuln.unavailable': 'Vulnerability lookup did not finish',
   'detail.plugin.security.code.vuln.skipped': 'Vulnerability check skipped',
+
+  // —— 主进程：插件更新与操作回执 ——
+  'main.plugin.update.exactVersion': 'The update target must be an exact version',
+  'main.plugin.update.previousUnknown':
+    'The previous version or source cannot be confirmed, so replacement is unsafe; verify the installed plugin first',
+  'main.plugin.update.noDowngrade': 'Plugins cannot be downgraded through the update action',
+  'main.plugin.update.managedRequired':
+    'The target dsh lacks the safe package operations API; update dsh before replacing plugins',
+  'main.plugin.update.targetMismatch':
+    'The target package name, version or bundle declaration does not match the installation plan; replacement was blocked',
+  'main.plugin.update.compatibilityUnknown':
+    'Compatibility with dsh cannot be verified; update the version metadata or dsh and try again',
+  'main.plugin.update.compatibilityConfirm':
+    'The target version is incompatible with dsh; explicitly confirm the risks for this exact version pair',
+  'main.plugin.update.installedMismatch':
+    'The installed package name, exact version or bundle differs from what was confirmed; enabling was refused',
+  'main.plugin.update.installedIncompatible':
+    'The installed package failed the dsh compatibility check; enabling was refused',
+  'main.plugin.update.artifactMismatch':
+    'The installation artifact differs from the confirmed security check; check and confirm again',
+  'main.plugin.update.changedDuringPreparation':
+    'The plugin changed during preparation; confirm the installation plan again',
+  'main.plugin.phase.stopping': 'Stopping the Hub-managed instance',
+  'main.plugin.phase.removing':
+    'Removing the previous version while preserving its enabled state and recovery source',
+  'main.plugin.phase.installing':
+    'Installing the confirmed exact version; missing dependencies and builds may still take time',
+  'main.plugin.phase.validating':
+    'Verifying the actual package name, version, bundle and compatibility',
+  'main.plugin.phase.enableNextStart':
+    'Saving the enabled selection; the new version loads on the next start',
+  'main.plugin.phase.keepDisabled': 'Keeping the plugin disabled without starting it',
+  'main.plugin.phase.restoring': 'Restoring the previous version, source and enabled state',
+  'main.plugin.phase.undoInstall': 'Undoing the incomplete new installation',
+  'main.plugin.update.restoreFailed':
+    'The update and recovery both failed; verify the actual plugin state manually. Installation failure: {reason}; recovery failure: {restoreReason}',
+  'main.plugin.update.restored':
+    'The update failed; previous version {version} and its enabled state were restored: {reason}',
+  'main.plugin.update.installUndone':
+    'Installation failed; the new installation was undone: {reason}',
+  'main.plugin.operation.interrupted':
+    'The previous operation was interrupted and its actual result is unknown; verify the installed version before retrying',
+  'main.plugin.operation.quarantined':
+    'The previous plugin command result is still unknown; this profile cannot be changed yet',
+  'main.plugin.operation.busy':
+    'A plugin operation is running on this profile; wait for it to finish before retrying',
+  'main.plugin.operation.targetConflict':
+    'The same operation ID cannot be used for different plugin targets',
+  'main.plugin.operation.alreadySubmitted':
+    'This operation was already submitted; read its status instead of running it again',
+  'main.plugin.operation.instanceConflict':
+    'This operation ID is being used for another instance and cannot be submitted again',
+  'main.plugin.operation.cancelledBeforeSwitch':
+    'The plugin operation was cancelled before entering the switch phase',
+
+  // —— 主进程：版本策略与运行态租约 ——
+  'main.plugin.managerUnavailable': 'Plugin management is unavailable',
+  'main.plugin.update.previousSourceUnknown':
+    'The previous installation source cannot be confirmed; replacement was blocked to preserve recovery',
+  'main.plugin.catalog.locked':
+    'The plugin version is locked; unlock it before checking or updating',
+  'main.plugin.catalog.busy':
+    'A plugin operation is running on this profile; update checks are temporarily unavailable',
+  'main.plugin.catalog.notInstalled': 'Plugin is not installed: {name}',
+  'main.plugin.catalog.sourceManaged':
+    'This plugin is not from an updatable npm source; its version is maintained at the original source',
+  'main.plugin.catalog.changedDuringCheck':
+    'The plugin changed during the check; check the version catalog again',
+  'main.plugin.catalog.lockBusy':
+    'A plugin operation is running on this profile; its version locks cannot be changed yet',
+  'main.plugin.catalog.sourceNoLock':
+    'This source does not use npm updates and does not need a version lock',
+  'main.plugin.catalog.checking':
+    'This plugin is being checked; wait for the current check to finish',
+  'main.plugin.catalog.policyChanged': 'The plugin update policy changed; check again',
+  'main.plugin.update.sourceIdentityUnknown':
+    'The source package name is unconfirmed; direct installation into a profile with version-locked plugins is blocked. Verify the source or use a separate profile',
+  'main.plugin.update.targetUnknown': 'The exact installation version cannot be determined',
+  'main.plugin.phase.installingSource': 'Installing the confirmed source package',
+  'main.plugin.update.sourceManagedRequired':
+    'The target dsh lacks the safe package operations API; update dsh first',
+  'main.plugin.phase.validatingSource': 'Verifying the installed source and bundle',
+  'main.plugin.update.sourceResultUnknown':
+    'The source installation result cannot be uniquely identified; verify the actual profile state',
+  'main.plugin.update.enableRestoreManual':
+    'The previous package is still installed but disabled; review its contents before enabling it again.',
+  'main.plugin.update.sourceNoBundle':
+    'The installed source package does not declare a bundle; enabling was refused',
+  'main.plugin.phase.sourceKeepDisabled': 'Keeping the plugin disabled',
+  'main.plugin.phase.sourceEnableNextStart':
+    'Saving the enabled selection; it takes effect on the next start',
+  'main.plugin.update.newerRequired':
+    'The update target must be strictly newer than the confirmed installed version',
+  'main.plugin.runtime.unknown':
+    'Cannot verify the instance runtime state; plugin changes have been blocked',
+  'main.plugin.runtime.contextChanged':
+    'The instance configuration or dsh entry changed; confirm the plugin operation again',
+  'main.plugin.runtime.sharedUnknown':
+    'Shared-space exclusivity could not be verified; plugin changes have been blocked',
+  'main.plugin.runtime.sharedBusy':
+    'An external dsh instance is using shared space; stop external instances or use isolated space',
+  'main.plugin.runtime.leaseBusy':
+    'The instance is updating plugins; starting, taking over or upgrading its runtime is temporarily blocked',
+  'main.plugin.runtime.startsPending':
+    'Instance start tasks have not drained; plugin updates are blocked',
+  'main.plugin.runtime.startCancelled': 'The instance start was cancelled',
+  'main.plugin.runtime.exitingOrUpgrading':
+    'The instance is exiting or upgrading its runtime; plugin updates are blocked',
+  'main.plugin.runtime.externalOwned':
+    'The externally managed dsh process belongs to the user; Hub cannot manage its plugin updates',
+  'main.plugin.runtime.stopConfirmation':
+    'Plugin updates require stopping the instance first; confirm and try again',
+  'main.plugin.runtime.treeUnknownReopen':
+    'The instance process tree exit cannot be confirmed; quit the remaining processes and reopen the application',
+  'main.plugin.runtime.treeUnknown':
+    'The instance process tree exit cannot be confirmed; plugin updates are blocked',
+  'main.plugin.runtime.notStopped': 'The instance has not stopped; plugin updates are blocked',
+
+  // —— 主进程：版本目录与安装资源验证 ——
+  'main.plugin.catalog.invalidName':
+    'The plugin package name is invalid; the version catalog cannot be read',
+  'main.plugin.catalog.invalidInstalledVersion':
+    'The installed version of plugin {name} is not a complete SemVer; the version catalog cannot be read',
+  'main.plugin.catalog.readFailed':
+    'Cannot read the version catalog for {name}; check the plugin source or network and try again',
+  'main.plugin.artifact.responseTooLarge': 'The package response exceeds the size limit',
+  'main.plugin.artifact.metadataParseFailed': 'Version metadata cannot be parsed',
+  'main.plugin.artifact.cancelled': 'Plugin artifact preparation was cancelled',
+  'main.plugin.artifact.invalidTarget':
+    'Plugin artifacts require a valid package name and exact version',
+  'main.plugin.artifact.metadataMismatch':
+    'The version metadata package name or version does not match',
+  'main.plugin.artifact.registryMismatch': 'The package must come from the selected HTTPS registry',
+  'main.plugin.artifact.verificationFailed': 'Package verification failed',
+  'main.plugin.artifact.unsafeRoot': 'The plugin artifact root directory is unsafe',
+  'main.plugin.artifact.notOwned':
+    'Refusing to clean up a plugin artifact directory not owned by this operation',
+  'main.plugin.artifact.tooLarge': 'The package exceeds the size limit',
+  'main.plugin.artifact.proofMissing': 'The package has no integrity proof',
+  'main.plugin.artifact.proofTooLarge': 'The package integrity proof exceeds the limit',
+  'main.plugin.artifact.proofInvalid': 'The package integrity proof is invalid',
+  'main.plugin.artifact.integrityMismatch': 'The package integrity does not match',
+  'main.plugin.artifact.unsafeStructure': 'The package contains an unsafe path or structure',
+  'main.plugin.artifact.tooManyHeaders': 'The package tar header count exceeds the limit',
+  'main.plugin.artifact.invalidHeader': 'The package tar header is invalid',
+  'main.plugin.artifact.invalidLength': 'The package tar length is invalid',
+  'main.plugin.artifact.invalidChecksum': 'The package tar checksum is invalid',
+  'main.plugin.artifact.unsafeLink': 'The package contains an unsafe link',
+  'main.plugin.artifact.pathTooLong': 'The package tar long path exceeds the limit',
+  'main.plugin.artifact.invalidPax': 'The package pax structure is invalid',
+  'main.plugin.artifact.unsafePaxOverride': 'The package pax structural override is unsafe',
+  'main.plugin.artifact.truncated': 'The package tar is truncated',
+  'main.plugin.artifact.invalidEndMarker': 'The package tar end marker is invalid',
+  'main.plugin.artifact.identityMismatch': 'The package name or version does not match',
+  'main.plugin.artifact.structureUnverifiable': 'The package structure cannot be verified',
+
+  // —— 主进程：托管包操作协议 ——
+  'main.plugin.managed.cancelledBeforeStart':
+    'The plugin operation was cancelled before starting the command',
+  'main.plugin.managed.previousUnknown':
+    'The previous managed operation result for this profile is still unknown; further writes are blocked',
+  'main.plugin.managed.cancellationUnknown':
+    'The official package operation has not confirmed cancellation; the result is unknown and further profile writes are blocked',
+  'main.plugin.managed.signalExit':
+    'The managed command was terminated by {signal}; the plugin operation result is unknown',
+  'main.plugin.managed.resultUnknown':
+    'The managed plugin command result cannot be confirmed: {reason}',
+  'main.plugin.managed.receiptMissing':
+    'The managed plugin command has no valid completion receipt; its result is unknown: {reason}',
+  'main.plugin.managed.failed': 'The managed plugin operation failed',
+  'main.plugin.managed.probeInvalid':
+    'The target dsh did not return a valid capability probe receipt',
+  'main.plugin.managed.receiptInvalid':
+    'The managed plugin command completion receipt has an invalid shape; its result is unknown',
+  'main.plugin.managed.exitStatusMissing':
+    'The managed plugin command has no valid exit status; its result is unknown',
+  'main.plugin.managed.cancelledAndFinished':
+    'The plugin operation was cancelled and the official package operation has finished',
+  'main.plugin.managed.exitFailed': 'The managed plugin operation failed (exit {code}): {reason}',
+  'main.plugin.managed.noOutput': 'No diagnostic output',
 
   // —— 设置：插件安全检查 ——
   'settings.security': 'Security',

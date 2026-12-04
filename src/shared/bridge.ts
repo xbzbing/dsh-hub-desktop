@@ -39,6 +39,9 @@ import type {
   PluginEnableResult,
   PluginUpdateCheck,
   PluginUpgradeOptions,
+  PluginVersionCatalog,
+  PluginVersionLock,
+  PluginOperationSnapshot,
   VaultPolicy,
   VaultStatusSnapshot,
   IpcResult,
@@ -240,6 +243,18 @@ export interface DshHubBridge {
     list: (id: string, locale?: 'zh' | 'en') => Promise<IpcResult<PluginInfo[]>>
     /** 检查某插件的最新版本与 dsh peer 兼容性。 */
     check: (id: string, name: string) => Promise<IpcResult<PluginUpdateCheck>>
+    listVersions: (
+      id: string,
+      name: string,
+      options?: PluginRegistryOptions
+    ) => Promise<IpcResult<PluginVersionCatalog>>
+    setVersionLocked: (
+      id: string,
+      name: string,
+      locked: boolean
+    ) => Promise<IpcResult<PluginVersionLock | null>>
+    operations: (id: string) => Promise<IpcResult<PluginOperationSnapshot[]>>
+    cancelOperation: (id: string, operationId: string) => Promise<IpcResult<{ cancelled: boolean }>>
     /** 读取持久化的检查状态（可升级标记 + 在飞检查），挂载时恢复。 */
     checkState: (id: string) => Promise<IpcResult<PluginCheckSnapshot>>
     /** 安装插件；spec 为 npm 名 / name@version / github: / file: 形态。 */

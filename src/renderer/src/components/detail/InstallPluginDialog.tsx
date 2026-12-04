@@ -14,6 +14,8 @@ import PluginSecurityPanel from './PluginSecurityPanel'
 import { REGISTRY_CHOICES, registryLabel } from './registry-choices'
 import { usePluginPlanSecurity } from '../../lib/use-plugin-security-check'
 import { trackPluginInstall } from '../../lib/plugin-install-tracker'
+import { usePluginOperations } from '../../lib/use-plugin-operations'
+import PluginOperationPanel from './PluginOperationPanel'
 
 const BRIDGE = window.dshHub
 
@@ -51,6 +53,7 @@ export default function InstallPluginDialog(props: {
   const npmRegistry = useAppStore((state) => state.settings.npmRegistry)
   const securityEnabled = useAppStore((state) => state.settings.pluginSecurityCheck)
   const toast = useAppStore((state) => state.toast)
+  const instanceRunning = useAppStore((state) => state.statuses[instanceId]?.status === 'running')
 
   const [spec, setSpec] = useState('')
   // 默认安装源跟随应用设置的镜像档位（打开对话框时读取；设置改动后重开生效）。
@@ -68,6 +71,9 @@ export default function InstallPluginDialog(props: {
   /** 安装后启用：缺省按安全检查结论定（普通安装勾选）；取消则只安装，装完落在禁用态。 */
   const [enableAfter, setEnableAfter] = useState(true)
   const [riskAccepted, setRiskAccepted] = useState(false)
+  const [allowStopInstance, setAllowStopInstance] = useState(false)
+  const [operationId, setOperationId] = useState<string | null>(null)
+  const { operations, error: operationError } = usePluginOperations(instanceId, installing)
   /** 曾因输入变更作废过确认区：footer 提示改为「需重新确定」。 */
   const [reconfirmNeeded, setReconfirmNeeded] = useState(false)
   /** 本对话框是否已「放到后台」：收起即失效，安装结束后的收尾据此不再碰对话框状态。 */
@@ -97,6 +103,7 @@ export default function InstallPluginDialog(props: {
       // 输入即作废已确认的计划：确认区、风险勾选与在途取数都不再适用。
       setPlan(null)
       setRiskAccepted(false)
+      setAllowStopInstance(false)
       setReconfirmNeeded(true)
     }
   }
@@ -119,16 +126,20 @@ export default function InstallPluginDialog(props: {
     }
     setPlan(result.value)
     setRiskAccepted(false)
+    setAllowStopInstance(false)
     setReconfirmNeeded(false)
   }
 
   const install = async (): Promise<void> => {
     const bridge = BRIDGE
     const confirmed = plan
-    if (!bridge || confirmed === null || busy) return
+    if (!bridge || confirmed === null || busy || confirmed.compatible === null) return
     // 不兼容：未勾选风险确认时不允许提交（按钮同时禁用，这里再兜一层）。
     if (confirmed.compatible === false && !riskAccepted) return
     if (securityChecking || securityBlockedNow) return
+    if (instanceRunning && !allowStopInstance) return
+    const id = crypto.randomUUID()
+    setOperationId(id)
     setBusy(true)
     setInstalling(true)
     setInstallError(null)
@@ -140,7 +151,10 @@ export default function InstallPluginDialog(props: {
       bridge.plugin.install(instanceId, confirmed.installSpec, {
         enable: enableAfter,
         registry,
-        securityAcknowledged: securityAck
+        securityAcknowledged: securityAck,
+        compatibilityAcknowledged: riskAccepted,
+        allowStopInstance,
+        operationId: id
       })
     )
     if (!result.ok) {
@@ -201,7 +215,11 @@ export default function InstallPluginDialog(props: {
     busy ||
     securityChecking ||
     securityBlockedNow ||
-    (plan === null ? spec.trim() === '' : plan.compatible === false && !riskAccepted)
+    (plan === null
+      ? spec.trim() === ''
+      : plan.compatible === null ||
+        (plan.compatible === false && !riskAccepted) ||
+        (instanceRunning && !allowStopInstance))
 
   /** 阻止后返回第一步修改标识或安装源；保留输入，作废已确认的计划。 */
   const backToEdit = (): void => {
@@ -357,12 +375,31 @@ export default function InstallPluginDialog(props: {
               placement="above-start"
             />
           </div>
+          <label className="plugin-version-prerelease">
+            <input
+              type="checkbox"
+              checked={allowStopInstance}
+              disabled={installing}
+              onChange={(event) => setAllowStopInstance(event.target.checked)}
+              data-testid="install-confirm-stop-consent"
+            />
+            {t('detail.plugin.stopConsent')}
+          </label>
           {installError !== null && (
             <p className="meta err-text mt8" data-testid="install-plugin-error">
               {t('detail.plugin.installFailed', { msg: installError })}
             </p>
           )}
         </>
+      )}
+      {operationId && (
+        <PluginOperationPanel
+          t={t}
+          instanceId={instanceId}
+          operationId={operationId}
+          operation={operations.find((item) => item.operationId === operationId) ?? null}
+          error={operationError}
+        />
       )}
     </Modal>
   )

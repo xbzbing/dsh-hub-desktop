@@ -1,6 +1,7 @@
 import { _electron as electron, expect, test } from '@playwright/test'
 import { e2eDataDir, e2eEnv } from './data-dir'
 import { buildLaunchArgs } from './launch-args'
+import { captureWindowPng } from './capture'
 import {
   closeAboutWithButton,
   closeAboutWithEscape,
@@ -70,21 +71,11 @@ test('应用菜单的「关于」项打开叠加窗口,并展示版本与运行�
   await expect(about.getByTestId('about-electron')).not.toBeEmpty()
 
   // 目验材料:叠加窗口里的对话框(容器聚焦不画焦点描边)。
-  // Linux CI 的 Xvfb 没有合成器：CDP 截图报 "Unable to capture screenshot"，
-  // capturePage 报 UnknownVizError；截图只是目验材料，CI Linux 跳过，其余平台保留。
+  // 截图依赖合成器：Linux CI 的 Xvfb 与隐藏窗口都可能拿不到帧，这里只跳过落盘，不判失败。
   if (!(process.platform === 'linux' && process.env.CI)) {
     await about.waitForTimeout(300)
-    const shot = await app.evaluate(({ BrowserWindow }) => {
-      const aboutWindow = BrowserWindow.getAllWindows().find((window) =>
-        window.webContents.getURL().includes('window=about')
-      )
-      if (!aboutWindow) return null
-      return aboutWindow.webContents
-        .capturePage(undefined, { stayHidden: true })
-        .then((image) => image.toPNG())
-    })
-    if (shot === null) throw new Error('关于窗口截图失败：未找到 window=about')
-    await writeFile(join(SHOT_DIR, 'about-window.png'), Buffer.from(shot))
+    const shot = await captureWindowPng(app, 'window=about')
+    if (shot) await writeFile(join(SHOT_DIR, 'about-window.png'), shot)
   }
 
   // 关闭按钮收起的是整个叠加窗口

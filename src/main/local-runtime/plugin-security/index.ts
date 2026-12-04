@@ -16,6 +16,7 @@ import type {
   PluginSecurityReport
 } from '@shared/contracts'
 import { InstanceStoreError } from '../../registry/instance-store'
+import { pluginMessage } from '../plugin-messages'
 import { classifyPluginSpec, splitNpmSpec } from '../plugin-spec'
 import { SECURITY_LIMITS } from './limits'
 import { defaultSecurityFetcher, type SecurityFetcher } from './net'
@@ -50,6 +51,13 @@ export interface SecurityCheckInput {
 
 export interface PluginSecurityChecker {
   check(input: SecurityCheckInput): Promise<PluginSecurityReport>
+  /** 仅供主进程导入已验证包体；返回副本，不包含安装或放行权限。 */
+  peekArtifact?(spec: string, registry: PluginRegistryOption): VerifiedPluginArtifact | null
+}
+
+export interface VerifiedPluginArtifact {
+  bytes: Buffer
+  integrity: string
 }
 
 export interface PluginSecurityCheckerDeps {
@@ -60,6 +68,7 @@ export interface PluginSecurityCheckerDeps {
 }
 
 const REPORT_TTL_MS = 10 * 60_000
+const ARTIFACT_CACHE_MAX_BYTES = 60 * 1024 * 1024
 const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
 
 interface FactsInput {
@@ -242,6 +251,7 @@ interface UnpackedTarball {
   entries: TarEntry[]
   unpackedSize: number
   fileCount: number
+  raw?: Buffer
 }
 
 function unpackTarball(bytes: Buffer): UnpackedTarball {
@@ -258,6 +268,7 @@ function unpackTarball(bytes: Buffer): UnpackedTarball {
   })
   return {
     entries,
+    raw: unpacked,
     unpackedSize: entries.reduce((total, entry) => total + entry.size, 0),
     fileCount: entries.filter((entry) => entry.type === 'file').length
   }
@@ -269,6 +280,175 @@ function manifestFromEntry(entry: TarEntry): NpmVersionManifest | null {
     return parseVersionManifest(JSON.parse(entry.data.toString('utf8')) as unknown)
   } catch {
     return null
+  }
+}
+
+/** 导入包体必须有合法公开 hash；不沿用扫描报告的可确认降级策略。 */
+export function verifyArtifactIntegrity(bytes: Buffer, dist: NpmVersionManifest['dist']): string {
+  if (bytes.byteLength > SECURITY_LIMITS.maxTarballBytes)
+    throw new Error(pluginMessage('main.plugin.artifact.tooLarge'))
+  if (dist.integrity === null && dist.shasum === null)
+    throw new Error(pluginMessage('main.plugin.artifact.proofMissing'))
+  if (dist.integrity !== null) {
+    if (dist.integrity.length > 4096)
+      throw new Error(pluginMessage('main.plugin.artifact.proofTooLarge'))
+    const tokens = dist.integrity.trim().split(/\s+/)
+    if (tokens.length > 16) throw new Error(pluginMessage('main.plugin.artifact.proofTooLarge'))
+    const proofs = tokens.map((token) => {
+      const match = /^(sha512|sha256|sha1)-([A-Za-z0-9+/]+={0,2})$/.exec(token)
+      if (match === null) throw new Error(pluginMessage('main.plugin.artifact.proofInvalid'))
+      const algorithm = match[1]!
+      const encoded = match[2]!
+      const digest = Buffer.from(encoded, 'base64')
+      const length = algorithm === 'sha512' ? 64 : algorithm === 'sha256' ? 32 : 20
+      if (digest.length !== length || digest.toString('base64') !== encoded) {
+        throw new Error(pluginMessage('main.plugin.artifact.proofInvalid'))
+      }
+      return { algorithm, encoded, length }
+    })
+    const strongest = Math.max(...proofs.map((proof) => proof.length))
+    if (
+      !proofs.some(
+        (proof) =>
+          proof.length === strongest &&
+          createHash(proof.algorithm).update(bytes).digest('base64') === proof.encoded
+      )
+    ) {
+      throw new Error(pluginMessage('main.plugin.artifact.integrityMismatch'))
+    }
+  }
+  if (dist.shasum !== null) {
+    if (!/^[0-9a-f]{40}$/i.test(dist.shasum))
+      throw new Error(pluginMessage('main.plugin.artifact.proofInvalid'))
+    if (createHash('sha1').update(bytes).digest('hex') !== dist.shasum.toLowerCase()) {
+      throw new Error(pluginMessage('main.plugin.artifact.integrityMismatch'))
+    }
+  }
+  return hashOf(bytes).integrity
+}
+
+/** 严格读取 npm 包体，拒绝安装器可能以不同方式解释的结构与路径。 */
+export function verifyArtifactStructure(bytes: Buffer, name: string, version: string): void {
+  const raw = gunzipSync(bytes, { maxOutputLength: SECURITY_LIMITS.maxUnpackedBytes })
+  verifyRawArtifactStructure(raw, name, version)
+}
+
+function verifyRawArtifactStructure(raw: Buffer, name: string, version: string): void {
+  const safePath = (path: string): void => {
+    if (
+      path.startsWith('/') ||
+      path.includes('\\') ||
+      path.includes(':') ||
+      path.split('/').includes('..')
+    ) {
+      throw new Error(pluginMessage('main.plugin.artifact.unsafeStructure'))
+    }
+  }
+  let offset = 0
+  let headers = 0
+  while (
+    offset + 512 <= raw.length &&
+    raw.subarray(offset, offset + 512).some((byte) => byte !== 0)
+  ) {
+    headers += 1
+    if (headers > SECURITY_LIMITS.maxEntries * 2)
+      throw new Error(pluginMessage('main.plugin.artifact.tooManyHeaders'))
+    const header = raw.subarray(offset, offset + 512)
+    const octal = (start: number, length: number): number => {
+      const text = header
+        .subarray(start, start + length)
+        .toString('ascii')
+        .replace(/\0.*$/, '')
+        .trim()
+      if (!/^[0-7]+$/.test(text))
+        throw new Error(pluginMessage('main.plugin.artifact.invalidHeader'))
+      const value = Number.parseInt(text, 8)
+      if (!Number.isSafeInteger(value))
+        throw new Error(pluginMessage('main.plugin.artifact.invalidLength'))
+      return value
+    }
+    let sum = 0
+    for (let index = 0; index < 512; index += 1) {
+      sum += index >= 148 && index < 156 ? 32 : header[index]!
+    }
+    if (octal(148, 8) !== sum)
+      throw new Error(pluginMessage('main.plugin.artifact.invalidChecksum'))
+    const size = octal(124, 12)
+    const readString = (start: number, length: number): string =>
+      header
+        .subarray(start, start + length)
+        .toString('utf8')
+        .replace(/\0.*$/, '')
+    safePath(readString(0, 100))
+    safePath(readString(345, 155))
+    const type = readString(156, 1)
+    const payload = raw.subarray(offset + 512, offset + 512 + size)
+    if (type === 'K') throw new Error(pluginMessage('main.plugin.artifact.unsafeLink'))
+    if (type === 'L') {
+      if (size > 4096) throw new Error(pluginMessage('main.plugin.artifact.pathTooLong'))
+      safePath(payload.toString('utf8').replace(/\0.*$/, ''))
+    }
+    if (type === 'x' || type === 'g') {
+      let cursor = 0
+      while (cursor < payload.length) {
+        const space = payload.indexOf(32, cursor)
+        const lengthText = payload.subarray(cursor, space).toString('ascii')
+        const length = Number(lengthText)
+        if (
+          space < cursor ||
+          !/^\d+$/.test(lengthText) ||
+          !Number.isSafeInteger(length) ||
+          length <= space - cursor + 1 ||
+          cursor + length > payload.length
+        ) {
+          throw new Error(pluginMessage('main.plugin.artifact.invalidPax'))
+        }
+        const record = payload.subarray(space + 1, cursor + length).toString('utf8')
+        const equals = record.indexOf('=')
+        if (!record.endsWith('\n') || equals <= 0)
+          throw new Error(pluginMessage('main.plugin.artifact.invalidPax'))
+        const key = record.slice(0, equals)
+        const value = record.slice(equals + 1, -1)
+        if (key === 'size' || key === 'linkpath' || (type === 'g' && key === 'path')) {
+          throw new Error(pluginMessage('main.plugin.artifact.unsafePaxOverride'))
+        }
+        if (key === 'path') safePath(value)
+        cursor += length
+      }
+    }
+    offset += 512 + Math.ceil(size / 512) * 512
+    if (offset > raw.length) throw new Error(pluginMessage('main.plugin.artifact.truncated'))
+  }
+  if (raw.length - offset < 1024 || raw.subarray(offset).some((byte) => byte !== 0)) {
+    throw new Error(pluginMessage('main.plugin.artifact.invalidEndMarker'))
+  }
+  const entries = readTarEntries(raw, {
+    maxEntries: SECURITY_LIMITS.maxEntries,
+    maxFileBytes: SECURITY_LIMITS.maxFileScanBytes,
+    maxUnpackedBytes: SECURITY_LIMITS.maxUnpackedBytes
+  })
+  const paths = new Set<string>()
+  for (const entry of entries) {
+    const normalizedPath = entry.path.replace(/\/$/, '')
+    const parts = normalizedPath.split('/')
+    if (
+      entry.unsafe ||
+      parts[0] !== 'package' ||
+      parts.some((part) => part === '' || part === '.' || part === '..' || part.includes(':')) ||
+      entry.type === 'other' ||
+      paths.has(normalizedPath)
+    ) {
+      throw new Error(pluginMessage('main.plugin.artifact.unsafeStructure'))
+    }
+    paths.add(normalizedPath)
+    // npm 插件导入不需要链接；拒绝链接，避免解包器的链接路径解释差异。
+    if (entry.type === 'symlink' || entry.type === 'hardlink')
+      throw new Error(pluginMessage('main.plugin.artifact.unsafeLink'))
+  }
+  const pkg = entries.find((entry) => entry.path === 'package/package.json')
+  const manifest = pkg?.type === 'file' ? manifestFromEntry(pkg) : null
+  if (manifest === null || manifest.name !== name || manifest.version !== version) {
+    throw new Error(pluginMessage('main.plugin.artifact.identityMismatch'))
   }
 }
 
@@ -531,7 +711,8 @@ function mergeChecks(checks: readonly PluginSecurityCheck[]): PluginSecurityChec
 async function checkNpm(
   input: SecurityCheckInput,
   deps: Required<Pick<PluginSecurityCheckerDeps, 'fetcher' | 'now'>>,
-  started: number
+  started: number,
+  onArtifact?: (artifact: VerifiedPluginArtifact) => void
 ): Promise<PluginSecurityReport> {
   const { name, requested } = splitNpmSpec(input.spec)
   if (requested === null || !EXACT_VERSION.test(requested)) {
@@ -691,7 +872,7 @@ async function checkNpm(
     dependencies.check,
     vulnerability.check
   ]
-  return buildReport({
+  const report = buildReport({
     spec: input.spec,
     checks: mergeChecks(checks),
     findings: [
@@ -712,6 +893,18 @@ async function checkNpm(
     durationMs: Math.max(0, deps.now() - started),
     checkedAt: new Date(deps.now()).toISOString()
   })
+  if (report.verdict !== 'blocked' && manifest.name === name && manifest.version === requested) {
+    try {
+      const verified = verifyArtifactIntegrity(bytes, manifest.dist)
+      if (unpacked.raw === undefined)
+        throw new Error(pluginMessage('main.plugin.artifact.structureUnverifiable'))
+      verifyRawArtifactStructure(unpacked.raw, name, requested)
+      onArtifact?.({ bytes, integrity: verified })
+    } catch {
+      // 报告的现有安全闸不变；没有严格证明的包体不可进入导入缓存。
+    }
+  }
+  return report
 }
 
 function parseGithubSpec(spec: string): { owner: string; repo: string; ref: string } | null {
@@ -1014,8 +1207,26 @@ export function createPluginSecurityChecker(
   const deps = { fetcher, now }
   const cache = new Map<string, { report: PluginSecurityReport; expiresAt: number }>()
   const inFlight = new Map<string, Promise<PluginSecurityReport>>()
+  const artifacts = new Map<string, VerifiedPluginArtifact & { expiresAt: number }>()
+  const generations = new Map<string, object>()
+  let artifactBytes = 0
+  const artifactKey = (spec: string, registry: PluginRegistryOption): string =>
+    `${spec}\u0000${registry}`
+  const removeArtifact = (key: string): void => {
+    const entry = artifacts.get(key)
+    if (entry !== undefined) artifactBytes -= entry.bytes.byteLength
+    artifacts.delete(key)
+  }
+  const pruneArtifacts = (): void => {
+    for (const [key, entry] of artifacts) if (entry.expiresAt <= now()) removeArtifact(key)
+  }
 
   return {
+    peekArtifact(spec, registry) {
+      pruneArtifacts()
+      const hit = artifacts.get(artifactKey(spec, registry))
+      return hit === undefined ? null : { bytes: Buffer.from(hit.bytes), integrity: hit.integrity }
+    },
     async check(input: SecurityCheckInput): Promise<PluginSecurityReport> {
       const key = `${input.spec}\u0000${input.registry}\u0000${input.installed
         .map((item) => `${item.name}@${item.version}`)
@@ -1026,25 +1237,51 @@ export function createPluginSecurityChecker(
       }
       const running = inFlight.get(key)
       if (running !== undefined) return running
+      const bodyKey = artifactKey(input.spec, input.registry)
+      removeArtifact(bodyKey)
+      const generation = {}
+      generations.set(bodyKey, generation)
+      let timedOut = false
       const task = (async (): Promise<PluginSecurityReport> => {
         const started = now()
+        const result: { artifact: VerifiedPluginArtifact | null } = { artifact: null }
         try {
           const kind = classifyPluginSpec(input.spec)
           const report =
             kind === 'npm'
-              ? await checkNpm(input, deps, started)
+              ? await checkNpm(input, deps, started, (value) => {
+                  result.artifact = value
+                })
               : kind === 'github'
                 ? await checkGithub(input, deps, started)
                 : await checkFile(input, deps, started)
-          cache.set(key, { report, expiresAt: now() + REPORT_TTL_MS })
+          if (!timedOut) {
+            cache.set(key, { report, expiresAt: now() + REPORT_TTL_MS })
+            const verified = result.artifact
+            if (verified !== null && generations.get(bodyKey) === generation) {
+              pruneArtifacts()
+              while (artifactBytes + verified.bytes.byteLength > ARTIFACT_CACHE_MAX_BYTES) {
+                const oldest = artifacts.keys().next().value
+                if (oldest === undefined) break
+                removeArtifact(oldest)
+              }
+              artifacts.set(bodyKey, {
+                ...verified,
+                bytes: Buffer.from(verified.bytes),
+                expiresAt: now() + REPORT_TTL_MS
+              })
+              artifactBytes += verified.bytes.byteLength
+            }
+          }
           return report
         } catch (error) {
           if (error instanceof InstanceStoreError) throw error
           const report = unavailableReport(input.spec, started, now, classifyPluginSpec(input.spec))
-          cache.set(key, { report, expiresAt: now() + REPORT_TTL_MS })
+          if (!timedOut) cache.set(key, { report, expiresAt: now() + REPORT_TTL_MS })
           return report
         } finally {
           inFlight.delete(key)
+          if (generations.get(bodyKey) === generation) generations.delete(bodyKey)
         }
       })()
       // 总预算兜底：单个请求各有超时，但「元数据 → 并行可选检查 → tarball」串起来
@@ -1053,6 +1290,8 @@ export function createPluginSecurityChecker(
       let timer: ReturnType<typeof setTimeout> | null = null
       const timeout = new Promise<PluginSecurityReport>((resolve) => {
         timer = setTimeout(() => {
+          timedOut = true
+          if (generations.get(bodyKey) === generation) removeArtifact(bodyKey)
           const report = unavailableReport(input.spec, started, now, classifyPluginSpec(input.spec))
           cache.set(key, { report, expiresAt: now() + REPORT_TTL_MS })
           resolve(report)

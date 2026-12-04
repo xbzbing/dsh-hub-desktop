@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
   canOfferUpgrade,
+  pluginCheckEligibility,
+  selectablePluginVersion,
+  defaultPluginVersion,
   classifyCheckOutcome,
   filterPluginNames,
   initialCheckState,
@@ -14,7 +17,12 @@ import {
   showsUpToDate,
   type PluginCheckState
 } from './plugins-card-state'
-import type { PluginInfo, PluginUpdateCheck } from '@shared/contracts'
+import type {
+  PluginInfo,
+  PluginUpdateCheck,
+  PluginVersion,
+  PluginVersionCatalog
+} from '@shared/contracts'
 
 function check(overrides: Partial<PluginUpdateCheck>): PluginUpdateCheck {
   return {
@@ -33,6 +41,71 @@ function check(overrides: Partial<PluginUpdateCheck>): PluginUpdateCheck {
 function done(result: PluginUpdateCheck): PluginCheckState {
   return { status: 'done', result, error: null }
 }
+
+describe('version policy and catalog', () => {
+  const version: PluginVersion = {
+    version: '2.0.0',
+    publishedAt: null,
+    tags: ['latest'],
+    prerelease: false,
+    deprecated: null,
+    bundle: true,
+    compatible: true,
+    dshPeer: null
+  }
+  const catalog: PluginVersionCatalog = {
+    name: 'p',
+    current: '1.0.0',
+    registry: 'npmjs',
+    dshVersion: '0.2.0',
+    versions: [version],
+    omitted: 0,
+    recommended: version.version,
+    publishedAt: null
+  }
+  it('禁用插件可查，锁定/来源/忙碌分开统计', () => {
+    expect(pluginCheckEligibility({ ...plugin('p', '1.0.0'), enabled: false })).toBe('eligible')
+    expect(
+      pluginCheckEligibility({
+        ...plugin('p', '1.0.0'),
+        versionLock: { version: '1.0.0', lockedAt: 'now' }
+      })
+    ).toBe('locked')
+    expect(pluginCheckEligibility({ ...plugin('p', '1.0.0'), updateCheckable: false })).toBe(
+      'source'
+    )
+    expect(pluginCheckEligibility(plugin('p', '1.0.0'), true)).toBe('busy')
+  })
+  it('缺bundle/未知兼容不可选，不兼容转明确确认', () => {
+    expect(selectablePluginVersion({ ...version, bundle: false })).toBe(false)
+    expect(selectablePluginVersion({ ...version, compatible: null })).toBe(false)
+    expect(selectablePluginVersion({ ...version, compatible: false })).toBe(true)
+  })
+  it('只默认推荐兼容、未弃用稳定版本', () => {
+    expect(defaultPluginVersion(catalog)).toBe('2.0.0')
+    for (const overrides of [
+      { prerelease: true },
+      { deprecated: 'old' },
+      { compatible: false },
+      { bundle: false }
+    ]) {
+      expect(
+        defaultPluginVersion({ ...catalog, versions: [{ ...version, ...overrides }] })
+      ).toBeNull()
+    }
+  })
+  it('锁定遮掉持久化候选及在飞查询', () => {
+    const locked = { ...plugin('p', '1.0.0'), versionLock: { version: '1.0.0', lockedAt: 'now' } }
+    expect(
+      restoreChecks([locked], {
+        updates: {},
+        checking: ['p'],
+        autoDisabled: [],
+        lastCheckedAt: null
+      })
+    ).toEqual({})
+  })
+})
 
 describe('canOfferUpgrade', () => {
   it('检查完成、有新版且兼容 → true', () => {

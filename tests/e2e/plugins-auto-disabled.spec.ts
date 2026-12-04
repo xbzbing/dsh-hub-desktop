@@ -4,6 +4,7 @@ import { buildLaunchArgs } from './launch-args'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { E2E_TIMEOUT } from './timeouts'
 
 /**
  * 「dsh 升级后首次启动自动禁用不兼容插件」的界面提示：主进程核对结果写在
@@ -136,7 +137,7 @@ test.beforeAll(async () => {
   )
 
   await win.reload()
-  await expect(win.getByTestId('view-home')).toBeVisible({ timeout: 15_000 })
+  await expect(win.getByTestId('view-home')).toBeVisible({ timeout: E2E_TIMEOUT.operation })
 })
 
 test.afterAll(async () => {
@@ -145,13 +146,12 @@ test.afterAll(async () => {
 })
 
 test('自动禁用提示：卡片顶部提示不兼容插件，且该行标注已禁用，可关闭提示', async () => {
-  test.setTimeout(90_000)
   await win.locator('[data-testid^="detail-"]').first().click()
   await expect(win.getByTestId('view-detail')).toBeVisible()
   await expect(win.getByTestId('plugins-card')).toBeVisible()
 
   const banner = win.getByTestId('plugins-auto-disabled')
-  await expect(banner).toBeVisible({ timeout: 15_000 })
+  await expect(banner).toBeVisible({ timeout: E2E_TIMEOUT.operation })
   await expect(banner).toContainText('demo-plugin')
   // 该插件同时以「已禁用」标注出现在列表里（仍可见）
   await expect(win.getByTestId('plugin-disabled-demo-plugin')).toBeVisible()
@@ -161,13 +161,14 @@ test('自动禁用提示：卡片顶部提示不兼容插件，且该行标注�
 })
 
 test('「知道了」确认后刷新（Cmd+R）不再重复提示', async () => {
-  test.setTimeout(90_000)
   // 上一条用例点了「知道了」：确认落在渲染层，刷新渲染层后这一批自动禁用不该再提示。
   await win.reload()
 
   // 刷新后仍停在详情页（视图恢复），提示条与一次性提示都不再出现。
-  await expect(win.getByTestId('view-detail')).toBeVisible({ timeout: 15_000 })
-  await expect(win.getByTestId('plugin-row-demo-plugin')).toBeVisible({ timeout: 15_000 })
+  await expect(win.getByTestId('view-detail')).toBeVisible({ timeout: E2E_TIMEOUT.operation })
+  await expect(win.getByTestId('plugin-row-demo-plugin')).toBeVisible({
+    timeout: E2E_TIMEOUT.operation
+  })
   // 一次性提示存活 5s：只等 1s 做定点判定，重复弹出必然被抓到。
   await win.waitForTimeout(1_000)
   await expect(win.getByTestId('plugins-auto-disabled')).toHaveCount(0)
@@ -175,7 +176,6 @@ test('「知道了」确认后刷新（Cmd+R）不再重复提示', async () => 
 })
 
 test('未确认时提示只弹一次：清掉确认后进详情弹一次，重进不再弹', async () => {
-  test.setTimeout(90_000)
   // 清掉确认回到未确认状态：提示条与一次性提示都应恢复。
   await win.evaluate(() => localStorage.removeItem('dshhub-auto-disabled-acked'))
 
@@ -184,11 +184,11 @@ test('未确认时提示只弹一次：清掉确认后进详情弹一次，重�
   await win.locator('[data-testid^="detail-"]').first().click()
   await expect(win.getByTestId('view-detail')).toBeVisible()
   const banner = win.getByTestId('plugins-auto-disabled')
-  await expect(banner).toBeVisible({ timeout: 15_000 })
-  await expect(win.getByTestId('toast')).toBeVisible({ timeout: 15_000 })
+  await expect(banner).toBeVisible({ timeout: E2E_TIMEOUT.operation })
+  await expect(win.getByTestId('toast')).toBeVisible({ timeout: E2E_TIMEOUT.operation })
 
   // 等一次性提示自然退场（5s），再回总览重进详情：同一次自动禁用不该再弹提示。
-  await expect(win.getByTestId('toast')).toBeHidden({ timeout: 15_000 })
+  await expect(win.getByTestId('toast')).toBeHidden({ timeout: E2E_TIMEOUT.operation })
   await win.getByTestId('detail-overview-btn').click()
   await expect(win.getByTestId('view-home')).toBeVisible()
   await win.locator('[data-testid^="detail-"]').first().click()
@@ -202,14 +202,13 @@ test('未确认时提示只弹一次：清掉确认后进详情弹一次，重�
 })
 
 test('手动启用不兼容插件：先授予 allow-version --accept-risk 豁免，插件启用并在信息栏留痕', async () => {
-  test.setTimeout(90_000)
   // 承接上一条用例：实例详情已打开、插件卡可见、demo-plugin 处于禁用态。
   const toggle = win.getByTestId('plugin-toggle-demo-plugin')
   await expect(toggle).toHaveAttribute('aria-checked', 'false')
   await toggle.click()
 
   // 启用成功：开关打开、不再显示「已禁用」标注。
-  await expect(toggle).toHaveAttribute('aria-checked', 'true', { timeout: 20_000 })
+  await expect(toggle).toHaveAttribute('aria-checked', 'true', { timeout: E2E_TIMEOUT.operation })
   await expect(win.getByTestId('plugin-disabled-demo-plugin')).toBeHidden()
   // 手动启用后不再是「自动禁用待处理」项：提示条随之消失（状态里的 autoDisabled 已清）。
   await expect(win.getByTestId('plugins-auto-disabled')).toBeHidden()

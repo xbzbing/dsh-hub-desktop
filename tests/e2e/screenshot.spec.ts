@@ -13,7 +13,6 @@ const SHOT_DIR =
 const DATA_DIR = e2eDataDir('e2e-screenshot')
 
 test('截图：首页 + 暗色主题 + 收起侧边栏', async () => {
-  test.setTimeout(30_000)
   await rm(DATA_DIR, { recursive: true, force: true })
   await mkdir(SHOT_DIR, { recursive: true })
   await mkdir(DATA_DIR, { recursive: true })

@@ -4,6 +4,7 @@
  * 不 import Electron，状态只经 `onStatus` 向外发布，因此可脱离 Electron 单独测试。
  */
 import { homedir } from 'node:os'
+import { join } from 'node:path'
 import type {
   DshVersionProgressEvent,
   EnvironmentDiff,
@@ -12,6 +13,10 @@ import type {
 } from '@shared/contracts'
 import type { PortProbe } from './port-allocator'
 import type { InstanceStore } from '../registry/instance-store'
+import { InstanceStoreError } from '../registry/instance-store'
+import { pluginMessage } from './plugin-messages'
+import { canonicalProfilePath } from './profile-path'
+import { isManagedProfileQuarantined } from './plugin-managed-command'
 import { createLogRing } from '../log-ring'
 import { resolveLoginPathOnce } from './login-path'
 import { resolveShellEnvOnce } from './shell-env'
@@ -21,8 +26,10 @@ import { createStatusBus } from '../transport/status-bus'
 import {
   detachedSpawn,
   killProcessGroup,
+  killProcessTreeAndWait,
   waitForProcessExit,
-  type SpawnLike
+  type SpawnLike,
+  type SpawnedProcess
 } from '../transport/spawn'
 import { waitForProcessGroupDrain } from '../transport/process-tree'
 import type { Entry } from './entry'
@@ -149,6 +156,21 @@ export interface LocalRuntimeManager {
   managedPorts(): number[]
   start(instance: LocalInstance): Promise<void>
   stop(id: string): Promise<void>
+  /**
+   * 排空托管实例并保留插件更新租约；释放前禁止启动、接管与运行时升级。
+   * 外部接管、未获停止许可或无法确认进程树退出时拒绝。释放函数可重复调用。
+   */
+  preparePluginUpdate(
+    id: string,
+    allowStop: boolean,
+    onStopping?: () => void | Promise<void>
+  ): Promise<() => void>
+  /** 按实际 DSH_HOME/profile 占用一次租约；同 profile 的其它实例不得借本次确认一并停止。 */
+  prepareProfileUpdate(
+    instance: LocalInstance,
+    allowStop: boolean,
+    onStopping?: () => void | Promise<void>
+  ): Promise<() => void>
   stopAll(): Promise<void>
   /**
    * 失效并重新解析登录环境缓存（PATH / shell 环境），使下一次启动的实例解析到最新环境。
@@ -230,11 +252,118 @@ export function createLocalRuntime(options: LocalRuntimeOptions): LocalRuntimeMa
   const instanceGeneration = new Map<string, number>()
   /** 已进入启动流程的任务计数；退出时必须连同已排队任务一并取消。 */
   const pendingStartCounts = new Map<string, number>()
+  /** 插件更新占用期间，任何启动入口都不能创建新进程。 */
+  const pluginUpdateLeases = new Set<string>()
+  const profileUpdateLeases = new Map<string, symbol>()
+  const pendingProfilePaths = new Map<string, Set<string>>()
+  const runtimeProfilePaths = new Map<string, string>()
+  const upgradingProfilePaths = new Map<string, string>()
+  const childProfilePaths = new WeakMap<SpawnedProcess, string>()
+  const pluginUpdateCancelGeneration = new Map<string, number>()
+  const pendingStartDrainers = new Map<string, Set<() => void>>()
+  /** 已创建的进程树在确认排空前保留，即使启动器已退出并丢失运行条目。 */
+  const unconfirmedChildren = new Map<string, Set<SpawnedProcess>>()
+  const observedChildExits = new WeakSet<SpawnedProcess>()
+  const confirmedTreeStops = new WeakSet<SpawnedProcess>()
+  let activeSpawn: { id: string; gen: number } | null = null
+
+  function profilePath(instance: LocalInstance): string {
+    const home = instance.useDefaultSpace
+      ? join(homeDir(), '.dsh')
+      : join(options.dataRoot, 'homes', instance.id)
+    return canonicalProfilePath(join(home, 'profiles', instance.profile ?? profile))
+  }
+
+  function assertProfileIdle(instance: LocalInstance): void {
+    assertPluginUpdateIdle(instance.id)
+    const identity = profilePath(instance)
+    if (profileUpdateLeases.has(identity) || isManagedProfileQuarantined(identity)) {
+      throw new InstanceStoreError('invalid-state', pluginMessage('main.plugin.runtime.leaseBusy'))
+    }
+  }
+
+  async function currentInstance(instance: LocalInstance): Promise<LocalInstance> {
+    const record = await options.store.get(instance.id)
+    if (record === null) return instance
+    if (record.transport !== 'local' || record.id !== instance.id) {
+      throw new InstanceStoreError('invalid-state', pluginMessage('main.plugin.runtime.leaseBusy'))
+    }
+    return record
+  }
+
+  async function assertProfileUpdateContext(
+    instance: LocalInstance,
+    identity: string
+  ): Promise<void> {
+    const current = await currentInstance(instance)
+    // runCommand 是 Hub 回写的展示串（runtime-writeback），不能用来判断是否为自定义来源；
+    // 来源身份只看用户配置的 launcher：自定义 launcher 会绕开 Hub 安装的入口，实际 profile
+    // 无法证明，不能自动替换插件。
+    if (
+      current.launcher !== null ||
+      instance.launcher !== null ||
+      profilePath(current) !== identity ||
+      current.dshVersion !== instance.dshVersion ||
+      current.launcher !== instance.launcher
+    ) {
+      throw new InstanceStoreError('invalid-state', pluginMessage('main.plugin.runtime.unknown'))
+    }
+  }
+
+  async function assertCurrentProfileIdle(instance: LocalInstance): Promise<void> {
+    assertProfileIdle(instance)
+    const current = await currentInstance(instance)
+    assertProfileIdle(instance)
+    assertProfileIdle(current)
+    const runningPath = runtimeProfilePaths.get(instance.id)
+    if (
+      entries.has(instance.id) &&
+      runningPath !== undefined &&
+      profileUpdateLeases.has(runningPath)
+    ) {
+      throw new InstanceStoreError('invalid-state', pluginMessage('main.plugin.runtime.leaseBusy'))
+    }
+  }
+
+  function assertPluginUpdateIdle(id: string): void {
+    if (pluginUpdateLeases.has(id)) {
+      throw new InstanceStoreError('invalid-state', pluginMessage('main.plugin.runtime.leaseBusy'))
+    }
+  }
 
   function decrementPendingStart(id: string): void {
     const next = (pendingStartCounts.get(id) ?? 1) - 1
-    if (next <= 0) pendingStartCounts.delete(id)
-    else pendingStartCounts.set(id, next)
+    if (next <= 0) {
+      pendingStartCounts.delete(id)
+      pendingProfilePaths.delete(id)
+      for (const done of pendingStartDrainers.get(id) ?? []) done()
+      pendingStartDrainers.delete(id)
+    } else pendingStartCounts.set(id, next)
+  }
+
+  async function waitForPendingStarts(id: string): Promise<void> {
+    if (!pendingStartCounts.has(id)) return
+    await new Promise<void>((resolve, reject) => {
+      const listeners = pendingStartDrainers.get(id) ?? new Set<() => void>()
+      const done = (): void => {
+        clearTimeout(timer)
+        listeners.delete(done)
+        if (listeners.size === 0) pendingStartDrainers.delete(id)
+        resolve()
+      }
+      const timer = setTimeout(() => {
+        listeners.delete(done)
+        if (listeners.size === 0) pendingStartDrainers.delete(id)
+        reject(
+          new InstanceStoreError(
+            'invalid-state',
+            pluginMessage('main.plugin.runtime.startsPending')
+          )
+        )
+      }, stopAllDrainMs)
+      listeners.add(done)
+      pendingStartDrainers.set(id, listeners)
+    })
   }
 
   function enqueueStart<T>(task: () => Promise<T>): Promise<T> {
@@ -304,7 +433,7 @@ export function createLocalRuntime(options: LocalRuntimeOptions): LocalRuntimeMa
       logTail: string | null
     }
   ): void {
-    if (disposed) return
+    if (disposed || pluginUpdateLeases.has(id)) return
     const baseDetail = `进程意外退出（code=${exit.code ?? 'null'} signal=${exit.signal ?? 'null'}）${
       exit.logTail !== null ? `；日志 ${exit.logTail}` : ''
     }`
@@ -319,7 +448,7 @@ export function createLocalRuntime(options: LocalRuntimeOptions): LocalRuntimeMa
         // 读注册表失败按「不可重启」处理：宁可停在失败态，也不拿陈旧配置盲目拉起。
         console.error('[local-runtime] 读取实例记录失败，跳过自动重启：', error)
       }
-      if (disposed) return
+      if (disposed || pluginUpdateLeases.has(id)) return
       // 读取期间用户已停止（取消点登记）或已发起新的启动：旧退出的状态与重启都作废，
       // 否则迟到的 error 会覆盖 stopped/starting，甚至把用户刚停掉的实例重新拉起。
       if ((cancelGeneration.get(id) ?? -1) >= generation) return
@@ -355,7 +484,7 @@ export function createLocalRuntime(options: LocalRuntimeOptions): LocalRuntimeMa
 
   /** 定时器到点后按注册表最新配置拉起；期间被停止（取消点登记）则放弃。 */
   async function autoRestart(id: string): Promise<void> {
-    if (disposed) return
+    if (disposed || pluginUpdateLeases.has(id)) return
     if ((cancelGeneration.get(id) ?? -1) >= (instanceGeneration.get(id) ?? 0)) return
     let record: LocalInstance | null = null
     try {
@@ -364,7 +493,7 @@ export function createLocalRuntime(options: LocalRuntimeOptions): LocalRuntimeMa
     } catch (error) {
       console.error('[local-runtime] 自动重启前读取实例记录失败：', error)
     }
-    if (disposed) return
+    if (disposed || pluginUpdateLeases.has(id)) return
     if (record === null) {
       emit(id, 'stopped', { detail: '自动重启已取消（实例已删除或已关闭自动重启）' })
       return
@@ -463,7 +592,41 @@ export function createLocalRuntime(options: LocalRuntimeOptions): LocalRuntimeMa
     profile,
     resolveNode,
     nodeInvocation,
-    spawnImpl,
+    beforeActualSpawn: assertCurrentProfileIdle,
+    spawnImpl: (invocation) => {
+      // 环境解析与端口分配会 await；最后一刻再核对取消代，不能迟到 spawn。
+      if (activeSpawn !== null) {
+        assertPluginUpdateIdle(activeSpawn.id)
+        if ((pluginUpdateCancelGeneration.get(activeSpawn.id) ?? -1) >= activeSpawn.gen) {
+          throw new InstanceStoreError(
+            'invalid-state',
+            pluginMessage('main.plugin.runtime.startCancelled')
+          )
+        }
+      }
+      const selectedIndex = invocation.args.lastIndexOf('--profile')
+      const selectedProfile = selectedIndex < 0 ? undefined : invocation.args[selectedIndex + 1]
+      if (selectedProfile === undefined) {
+        throw new InstanceStoreError('invalid-state', pluginMessage('main.plugin.runtime.unknown'))
+      }
+      const actualProfile = canonicalProfilePath(join(invocation.cwd, 'profiles', selectedProfile))
+      if (profileUpdateLeases.has(actualProfile) || isManagedProfileQuarantined(actualProfile)) {
+        throw new InstanceStoreError(
+          'invalid-state',
+          pluginMessage('main.plugin.runtime.leaseBusy')
+        )
+      }
+      const child = spawnImpl(invocation)
+      if (activeSpawn !== null) {
+        const children = unconfirmedChildren.get(activeSpawn.id) ?? new Set<SpawnedProcess>()
+        children.add(child)
+        unconfirmedChildren.set(activeSpawn.id, children)
+        runtimeProfilePaths.set(activeSpawn.id, actualProfile)
+        childProfilePaths.set(child, actualProfile)
+        child.on('exit', () => observedChildExits.add(child))
+      }
+      return child
+    },
     inheritShellEnv,
     shellEnv,
     loginPath,
@@ -476,8 +639,10 @@ export function createLocalRuntime(options: LocalRuntimeOptions): LocalRuntimeMa
   /** 一次实际启动（含排队、安装、端口分配与 spawn）；自动重启也走这条路径。 */
   async function startInstance(instance: LocalInstance): Promise<void> {
     const id = instance.id
+    assertProfileIdle(instance)
     const existing = entries.get(id)
     if (existing && !existing.stopping) {
+      await assertCurrentProfileIdle(instance)
       // 重复 start 只重播一次当前状态,不重复 spawn
       emit(id, existing.ready ? 'running' : 'starting', {
         version: existing.version,
@@ -493,9 +658,21 @@ export function createLocalRuntime(options: LocalRuntimeOptions): LocalRuntimeMa
     const gen = (instanceGeneration.get(id) ?? 0) + 1
     instanceGeneration.set(id, gen)
     pendingStartCounts.set(id, (pendingStartCounts.get(id) ?? 0) + 1)
+    const pendingProfiles = pendingProfilePaths.get(id) ?? new Set<string>()
+    pendingProfiles.add(profilePath(instance))
+    pendingProfilePaths.set(id, pendingProfiles)
+    let launchStarted = false
     try {
+      await assertCurrentProfileIdle(instance)
+      launchStarted = true
+      if ((cancelGeneration.get(id) ?? -1) >= gen) {
+        emit(id, 'stopped', { detail: '已取消启动' })
+        return
+      }
       const launch = await resolveLaunch(id, gen, instance)
       if (launch === null) return
+      if ((cancelGeneration.get(id) ?? -1) >= gen) return
+      await assertCurrentProfileIdle(instance)
       // 目标版本已定、尚未 spawn：与运行时版本绑定的准备（如插件兼容性核对）在此进行；
       // 失败只记日志，绝不阻断启动——插件问题不该让实例起不来。
       if (beforeSpawn !== undefined) {
@@ -508,15 +685,27 @@ export function createLocalRuntime(options: LocalRuntimeOptions): LocalRuntimeMa
       // 启动阶段串行(含安装):避免多实例并发首启时互相干扰(同版本重复安装/并发冷启动)。
       // 关键:串行段要等到「就绪或退出」才结束 —— 端口探测与 dsh 实际绑定之间存在竞态窗口,
       // 若只等 spawn 就放行,两个实例会抢同一端口,后启动的那个会崩溃。
-      const outcome = await enqueueStart(() => spawnAndWatch(id, gen, instance, launch))
+      const outcome = await enqueueStart(async () => {
+        activeSpawn = { id, gen }
+        try {
+          return await spawnAndWatch(id, gen, instance, launch)
+        } finally {
+          activeSpawn = null
+        }
+      })
       if (outcome === 'cancelled') {
         emit(id, 'stopped', { detail: '已取消启动' })
         return
       }
     } catch (error) {
-      emit(id, 'error', {
-        detail: error instanceof Error ? error.message : String(error)
-      })
+      if (!launchStarted) throw error
+      if ((cancelGeneration.get(id) ?? -1) >= gen) {
+        emit(id, 'stopped', { detail: '已取消启动' })
+      } else {
+        emit(id, 'error', {
+          detail: error instanceof Error ? error.message : String(error)
+        })
+      }
     } finally {
       decrementPendingStart(id)
     }
@@ -535,6 +724,92 @@ export function createLocalRuntime(options: LocalRuntimeOptions): LocalRuntimeMa
     lifecycle: () => manager
   })
 
+  async function prepareInstancePluginUpdate(
+    id: string,
+    allowStop: boolean,
+    onStopping?: () => void | Promise<void>
+  ): Promise<() => void> {
+    assertPluginUpdateIdle(id)
+    if (disposed || upgradingIds.has(id)) {
+      throw new InstanceStoreError(
+        'invalid-state',
+        pluginMessage('main.plugin.runtime.exitingOrUpgrading')
+      )
+    }
+    if (
+      entries.get(id)?.runtimeSource === 'external' ||
+      statusOf(id)?.runtimeSource === 'external'
+    ) {
+      throw new InstanceStoreError(
+        'invalid-state',
+        pluginMessage('main.plugin.runtime.externalOwned')
+      )
+    }
+    const active =
+      entries.has(id) || pendingStartCounts.has(id) || restartStates.get(id)?.timer != null
+    if (active && !allowStop) {
+      throw new InstanceStoreError(
+        'invalid-state',
+        pluginMessage('main.plugin.runtime.stopConfirmation')
+      )
+    }
+    pluginUpdateLeases.add(id)
+    pluginUpdateCancelGeneration.set(id, instanceGeneration.get(id) ?? 0)
+    let released = false
+    const release = (): void => {
+      if (released) return
+      released = true
+      pluginUpdateLeases.delete(id)
+    }
+    try {
+      if (active) await onStopping?.()
+      if (process.platform === 'win32') {
+        for (const child of unconfirmedChildren.get(id) ?? []) {
+          // 已退出的父 PID 无法由 taskkill 追溯子树；不能把 PID 不存在当作停止成功。
+          if (
+            observedChildExits.has(child) ||
+            !(await killProcessTreeAndWait(child, stopGraceMs + drainTimeoutMs))
+          ) {
+            throw new InstanceStoreError(
+              'invalid-state',
+              pluginMessage('main.plugin.runtime.treeUnknownReopen')
+            )
+          }
+          confirmedTreeStops.add(child)
+        }
+      }
+      await manager.stop(id)
+      await waitForPendingStarts(id)
+      // 普通 stop 的有界返回不是租约证明；包括先前未确认退出的进程树。
+      for (const child of unconfirmedChildren.get(id) ?? []) {
+        const exited = observedChildExits.has(child) || (await waitForProcessExit(child, 1_000))
+        const drained =
+          process.platform === 'win32'
+            ? confirmedTreeStops.has(child)
+            : child.pid !== undefined &&
+              (await waitForProcessGroupDrain(child.pid, { timeoutMs: 1_000 }))
+        if (!exited || !drained) {
+          throw new InstanceStoreError(
+            'invalid-state',
+            pluginMessage('main.plugin.runtime.treeUnknown')
+          )
+        }
+        unconfirmedChildren.get(id)?.delete(child)
+      }
+      if (unconfirmedChildren.get(id)?.size === 0) unconfirmedChildren.delete(id)
+      if (entries.has(id)) {
+        throw new InstanceStoreError(
+          'invalid-state',
+          pluginMessage('main.plugin.runtime.notStopped')
+        )
+      }
+      return release
+    } catch (error) {
+      release()
+      throw error
+    }
+  }
+
   const manager: LocalRuntimeManager = {
     onStatus,
     onUpgradeProgress(listener) {
@@ -542,7 +817,88 @@ export function createLocalRuntime(options: LocalRuntimeOptions): LocalRuntimeMa
       return () => upgradeListeners.delete(listener)
     },
 
-    upgradeInstance,
+    async upgradeInstance(instance) {
+      await assertCurrentProfileIdle(instance)
+      upgradingProfilePaths.set(instance.id, profilePath(instance))
+      try {
+        await upgradeInstance(instance)
+      } finally {
+        upgradingProfilePaths.delete(instance.id)
+      }
+    },
+
+    async preparePluginUpdate(id, allowStop, onStopping) {
+      const record = await options.store.get(id)
+      if (record === null || record.transport !== 'local' || record.id !== id) {
+        throw new InstanceStoreError(
+          'invalid-state',
+          pluginMessage('main.plugin.runtime.leaseBusy')
+        )
+      }
+      return manager.prepareProfileUpdate(record, allowStop, onStopping)
+    },
+
+    async prepareProfileUpdate(instance, allowStop, onStopping) {
+      const identity = profilePath(instance)
+      if (profileUpdateLeases.has(identity) || isManagedProfileQuarantined(identity)) {
+        throw new InstanceStoreError(
+          'invalid-state',
+          pluginMessage('main.plugin.runtime.leaseBusy')
+        )
+      }
+      const token = Symbol()
+      profileUpdateLeases.set(identity, token)
+      const releases: Array<() => void> = []
+      let released = false
+      const release = (): void => {
+        if (released) return
+        released = true
+        for (const releaseInstance of releases.reverse()) releaseInstance()
+        if (profileUpdateLeases.get(identity) === token) profileUpdateLeases.delete(identity)
+      }
+      try {
+        await assertProfileUpdateContext(instance, identity)
+        const candidates = new Set([
+          instance.id,
+          ...entries.keys(),
+          ...pendingStartCounts.keys(),
+          ...unconfirmedChildren.keys(),
+          ...upgradingIds,
+          ...[...restartStates].filter(([, state]) => state.timer !== null).map(([id]) => id)
+        ])
+        const members = new Set([instance.id])
+        for (const id of candidates) {
+          if (id === instance.id) continue
+          const record = await options.store.get(id)
+          const matches = record?.transport === 'local' && profilePath(record) === identity
+          const actual =
+            runtimeProfilePaths.get(id) === identity ||
+            pendingProfilePaths.get(id)?.has(identity) === true ||
+            upgradingProfilePaths.get(id) === identity ||
+            [...(unconfirmedChildren.get(id) ?? [])].some(
+              (child) => childProfilePaths.get(child) === identity
+            )
+          if (matches || actual) {
+            if (record?.transport === 'local' && record.launcher !== null) {
+              throw new InstanceStoreError(
+                'invalid-state',
+                pluginMessage('main.plugin.runtime.unknown')
+              )
+            }
+            members.add(id)
+          }
+        }
+        for (const id of [...members].filter((id) => id !== instance.id).sort()) {
+          releases.push(await prepareInstancePluginUpdate(id, false))
+        }
+        releases.push(await prepareInstancePluginUpdate(instance.id, allowStop, onStopping))
+        await assertProfileUpdateContext(instance, identity)
+        return release
+      } catch (error) {
+        release()
+        throw error
+      }
+    },
 
     statusOf,
 
@@ -622,20 +978,31 @@ export function createLocalRuntime(options: LocalRuntimeOptions): LocalRuntimeMa
       }
       killTree(entry, 'SIGTERM')
       const exited = await waitForExit(entry, stopGraceMs)
+      let confirmedExited = exited
       if (!exited) {
         killTree(entry, 'SIGKILL')
-        await waitForExit(entry, 1_000)
+        confirmedExited = await waitForExit(entry, 1_000)
       }
       // 包装器先死、dsh 子进程还在优雅退出时，「子进程退出」不等于「实例已停」：
       // dsh 仍占着工作区端口。此时宣布停止完成，紧随其后的 start 会撞端口，
       // 且旧 dsh 会被外部探测当成用户自己的 dsh 上报（见 docs/adr/0012）。
       // 因此停止语义是「整棵进程树排空」：等进程组里没有存活成员为止。
       const drained = await waitForTreeDrain(entry)
+      let confirmedDrained = drained
       if (!drained) {
         // 排空超时：升级为强杀整组。强杀后进程组必然排空（内核回收），
         // 仍留一次短等待确认 —— 确认不了也不阻塞停止流程。
         killTree(entry, 'SIGKILL')
-        await waitForTreeDrain(entry, 1_000)
+        confirmedDrained = await waitForTreeDrain(entry, 1_000)
+      }
+      if (
+        process.platform !== 'win32' &&
+        confirmedExited &&
+        confirmedDrained &&
+        entry.child?.pid !== undefined
+      ) {
+        unconfirmedChildren.get(id)?.delete(entry.child)
+        if (unconfirmedChildren.get(id)?.size === 0) unconfirmedChildren.delete(id)
       }
       // 身份守卫:stop 期间可能有新 start 替换了条目,只删除自己持有的旧条目
       if (entries.get(id) === entry) entries.delete(id)
@@ -650,6 +1017,7 @@ export function createLocalRuntime(options: LocalRuntimeOptions): LocalRuntimeMa
 
     async adopt(instance, external) {
       const id = instance.id
+      await assertCurrentProfileIdle(instance)
       const existing = entries.get(id)
       if (existing) {
         // 已在运行(hub 自己拉起的或已接管的):不覆盖,只重播状态
@@ -680,6 +1048,7 @@ export function createLocalRuntime(options: LocalRuntimeOptions): LocalRuntimeMa
         timer: null,
         externalPid: external.pid
       })
+      runtimeProfilePaths.set(id, profilePath(instance))
       emit(id, 'running', {
         port: external.port,
         runtimeSource: 'external',

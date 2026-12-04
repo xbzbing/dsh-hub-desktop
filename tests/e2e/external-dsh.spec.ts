@@ -8,6 +8,7 @@ import { backToOverview } from './overview'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { mkdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
+import { E2E_TIMEOUT } from './timeouts'
 
 /**
  * 外部 dsh web 的 E2E 验证：
@@ -246,7 +247,6 @@ test('HTTP 实例未启动也能直接打开视图', async () => {
 test('重启后接管同一外部 dsh 会复用端口实例和已保存 token，不新建实例', async () => {
   // Windows 首次扫描走 PowerShell/CIM,冷启动明显慢于 POSIX 的 ps+lsof;
   // 两轮各等 30s + 重启复扫,给足扫描器最坏预算
-  test.setTimeout(180_000)
   // 本机上可能还有别的 dsh 在跑(开发实例等):向导一次只能接管一个,
   // 有多个候选时必须挑夹具自己的那个,不能依赖扫描顺序。
   const newShapePid = fakeDsh?.pid ?? 0
@@ -312,7 +312,6 @@ test('重启后接管同一外部 dsh 会复用端口实例和已保存 token，
 })
 
 test('探测到已运行的 dsh web 后可接管并直接开窗', async () => {
-  test.setTimeout(60_000)
   // 接管和断开都不应产生运行信息回写错误。
   const mainErrors: string[] = []
   app.process().stderr?.on('data', (chunk: Buffer) => mainErrors.push(String(chunk)))
@@ -336,7 +335,7 @@ test('探测到已运行的 dsh web 后可接管并直接开窗', async () => {
 
   // 详情页出现「本机已在运行的 dsh web」卡片(只读探测命中假 dsh web)
   const card = win.getByTestId('external-dsh-card')
-  await expect(card).toBeVisible({ timeout: 25_000 })
+  await expect(card).toBeVisible({ timeout: E2E_TIMEOUT.operation })
   await win.screenshot({
     path: join(SHOT_DIR, 'external-dsh-detected.png'),
     animations: 'disabled'
@@ -350,10 +349,10 @@ test('探测到已运行的 dsh web 后可接管并直接开窗', async () => {
   expect(legacyShapePid).toBeGreaterThan(0)
   // 两种命令行形态都要被探测到:`--profile web`(当前 CLI)与 `web`(旧形态)
   await expect(card.locator(`[data-testid="adopt-btn-${newShapePid}"]`)).toBeVisible({
-    timeout: 25_000
+    timeout: E2E_TIMEOUT.operation
   })
   await expect(card.locator(`[data-testid="adopt-btn-${legacyShapePid}"]`)).toBeVisible({
-    timeout: 25_000
+    timeout: E2E_TIMEOUT.operation
   })
 
   await card.locator(`[data-testid="external-access-${newShapePid}"]`).fill('external-token')
@@ -406,7 +405,6 @@ test('探测到已运行的 dsh web 后可接管并直接开窗', async () => {
 })
 
 test('工作区内打开关于：叠加窗口浮于工作区之上，宿主页面不切换', async () => {
-  test.setTimeout(60_000)
   // 已接管实例的视图仍在缓存中：重开走同一缓存视图。
   await expect(win.getByTestId('view-detail')).toBeVisible()
   const openBtn = win.getByTestId('open-view-btn')

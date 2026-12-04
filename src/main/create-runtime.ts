@@ -1,29 +1,40 @@
 import { app, BrowserWindow } from 'electron'
 import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { isAbsolute, join, relative } from 'node:path'
+import { homedir } from 'node:os'
 import { DSH_VERSION_PROGRESS_EVENT, INSTANCE_STATUS_EVENT } from '@shared/contracts'
 import type {
   InstanceRuntimeStatus,
   InstanceStatusEvent,
   RuntimeConfirmRequest
 } from '@shared/contracts'
-import { pluginRegistryFromUrl, sanitizeEnvRegistry, type Settings } from '@shared/settings'
+import {
+  pluginRegistryFromUrl,
+  resolveLanguage,
+  sanitizeEnvRegistry,
+  type Settings
+} from '@shared/settings'
 import { mapRuntimeTransition } from './audit/audit-mapping'
 import type { AuditEntry } from './audit/audit-log'
 import { startAutoStartInstances } from './local-runtime/auto-start'
 import { createLocalRuntime } from './local-runtime/local-runtime'
+import { createExternalDshScanner } from './local-runtime/external-dsh'
 import type { LocalRuntimeManager } from './local-runtime/local-runtime'
 import { createRuntimeInstaller } from './local-runtime/runtime-installer'
 import type { BundledNpm, RuntimeInstaller } from './local-runtime/runtime-installer'
 import { createPluginManager } from './local-runtime/plugin-manager'
+import { configurePluginMessages, pluginMessage } from './local-runtime/plugin-messages'
+import { canonicalProfilePath } from './local-runtime/profile-path'
 import { createPluginSecurityChecker } from './local-runtime/plugin-security'
+import { createPluginArtifactPreparer } from './local-runtime/plugin-artifacts'
+import { createE2EPluginArtifactFetcher } from './local-runtime/plugin-e2e-artifacts'
 import type { PluginManager } from './local-runtime/plugin-manager'
 import type { PackageInfoFetchers, ReleaseNotesInput } from './local-runtime/plugin-package-info'
 import type { PluginDownloads, PluginReleaseNotes, PluginSecurityReport } from '@shared/contracts'
 import { createPathProbe } from './local-runtime/runtime-source'
 import type { PathProbe } from './local-runtime/runtime-source'
 import { materializePnpmLauncher } from './shell/bundled-pnpm'
-import type { InstanceStore } from './registry/instance-store'
+import { InstanceStoreError, type InstanceStore } from './registry/instance-store'
 import { isEmptyPatch, runtimeWritebackPatch } from './registry/runtime-writeback'
 import { createPromptBroker } from './ssh/prompt-broker'
 import type { PromptBroker } from './ssh/prompt-broker'
@@ -32,6 +43,7 @@ import type { HttpEndpointManager } from './transport/http-endpoint'
 import type { InstanceProxy } from './proxy/instance-proxy'
 import { createSshTunnels } from './transport/ssh-tunnel'
 import type { SshTunnelManager } from './transport/ssh-tunnel'
+import { systemLocale } from './system-locale'
 
 export interface RuntimeControllerDeps {
   /** 数据根目录（运行时与 npm 缓存目录） */
@@ -103,6 +115,7 @@ function resolveBundledPnpmBinDir(dataRoot: string): string | undefined {
  * 本地运行时、SSH 隧道、HTTP 端点与提示代理的初始化，以及状态事件接线。
  */
 export function createRuntimeController(deps: RuntimeControllerDeps): RuntimeController {
+  configurePluginMessages(() => resolveLanguage(deps.readSettings().language, systemLocale()))
   /** 运行时确认的应答代理；装配完成前收到确认一律按「取消」处理 */
   let promptBroker: PromptBroker | null = null
 
@@ -175,19 +188,66 @@ export function createRuntimeController(deps: RuntimeControllerDeps): RuntimeCon
     e2eSecurityReport === null
       ? createPluginSecurityChecker()
       : { check: async (): Promise<PluginSecurityReport> => e2eSecurityReport }
+  const artifactFetcher = createE2EPluginArtifactFetcher({
+    dataRoot: deps.dataRoot,
+    enabled: process.env.DSH_HUB_E2E_PLUGIN_ARTIFACTS === '1',
+    packaged: app.isPackaged,
+    dataDir: process.env.DSH_HUB_DATA_DIR
+  })
+  const sharedProfileScanner = createExternalDshScanner({ hubPid: process.pid })
   const pluginManager = createPluginManager({
     installer,
     dataRoot: deps.dataRoot,
     pathProbe,
     pnpmBinDir,
     securityChecker,
+    ...(artifactFetcher
+      ? {
+          artifactPreparer: createPluginArtifactPreparer({
+            dataRoot: deps.dataRoot,
+            checker: securityChecker,
+            fetcher: artifactFetcher
+          })
+        }
+      : {}),
     securityEnabled: () => deps.readSettings().pluginSecurityCheck,
     // 与本机实例启动同源的环境继承：打包后 GUI 从 Finder/Dock 启动只继承 launchd 最小 PATH，
     // 缺 pnpm/node 目录会让 dsh plugin 转发 pnpm 失败；运行中改设置即时生效。
     inheritShellEnv: () => deps.readSettings().inheritShellEnv,
     // 插件命令的默认安装源跟随生效镜像（设置优先、环境变量次之）；运行中改设置即时生效。
     defaultRegistry: () => pluginRegistryFromUrl(effectiveRegistry()),
-    packageInfoFetchers
+    packageInfoFetchers,
+    getCurrentInstance: async (id) => {
+      const record = await deps.store.get(id)
+      return record?.transport === 'local' ? record : null
+    },
+    prepareRuntime: async (instance, allowStop, onStopping) => {
+      const home = instance.useDefaultSpace
+        ? join(homedir(), '.dsh')
+        : join(deps.dataRoot, 'homes', instance.id)
+      const dir = canonicalProfilePath(join(home, 'profiles', instance.profile ?? 'web'))
+      const withinShared = relative(canonicalProfilePath(join(homedir(), '.dsh', 'profiles')), dir)
+      if (
+        instance.useDefaultSpace ||
+        (!withinShared.startsWith('..') && !isAbsolute(withinShared))
+      ) {
+        let outside: boolean
+        try {
+          outside = await sharedProfileScanner.hasUnmanagedWeb()
+        } catch {
+          throw new InstanceStoreError(
+            'invalid-state',
+            pluginMessage('main.plugin.runtime.sharedUnknown')
+          )
+        }
+        if (outside)
+          throw new InstanceStoreError(
+            'invalid-state',
+            pluginMessage('main.plugin.runtime.sharedBusy')
+          )
+      }
+      return runtime.prepareProfileUpdate(instance, allowStop, onStopping)
+    }
   })
   const runtime = createLocalRuntime({
     installer,

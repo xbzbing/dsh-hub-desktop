@@ -1,18 +1,19 @@
 /**
  * 插件相关 E2E 的共享装置。
  *
- * 假 dsh 入口、假包清单、实例与 profile 播种原本写在单个 spec 里；按场景拆成多个
- * spec 后，这些装置必须只有一份 —— 否则各文件里的假 registry 行为会逐份漂移。
+ * CLI 目录、官方 operations 接口、合法 npm 包体和 profile 播种共用一个隔离数据根。
  *
  * 每个 spec 仍各自持有 `hub-data/e2e-*` 数据目录与一次应用启动，因此可以跨文件并行。
  */
 import { expect, _electron as electron } from '@playwright/test'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, dirname, resolve, sep } from 'node:path'
 import { e2eEnv } from './data-dir'
 import { buildLaunchArgs } from './launch-args'
 import { securityReportEnv } from './security-report'
+import { pluginArtifactIntegrity, seedPluginArtifacts } from './plugins-artifacts-fixture'
+import { E2E_TIMEOUT } from './timeouts'
 
 /** 播种实例固定使用的 dsh 版本：`resolveDshEntry` 因此命中隔离目录里的假 bin.js。 */
 export const VERSION = '0.1.7-rc.2'
@@ -48,24 +49,47 @@ export interface PluginFixture {
 
 /**
  * 假 dsh 入口：只认 `plugin --profile <p> <sub> ...`。
- * - list --json：一个含 host+client 半的 npm 插件（DSH_E2E_PLUGIN_SECOND=1 时再加一个，
- *   用于验证「放到后台」只对当前插件生效）；
+ * - list --json：读取隔离 profile 已装身份，DSH_E2E_PLUGIN_SECOND=1 时显示第二个 npm 插件；
  * - view ... --json：版本信息（versions 故意乱序且 dist-tag 滞后，用于验证解析不取末位、
  *   也不盲信 dist-tag）；`DSH_E2E_PLUGIN_INCOMPAT=1` 时返回不兼容 peer；
- * - add / remove：追加到 DSH_E2E_PLUGIN_ADD_LOG（若有），供断言实际下发的 spec 与 --registry。
+ * - 带 --port 启动本机 HTTP fixture，由真实子进程和退出回执验证停止流程。
  */
 function fakeBin(dataDir: string): string {
   return `
 const fs = require('fs')
+const path = require('path')
 const args = process.argv.slice(2)
 const i = args.indexOf('plugin')
-if (i === -1) { process.exit(0) }
+if (i === -1) {
+  const portIndex = args.indexOf('--port')
+  if (portIndex < 0) process.exit(0)
+  const http = require('http')
+  const server = http.createServer((_request, response) => { response.writeHead(200, { 'content-type': 'text/html' }); response.end('<h1>Isolated fake dsh</h1>') })
+  server.listen(Number(args[portIndex + 1]), '127.0.0.1', () => {
+    fs.appendFileSync(${JSON.stringify(join(dataDir, 'plugin-runtime.jsonl'))}, JSON.stringify({ event: 'running', pid: process.pid }) + String.fromCharCode(10))
+    console.log('dsh web: http://127.0.0.1:' + server.address().port + '/')
+  })
+  let stopping = false
+  const stop = () => {
+    if (stopping) return
+    stopping = true
+    setTimeout(() => server.close(() => {
+      fs.appendFileSync(${JSON.stringify(join(dataDir, 'plugin-runtime.jsonl'))}, JSON.stringify({ event: 'stopped', pid: process.pid }) + String.fromCharCode(10))
+      process.exit(0)
+    }), 1500)
+  }
+  process.on('SIGTERM', stop)
+  process.on('SIGINT', stop)
+} else {
 const rest = args.slice(i + 1)
 // 跳过 --profile <name>
 let sub = rest
 const p = rest.indexOf('--profile')
 if (p !== -1) sub = rest.slice(0, p).concat(rest.slice(p + 2))
 const cmd = sub[0]
+const profileDir = path.join(process.env.DSH_HOME || ${JSON.stringify(dataDir)}, 'profiles', p !== -1 ? rest[p + 1] : 'web')
+let installed = null
+try { installed = JSON.parse(fs.readFileSync(path.join(profileDir, 'package.json'), 'utf8')).dependencies || {} } catch {}
 if (cmd === 'list') {
   const deps = {
     'demo-plugin': {
@@ -83,6 +107,16 @@ if (cmd === 'list') {
       path: ${JSON.stringify(join(dataDir, 'fake-plugin-2'))}
     }
   }
+  for (const name of Object.keys(deps)) {
+    if (installed && !installed[name]) { delete deps[name]; continue }
+    const dir = path.join(profileDir, 'node_modules', name)
+    try {
+      const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'))
+      deps[name].version = manifest.version
+      deps[name].path = dir
+      deps[name].resolved = 'https://registry.npmjs.org/' + name + '/-/' + name + '-' + manifest.version + '.tgz'
+    } catch {}
+  }
   // 本地 file: 安装的插件：列表里的 version 是安装说明，真实版本在本地清单里。
   if (process.env.DSH_E2E_PLUGIN_LOCAL === '1') {
     deps['local-plugin'] = {
@@ -95,15 +129,23 @@ if (cmd === 'list') {
   process.exit(0)
 }
 if (cmd === 'view') {
+  try { fs.appendFileSync(${JSON.stringify(join(dataDir, 'plugin-views.jsonl'))}, JSON.stringify({ args: sub.slice(1) }) + '\\n') } catch {}
   // 可选延迟：用于验证「批量检查期间单行检查按钮锁定」。
   const delay = Number(process.env.DSH_E2E_PLUGIN_VIEW_DELAY_MS || '0')
   if (delay > 0) { const until = Date.now() + delay; while (Date.now() < until) {} }
   const incompat = process.env.DSH_E2E_PLUGIN_INCOMPAT === '1'
+  const requested = sub[1] || 'demo-plugin'
+  const at = requested.lastIndexOf('@')
+  const name = at > 0 ? requested.slice(0, at) : requested
+  const version = at > 0 ? requested.slice(at + 1) : ${JSON.stringify(LATEST_VERSION)}
+  const versions = process.env.DSH_E2E_PLUGIN_VERSION_CATALOG === '1' ? ['1.0.0', '1.1.0', '1.2.0', '1.3.0-rc.1'] : ${JSON.stringify(FAKE_VERSIONS)}
   process.stdout.write(JSON.stringify({
-    version: ${JSON.stringify(LATEST_VERSION)},
-    versions: ${JSON.stringify(FAKE_VERSIONS)},
+    name,
+    version,
+    versions,
     'dist-tags': { latest: ${JSON.stringify(INSTALLED_VERSION)} },
     peerDependencies: { '@deepseek-ai/dsh': incompat ? '>=0.2.0' : '>=0.1.7-rc.2' },
+    dsh: { bundle: { patch: './cordis.patch.yml' } },
     repository: { type: 'git', url: 'git+https://github.com/demo/demo-plugin.git' },
     time: { ${JSON.stringify(INSTALLED_VERSION)}: ${JSON.stringify(INSTALLED_PUBLISHED_AT)}, ${JSON.stringify(LATEST_VERSION)}: '2026-09-28T11:16:59.586Z' }
   }))
@@ -122,7 +164,68 @@ if (cmd === 'add' || cmd === 'remove') {
   process.exit(0)
 }
 process.exit(0)
+}
 `
+}
+
+function fakeManagedOperations(dataDir: string): string {
+  return [
+    "import fs from 'node:fs'",
+    "import path from 'node:path'",
+    `const root = ${JSON.stringify(resolve(dataDir))}`,
+    `const manifestBase = ${JSON.stringify(FAKE_PLUGIN_MANIFEST)}`,
+    'export async function runPluginCommand(context, args, options = {}) {',
+    '  const dir = path.resolve(context.dir)',
+    "  if (!dir.startsWith(root + path.sep)) throw new Error('Refuse fixture command outside isolated root')",
+    '  const command = args[0]',
+    `  fs.appendFileSync(${JSON.stringify(join(dataDir, 'plugin-managed.jsonl'))}, JSON.stringify({ command, args }) + String.fromCharCode(10))`,
+    "  const result = { exitCode: 0, output: 'fixture completed', truncated: false, logPath: path.join(dir, 'fixture-operation.log') }",
+    "  const delay = Number(process.env[command === 'store' ? 'DSH_E2E_PLUGIN_PREPARE_DELAY_MS' : 'DSH_E2E_PLUGIN_MUTATION_DELAY_MS'] || '0')",
+    "  if (delay && !options.signal?.aborted) await new Promise(resolve => { const finish = () => { clearTimeout(timer); options.signal?.removeEventListener('abort', finish); resolve() }; const timer = setTimeout(finish, delay); options.signal?.addEventListener('abort', finish, { once: true }); if (options.signal?.aborted) finish() })",
+    "  if (options.signal?.aborted) return { ...result, exitCode: 130, output: 'Fixture command cancelled' }",
+    "  if (command === 'store') return result",
+    "  if (command !== 'add' && command !== 'remove') throw new Error('Unsupported fixture package command')",
+    '  const spec = args[1]',
+    "  const at = spec.lastIndexOf('@')",
+    '  const name = at > 0 ? spec.slice(0, at) : spec',
+    "  const version = at > 0 ? spec.slice(at + 1) : '1.1.0'",
+    "  const packageFile = path.join(dir, 'package.json')",
+    "  const profile = JSON.parse(fs.readFileSync(packageFile, 'utf8'))",
+    "  const target = path.resolve(dir, 'node_modules', name)",
+    "  if (!target.startsWith(dir + path.sep)) throw new Error('Refuse unsafe fixture package path')",
+    "  const registry = args.find(arg => arg.startsWith('--registry='))?.slice('--registry='.length)",
+    "  const logArgs = args.slice(1).filter(arg => !arg.startsWith('--registry='))",
+    "  if (registry) logArgs.push('--registry', registry)",
+    '  if (process.env.DSH_E2E_PLUGIN_ADD_LOG) fs.appendFileSync(process.env.DSH_E2E_PLUGIN_ADD_LOG, JSON.stringify({ cmd: command, args: logArgs }) + String.fromCharCode(10))',
+    "  if (command === 'add' && process.env.DSH_E2E_PLUGIN_FAIL_VERSION === version) return { ...result, exitCode: 1, output: 'Fixture installation failure' }",
+    '  profile.dependencies ||= {}',
+    "  if (command === 'remove') { delete profile.dependencies[name]; fs.rmSync(target, { recursive: true, force: true }) }",
+    "  else { profile.dependencies[name] = version; fs.mkdirSync(target, { recursive: true }); fs.writeFileSync(path.join(target, 'package.json'), JSON.stringify({ ...manifestBase, name, version })) }",
+    '  fs.writeFileSync(packageFile, JSON.stringify(profile))',
+    '  return result',
+    '}'
+  ].join('\n')
+}
+
+/** 为自定义 fake CLI 提供同一套隔离的官方 service 接口与资源地图。 */
+export async function seedManagedPluginFixture(dataDir: string, entryDir: string): Promise<void> {
+  const operationsDir = join(dirname(dirname(entryDir)), 'dsh-plugin-manager')
+  await mkdir(operationsDir, { recursive: true })
+  await writeFile(
+    join(operationsDir, 'package.json'),
+    JSON.stringify({
+      name: '@deepseek-ai/dsh-plugin-manager',
+      type: 'module',
+      exports: { './operations': './operations.mjs' }
+    })
+  )
+  await writeFile(join(operationsDir, 'operations.mjs'), fakeManagedOperations(dataDir))
+  await seedPluginArtifacts(dataDir)
+  await writeFile(
+    join(dataDir, 'plugin-release-notes.md'),
+    '# Fixture release\n\nOffline E2E package information.\n',
+    'utf8'
+  )
 }
 
 export const FAKE_PLUGIN_MANIFEST = {
@@ -177,6 +280,12 @@ export function fmtLogTime(iso: string): string {
  * 因此必须在 `launchPluginApp` 之前写进 `process.env`。
  */
 export async function seedPluginFixture(dataDir: string): Promise<PluginFixture> {
+  const target = resolve(dataDir)
+  if (
+    dirname(target) !== resolve(process.cwd(), 'hub-data') ||
+    !target.split(sep).at(-1)?.startsWith('e2e-')
+  )
+    throw new Error('Refuse cleanup outside isolated E2E data root')
   await rm(dataDir, { recursive: true, force: true })
   const entryDir = join(
     dataDir,
@@ -189,6 +298,7 @@ export async function seedPluginFixture(dataDir: string): Promise<PluginFixture>
   )
   await mkdir(entryDir, { recursive: true })
   await writeFile(join(entryDir, 'bin.js'), fakeBin(dataDir), 'utf8')
+  await seedManagedPluginFixture(dataDir, entryDir)
 
   const pluginDir = join(dataDir, 'fake-plugin')
   await mkdir(join(pluginDir, 'assets'), { recursive: true })
@@ -238,7 +348,14 @@ export async function launchPluginApp(
 ): Promise<{ app: ElectronApplication; win: Page }> {
   const app = await electron.launch({
     args: buildLaunchArgs(),
-    env: e2eEnv(dataDir, { ...securityReportEnv(dataDir), ...extraEnv })
+    env: e2eEnv(dataDir, {
+      ...securityReportEnv(dataDir, {
+        fingerprint: pluginArtifactIntegrity('demo-plugin', LATEST_VERSION)
+      }),
+      DSH_HUB_E2E_PLUGIN_ARTIFACTS: '1',
+      DSH_HUB_E2E_RELEASE_NOTES: join(dataDir, 'plugin-release-notes.md'),
+      ...extraEnv
+    })
   })
   const win = await app.firstWindow()
   await expect(
@@ -247,13 +364,13 @@ export async function launchPluginApp(
       .or(win.getByTestId('view-empty'))
       .or(win.getByTestId('view-detail'))
       .first()
-  ).toBeVisible({ timeout: 15_000 })
+  ).toBeVisible({ timeout: E2E_TIMEOUT.operation })
   return { app, win }
 }
 
 /**
  * 播种一个固定 `VERSION` 的本机实例，并写好 profile 的加载清单：
- * 清单决定「启用/禁用」，Hub 改的就是它；假 dsh 的 list 则始终报告两个插件已装。
+ * 清单决定「启用/禁用」，假官方 operations 仅更新此隔离 profile 的依赖与包清单。
  */
 export async function seedInstance(win: Page, dataDir: string): Promise<string> {
   const created = await win.evaluate(
@@ -285,8 +402,23 @@ export async function seedInstance(win: Page, dataDir: string): Promise<string> 
     )}\n`,
     'utf8'
   )
+  for (const [name, source] of [
+    ['demo-plugin', 'fake-plugin'],
+    ['other-plugin', 'fake-plugin-2']
+  ]) {
+    const targetDir = join(profileDir, 'node_modules', name!)
+    await mkdir(targetDir, { recursive: true })
+    await writeFile(
+      join(targetDir, 'package.json'),
+      await readFile(join(dataDir, source!, 'package.json'), 'utf8')
+    )
+    if (name === 'demo-plugin') {
+      await mkdir(join(targetDir, 'assets'), { recursive: true })
+      await writeFile(join(targetDir, 'assets', 'icon.webp'), FAKE_PLUGIN_ICON_WEBP)
+    }
+  }
   await win.reload()
-  await expect(win.getByTestId('view-home')).toBeVisible({ timeout: 15_000 })
+  await expect(win.getByTestId('view-home')).toBeVisible({ timeout: E2E_TIMEOUT.operation })
   return created.value.id
 }
 
@@ -296,13 +428,13 @@ export async function seedInstance(win: Page, dataDir: string): Promise<string> 
  */
 export async function openDetail(win: Page): Promise<void> {
   if (await win.getByTestId('view-detail').isVisible()) {
-    await expect(win.getByTestId('plugins-card')).toBeVisible()
+    await expect(win.getByTestId('plugins-card')).toBeVisible({ timeout: E2E_TIMEOUT.operation })
     return
   }
   const detailBtn = win.locator('[data-testid^="detail-"]').first()
   await detailBtn.click()
-  await expect(win.getByTestId('view-detail')).toBeVisible()
-  await expect(win.getByTestId('plugins-card')).toBeVisible()
+  await expect(win.getByTestId('view-detail')).toBeVisible({ timeout: E2E_TIMEOUT.operation })
+  await expect(win.getByTestId('plugins-card')).toBeVisible({ timeout: E2E_TIMEOUT.operation })
 }
 
 /** 展开插件详情（已展开时不再点，避免收起）。 */
@@ -310,4 +442,20 @@ export async function expandDetail(win: Page): Promise<void> {
   const detail = win.getByTestId('plugin-detail-demo-plugin')
   if (!(await detail.isVisible())) await win.getByTestId('plugin-expand-demo-plugin').click()
   await expect(detail).toBeVisible()
+}
+
+/** 版本目录选择与精确版本确认是两个步骤，点击列表操作不直接授权升级。 */
+export async function openUpgradeConfirmation(
+  win: Page,
+  name = 'demo-plugin',
+  version = LATEST_VERSION
+): Promise<void> {
+  await win.getByTestId(`plugin-upgrade-${name}`).click()
+  const versions = win.getByTestId('plugin-version-dialog')
+  await expect(versions).toBeVisible({ timeout: E2E_TIMEOUT.operation })
+  await versions.locator(`input[type="radio"][value="${version}"]`).check()
+  await win.getByTestId('plugin-version-continue').click()
+  await expect(win.getByTestId('upgrade-confirm-dialog')).toBeVisible({
+    timeout: E2E_TIMEOUT.operation
+  })
 }

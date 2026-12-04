@@ -36,6 +36,10 @@ describe('viewVersionMeta', () => {
     const reader = build(async () => ({
       code: 0,
       stdout: JSON.stringify({
+        name: 'demo-plugin',
+        version: '1.1.0',
+        engines: { dsh: '^0.2.0' },
+        dsh: { bundle: { patch: 'cordis.patch.yml' } },
         peerDependencies: { '@deepseek-ai/dsh': '>=0.2.0' },
         time: { '1.1.0': '2026-09-28T11:16:59.586Z' }
       }),
@@ -43,6 +47,11 @@ describe('viewVersionMeta', () => {
     }))
     const meta = await reader.viewVersionMeta(INSTANCE, 'demo-plugin', '1.1.0', RESOLVED, 'npmjs')
     expect(meta.peers).toEqual({ '@deepseek-ai/dsh': '>=0.2.0' })
+    expect(meta.fields).toMatchObject({
+      name: 'demo-plugin',
+      version: '1.1.0',
+      engines: { dsh: '^0.2.0' }
+    })
     expect(meta.publishedAt).toBe('2026-09-28T11:16:59.586Z')
   })
 
@@ -50,10 +59,28 @@ describe('viewVersionMeta', () => {
     const calls: string[][] = []
     const reader = build(async (_instance, args) => {
       calls.push(args)
-      return { code: 0, stdout: '{}', stderr: '' }
+      return {
+        code: 0,
+        stdout: JSON.stringify({
+          name: 'demo-plugin',
+          version: '1.1.0',
+          dsh: { bundle: { patch: 'cordis.patch.yml' } }
+        }),
+        stderr: ''
+      }
     })
     await reader.viewVersionMeta(INSTANCE, 'demo-plugin', '1.1.0', RESOLVED, 'npmjs')
-    expect(calls[0]).toEqual(['view', 'demo-plugin@1.1.0', 'peerDependencies', 'time', '--json'])
+    expect(calls[0]).toEqual([
+      'view',
+      'demo-plugin@1.1.0',
+      'name',
+      'version',
+      'engines',
+      'peerDependencies',
+      'dsh',
+      'time',
+      '--json'
+    ])
   })
 
   it('registry 未收录 → not-found，文案点名版本', async () => {
@@ -75,10 +102,56 @@ describe('viewVersionMeta', () => {
   })
 
   it('输出里没有 peer 与 time 时按缺省处理', async () => {
-    const reader = build(async () => ({ code: 0, stdout: '{}', stderr: '' }))
+    const fields = {
+      name: 'demo-plugin',
+      version: '1.1.0',
+      dsh: { bundle: { patch: 'cordis.patch.yml' } }
+    }
+    const reader = build(async () => ({ code: 0, stdout: JSON.stringify(fields), stderr: '' }))
     const meta = await reader.viewVersionMeta(INSTANCE, 'demo-plugin', '1.1.0', RESOLVED, 'npmjs')
     expect(meta.peers).toEqual({})
     expect(meta.publishedAt).toBeNull()
+    expect(meta.fields).toEqual(fields)
+    expect(Object.hasOwn(meta.fields, 'engines')).toBe(false)
+    expect(Object.hasOwn(meta.fields, 'peerDependencies')).toBe(false)
+  })
+
+  it('保留畸形兼容声明供统一判定器判断，不能借 peers 缺省值放行', async () => {
+    const fields = {
+      name: 'demo-plugin',
+      version: '1.1.0',
+      engines: [],
+      peerDependencies: ['bad'],
+      dsh: { bundle: { patch: 'cordis.patch.yml' } }
+    }
+    const reader = build(async () => ({ code: 0, stdout: JSON.stringify(fields), stderr: '' }))
+    const meta = await reader.viewVersionMeta(INSTANCE, 'demo-plugin', '1.1.0', RESOLVED, 'npmjs')
+    expect(meta.fields).toEqual(fields)
+    expect(meta.peers).toEqual({})
+  })
+
+  it.each([
+    { name: 'other', version: '1.1.0' },
+    { name: 'demo-plugin', version: '1.2.0' },
+    { version: '1.1.0' },
+    { name: 'demo-plugin' },
+    {}
+  ])('拒绝不匹配或缺失的精确 identity %j', async (fields) => {
+    const reader = build(async () => ({ code: 0, stdout: JSON.stringify(fields), stderr: '' }))
+    await expect(
+      reader.viewVersionMeta(INSTANCE, 'demo-plugin', '1.1.0', RESOLVED, 'npmjs')
+    ).rejects.toMatchObject({ code: 'invalid-state' })
+  })
+
+  it('非零退出码不把仍含 identity 的输出误认为有效元数据', async () => {
+    const reader = build(async () => ({
+      code: 1,
+      stdout: JSON.stringify({ name: 'demo-plugin', version: '1.1.0' }),
+      stderr: ''
+    }))
+    await expect(
+      reader.viewVersionMeta(INSTANCE, 'demo-plugin', '1.1.0', RESOLVED, 'npmjs')
+    ).rejects.toMatchObject({ code: 'io-error' })
   })
 })
 

@@ -1,4 +1,5 @@
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
+import { win32 } from 'node:path'
 
 export interface SpawnedProcess {
   pid?: number | undefined
@@ -93,4 +94,82 @@ export function waitForProcessExit(child: SpawnedProcess, timeoutMs: number): Pr
     timer.unref?.()
     child.on('exit', () => finish(true))
   })
+}
+
+/** 严格停止的可注入平台依赖；调用者只提供 Hub 托管的子进程对象。 */
+export interface ConfirmedTreeKillDeps {
+  platform: NodeJS.Platform
+  taskkill: (pid: number, timeoutMs: number) => Promise<boolean>
+  waitForExit: (child: SpawnedProcess, timeoutMs: number) => Promise<boolean>
+}
+
+export type TaskkillExecutor = (
+  executable: string,
+  args: string[],
+  options: { timeout: number; windowsHide: boolean; maxBuffer: number },
+  callback: (error: Error | null) => void
+) => unknown
+
+/** 固定 Windows 系统命令；不接受调用方提供可执行路径或额外参数。 */
+export function runTaskkillAndWait(
+  pid: number,
+  timeoutMs: number,
+  run: TaskkillExecutor = execFile
+): Promise<boolean> {
+  if (!Number.isSafeInteger(pid) || pid <= 0 || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    return Promise.resolve(false)
+  }
+  return new Promise<boolean>((resolve) => {
+    const executable = win32.join(
+      process.env['SystemRoot'] ?? 'C:\\Windows',
+      'System32',
+      'taskkill.exe'
+    )
+    run(
+      executable,
+      ['/PID', String(pid), '/T', '/F'],
+      {
+        timeout: timeoutMs,
+        windowsHide: true,
+        maxBuffer: 64 * 1024
+      },
+      (error) => resolve(error === null)
+    )
+  })
+}
+
+const defaultConfirmedTreeKillDeps: ConfirmedTreeKillDeps = {
+  platform: process.platform,
+  taskkill: runTaskkillAndWait,
+  waitForExit: waitForProcessExit
+}
+
+/**
+ * Windows 严格停止：taskkill 成功完成且直接子进程退出才返回 true。
+ * 只适用于仍活跃的托管子进程；PID 已退出、未知或执行失败都不推断子树已经排空。
+ */
+export async function killProcessTreeAndWait(
+  child: SpawnedProcess,
+  timeoutMs: number,
+  deps: ConfirmedTreeKillDeps = defaultConfirmedTreeKillDeps
+): Promise<boolean> {
+  const pid = child.pid
+  if (
+    deps.platform !== 'win32' ||
+    pid === undefined ||
+    !Number.isSafeInteger(pid) ||
+    pid <= 0 ||
+    !Number.isFinite(timeoutMs) ||
+    timeoutMs <= 0
+  )
+    return false
+  // 先订阅退出，再启动 taskkill，避免快速退出时丢失事件。
+  const exited = deps.waitForExit(child, timeoutMs)
+  let killed = false
+  try {
+    killed = await deps.taskkill(pid, timeoutMs)
+  } catch {
+    // 不降级为直接杀父进程，否则成功判据会失去整棵树的证明。
+  }
+  return (await exited) && killed
 }
