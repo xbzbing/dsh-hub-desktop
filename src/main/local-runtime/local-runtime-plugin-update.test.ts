@@ -1,5 +1,6 @@
 import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   createLocalRuntime,
@@ -51,7 +52,6 @@ function deferred<T>() {
   return { promise, resolve }
 }
 
-const fixtureRoot = resolve('docs/local/plugin-updates')
 let dataRoot: string
 const managers: LocalRuntimeManager[] = []
 
@@ -63,15 +63,14 @@ beforeEach(async () => {
     child.emit('exit', 0, 'SIGKILL')
     return true
   })
-  await mkdir(fixtureRoot, { recursive: true })
-  dataRoot = await mkdtemp(join(fixtureRoot, 'runtime-lease-'))
+  dataRoot = await mkdtemp(join(tmpdir(), 'hub-runtime-lease-'))
 })
 
 afterEach(async () => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
   await Promise.all(managers.splice(0).map((manager) => manager.stopAll()))
-  expect(resolve(dataRoot).startsWith(`${fixtureRoot}/runtime-lease-`)).toBe(true)
+  expect(dirname(resolve(dataRoot))).toBe(resolve(tmpdir()))
   await rm(dataRoot, { recursive: true, force: true })
 })
 

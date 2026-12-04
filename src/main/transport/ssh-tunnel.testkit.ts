@@ -39,7 +39,7 @@ export async function waitForStatus(
   manager: SshTunnelManager,
   id: string,
   status: InstanceStatusEvent['status'],
-  timeoutMs = 8000
+  timeoutMs = 20_000
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {

@@ -12,7 +12,7 @@ import {
   realpath
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { gunzipSync, gzipSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPluginArtifactPreparer } from './plugin-artifacts'
@@ -108,7 +108,7 @@ describe('createPluginArtifactPreparer', () => {
     const { fetcher, bytes } = fixture()
     const artifact = await createPluginArtifactPreparer({ dataRoot, fetcher }).prepare(input)
     expect(dirname(dirname(artifact.path))).toBe(join(dataRoot, 'plugin-artifacts'))
-    expect(artifact.path.endsWith('/package.tgz')).toBe(true)
+    expect(basename(artifact.path)).toBe('package.tgz')
     expect(await readFile(artifact.path)).toEqual(bytes)
     expect(artifact.integrity).toBe(proof(bytes))
     expect((await lstat(artifact.path)).mode & 0o777).toBe(0o600)
@@ -370,7 +370,8 @@ describe('createPluginArtifactPreparer', () => {
     const originalWrite = fs.writeFile
     vi.spyOn(fs, 'writeFile').mockImplementation(async (...args) => {
       await originalWrite(...args)
-      if (String(args[0]).endsWith('/package.tgz')) controller.abort()
+      // 路径分隔符随平台变，按文件名判断而不是按 '/' 结尾判断。
+      if (basename(String(args[0])) === 'package.tgz') controller.abort()
     })
     await expect(
       createPluginArtifactPreparer({ dataRoot, fetcher }).prepare({

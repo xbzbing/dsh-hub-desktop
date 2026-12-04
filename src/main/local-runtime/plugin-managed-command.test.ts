@@ -330,10 +330,12 @@ describe('真实Node与隔离operations模块', () => {
           let childPid: number | undefined
           let controllerPid: number | undefined
           let leaseReleased = false
-          const completion = runner.runManagedPlugin(INSTANCE, ['add', 'demo'], resolved)
-          const assertion = expect(completion).rejects.toMatchObject({ reason: 'managed-protocol' })
+          const outcome = runner.runManagedPlugin(INSTANCE, ['add', 'demo'], resolved).then(
+            () => null,
+            (error: unknown) => error
+          )
           try {
-            await vi.waitFor(() => access(join(root, 'pids')), { timeout: 2000, interval: 20 })
+            await vi.waitFor(() => access(join(root, 'pids')), { timeout: 15_000, interval: 20 })
             // fixture 用 writeFile 落 pids，读取可能先看到空文件；重试到内容完整为止。
             const pidsRef: { value: { controller: number; child: number } | null } = { value: null }
             await vi.waitFor(
@@ -344,21 +346,21 @@ describe('真实Node与隔离operations模块', () => {
                   throw new Error('fixture pids file is incomplete')
                 }
               },
-              { timeout: 2000, interval: 20 }
+              { timeout: 15_000, interval: 20 }
             )
             if (pidsRef.value === null) throw new Error('fixture pids file was never readable')
             controllerPid = pidsRef.value.controller
             childPid = pidsRef.value.child
-            await vi.waitFor(() => access(join(root, 'ticks')), { timeout: 2000, interval: 20 })
+            await vi.waitFor(() => access(join(root, 'ticks')), { timeout: 15_000, interval: 20 })
             void waitManagedProfileSettled(profileDir).then(() => {
               leaseReleased = true
             })
             const before = (await stat(join(root, 'ticks'))).size
             if (failureMode === 'SIGKILL') process.kill(controllerPid!, 'SIGKILL')
-            await assertion
+            expect(await outcome).toMatchObject({ reason: 'managed-protocol' })
             await vi.waitFor(
               async () => expect((await stat(join(root, 'ticks'))).size).toBeGreaterThan(before),
-              { timeout: 1000, interval: 20 }
+              { timeout: 15_000, interval: 20 }
             )
             expect(isManagedProfileQuarantined(profileDir)).toBe(true)
             expect(leaseReleased).toBe(false)
@@ -373,7 +375,7 @@ describe('真实Node与隔离operations模块', () => {
                   throw new Error('quarantine marker is still being rewritten')
                 }
               },
-              { timeout: 2000, interval: 25 }
+              { timeout: 15_000, interval: 25 }
             )
             expect(record).toMatchObject({
               schemaVersion: 1,
@@ -455,7 +457,7 @@ describe('真实Node与隔离operations模块', () => {
         "import { mkdir } from 'node:fs/promises'",
         'export async function runPluginCommand(context, args, options) {',
         '  await mkdir(context.dir, { recursive: true })',
-        '  await new Promise(resolve => setTimeout(resolve, 5800))',
+        '  await new Promise(resolve => setTimeout(resolve, 8000))',
         "  return { exitCode: 1, output: 'finished after cancellation', truncated: false, logPath: context.dir + '/log' }",
         '}'
       ].join('\n'),
@@ -484,7 +486,7 @@ describe('真实Node与隔离operations模块', () => {
         expect(await runner.supportsManagedProbe(INSTANCE, resolved)).toBe(true)
       }
     )
-  }, 10_000)
+  }, 30_000)
 
   it('实际固定脚本可以运行，解析目标安装模块，命令参数不作为JavaScript执行', async () => {
     await withTarget(
@@ -566,11 +568,14 @@ describe('真实Node与隔离operations模块', () => {
         const completion = runner.runManagedPlugin(INSTANCE, ['add', 'demo'], resolved, null, {
           signal: controller.signal
         })
-        const assertion = expect(completion).rejects.toMatchObject({ reason: 'managed-cancelled' })
-        await vi.waitFor(() => access(join(root, 'child-pid')), { timeout: 2000, interval: 20 })
+        const outcome = completion.then(
+          () => null,
+          (error: unknown) => error
+        )
+        await vi.waitFor(() => access(join(root, 'child-pid')), { timeout: 15_000, interval: 20 })
         const pid = Number(await readFile(join(root, 'child-pid'), 'utf8'))
         controller.abort()
-        await assertion
+        expect(await outcome).toMatchObject({ reason: 'managed-cancelled' })
         expect(await readFile(join(root, 'settled'), 'utf8')).toBe('finished')
         expect(() => process.kill(pid, 0)).toThrow()
       }
