@@ -11,7 +11,9 @@
  * 不 import Electron：dsh 可执行入口的解析复用安装器（隔离目录）与 PATH 探测，与启动同一判据。
  */
 import { existsSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { readFile, stat } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { dirname, join, resolve } from 'node:path'
 import { homedir } from 'node:os'
 import type {
   LocalInstance,
@@ -26,20 +28,36 @@ import type {
   PluginSecurityOptions,
   PluginSecurityReport,
   PluginUpdateCheck,
-  PluginUpgradeOptions
+  PluginUpgradeOptions,
+  PluginRegistryOptions,
+  PluginVersionCatalog,
+  PluginVersionLock,
+  PluginOperationSnapshot
 } from '@shared/contracts'
 import { DEFAULT_PLUGIN_REGISTRY } from '@shared/settings'
 import { securityHardBlocked, securityNeedsAcknowledgement } from '@shared/plugin-security'
 import { execFileResult } from './exec-file'
-import type { CommandResult, CommandRunner } from './exec-file'
+import type { CommandRunner } from './exec-file'
 import type { RuntimeInstaller } from './runtime-installer'
 import type { PathProbe } from './runtime-source'
-import { compareDshVersions } from './version-compare'
 import { InstanceStoreError } from '../registry/instance-store'
 import { resolveLoginPathOnce } from './login-path'
 import { resolveShellEnvOnce } from './shell-env'
-import { dshPeerRange, evaluateDshPeers, npmUrlFrom, peersCompatible } from './peer-compatibility'
-import { createPluginStateStore } from './plugin-state'
+import { evaluateDshPeers, npmUrlFrom } from './peer-compatibility'
+import { createPluginStateStore, createPluginStateCoordinator } from './plugin-state'
+import { createPluginUpdatePolicy } from './plugin-update-policy'
+import { createPluginVersionCatalogReader } from './plugin-version-catalog'
+import { createPluginOperations } from './plugin-operations'
+import { pluginMessage } from './plugin-messages'
+import { canonicalProfilePath } from './profile-path'
+import { createPluginUpdateExecutor } from './plugin-update-executor'
+import { createPluginArtifactPreparer } from './plugin-artifacts'
+import {
+  isManagedProfileQuarantined,
+  waitManagedProfileSettled,
+  type PluginManagedCommandRunner
+} from './plugin-managed-command'
+import { comparePluginVersions, pluginSemver } from './plugin-version-compatibility'
 import type { AutoDisabledPlugin, PluginPublishedSnapshot, PluginStateStore } from './plugin-state'
 import { createRegistryMetadataReader } from './plugin-registry-meta'
 import { createDshEntryResolver } from './plugin-dsh-entry'
@@ -52,7 +70,7 @@ import { userLayerDisablesHmr } from './profile-hmr'
 import type { ProfileBundleStore } from './profile-bundles'
 import { createPackageInfoFetchers } from './plugin-package-info'
 import type { PackageInfoFetchers } from './plugin-package-info'
-import { classifyPluginSpec, specMatchesName } from './plugin-spec'
+import { classifyPluginSpec, splitNpmSpec } from './plugin-spec'
 import { isRegistryNotFound, publishedTimeMap } from './plugin-view-meta'
 import { defaultApplication, profileHasHmr } from './plugin-hmr'
 import {
@@ -86,6 +104,18 @@ export interface PluginManagerOptions {
   installer: RuntimeInstaller
   /** 数据根目录：隔离空间实例的 DSH_HOME 落在 `<dataRoot>/homes/<id>`。 */
   dataRoot: string
+  /** 操作回执的目录；null 用内存回执，适用于隔离的注入测试。 */
+  operationDataRoot?: string | null
+  runManagedPlugin?: PluginManagedCommandRunner['runManagedPlugin']
+  supportsManagedProbe?: PluginManagedCommandRunner['supportsManagedProbe']
+  artifactPreparer?: ReturnType<typeof createPluginArtifactPreparer>
+  getCurrentInstance?: (instanceId: string) => Promise<LocalInstance | null>
+  /** 获得安全更新租约；结束前阻止共享 profile 的实例启动。 */
+  prepareRuntime?: (
+    instance: LocalInstance,
+    allowStop: boolean,
+    onStopping: () => Promise<void>
+  ) => Promise<() => void>
   pathProbe?: PathProbe
   /** 随包分发 pnpm 启动器所在目录；提供时前置到插件命令 PATH，令 dsh 用自带 pnpm。 */
   pnpmBinDir?: string
@@ -139,6 +169,18 @@ export type { PluginInfo, PluginUpdateCheck }
 export interface PluginManager {
   list(instance: LocalInstance, locale?: PluginLocale): Promise<PluginInfo[]>
   check(instance: LocalInstance, name: string): Promise<PluginUpdateCheck>
+  listVersions(
+    instance: LocalInstance,
+    name: string,
+    options?: PluginRegistryOptions
+  ): Promise<PluginVersionCatalog>
+  setVersionLocked(
+    instance: LocalInstance,
+    name: string,
+    locked: boolean
+  ): Promise<PluginVersionLock | null>
+  operations(instance: LocalInstance): Promise<PluginOperationSnapshot[]>
+  cancelOperation(instance: LocalInstance, operationId: string): Promise<{ cancelled: boolean }>
   /**
    * 安装前解析版本：npm 裸名/disc-tag 查 registry 选出版本（不再把 `latest` 直接交给安装），
    * github/file 原样返回（不联网、无法判定兼容性）。
@@ -205,6 +247,7 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
     ((command, args, opts) =>
       execFileResult(command, args, {
         env: opts?.env,
+        signal: opts?.signal,
         timeout: opts?.timeoutMs ?? PLUGIN_COMMAND_TIMEOUT_MS,
         maxBuffer: 16 * 1024 * 1024
       }))
@@ -224,7 +267,13 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
   const inheritShellEnv = options.inheritShellEnv ?? ((): boolean => true)
   const shellEnv = options.shellEnv ?? resolveShellEnvOnce
   const loginPath = options.loginPath ?? resolveLoginPathOnce
-  const stateStore = options.stateStore ?? createPluginStateStore(options.dataRoot)
+  const stateStore = createPluginStateCoordinator(
+    options.stateStore ?? createPluginStateStore(options.dataRoot)
+  )
+  const updatePolicy = createPluginUpdatePolicy(stateStore)
+  const pluginOperations = createPluginOperations(
+    options.operationDataRoot === null ? undefined : (options.operationDataRoot ?? options.dataRoot)
+  )
   /** 检查状态落盘（合并逻辑见 plugin-check-state）。 */
   const checkStateWriter = createCheckStateWriter(stateStore)
   const bundleStore = options.bundleStore ?? createProfileBundleStore()
@@ -236,7 +285,7 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
   /** profile 写锁预检：dsh 的 atomic-write 可能留下 0 字节死锁，先挪走再发命令（见 profile-lock）。 */
   const profileLock = createProfileLockGuard({ dataRoot: options.dataRoot })
   /** 插件命令执行（构造 + 转发 + 脱敏报错，见 plugin-command）。 */
-  const { runPlugin } = createPluginCommandRunner({
+  const commands = createPluginCommandRunner({
     run,
     homeAndProfile,
     resolveNode,
@@ -247,13 +296,71 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
     loginPath,
     prepareProfile: (target) => profileLock.ensureClear(target).then(() => undefined)
   })
+  const { runPlugin } = commands
+  const runManagedPlugin = options.runManagedPlugin ?? commands.runManagedPlugin
+  const supportsManagedProbe = options.supportsManagedProbe ?? commands.supportsManagedProbe
   const packageInfoFetchers = options.packageInfoFetchers ?? createPackageInfoFetchers()
   /** 未显式指定安装源时的默认档位（由设置项注入；缺省国内镜像）。 */
   const defaultRegistry =
     options.defaultRegistry ?? ((): PluginRegistryOption => DEFAULT_PLUGIN_REGISTRY)
+  const versionCatalog = createPluginVersionCatalogReader({ runPlugin })
   /** 安全检查器与开关：单测未注入时关闭，生产装配由 create-runtime 注入。 */
   const securityChecker = options.securityChecker ?? null
   const securityEnabled = options.securityEnabled ?? ((): boolean => false)
+  const artifactPreparer =
+    options.artifactPreparer ??
+    createPluginArtifactPreparer({
+      dataRoot: options.dataRoot,
+      ...(securityChecker ? { checker: securityChecker } : {})
+    })
+  const prepareRuntime =
+    options.prepareRuntime ??
+    (async () => {
+      throw new InstanceStoreError('invalid-state', pluginMessage('main.plugin.runtime.unknown'))
+    })
+  const updateExecutor = createPluginUpdateExecutor({
+    profileDir: profileKey,
+    bundleStore,
+    readManifest,
+    listPlugins,
+    runPlugin,
+    runManagedPlugin,
+    supportsManagedProbe,
+    prepareArtifact: (input) => artifactPreparer.prepare(input),
+    guardSecurity,
+    assertUnlocked,
+    assertContext: assertRequestContext,
+    prepareRuntime,
+    clearCheck: async (instance, name, _version, registry) => {
+      const resolved = await resolveDshEntry(instance)
+      const published = await resolveInstalledPublished(instance, name, resolved, registry).catch(
+        () => null
+      )
+      await checkStateWriter.syncCheckAfterUpgrade(instance.id, name, published)
+    },
+    installedRegistry: async (instance, name, resolved, fallback) => {
+      const result = await runPlugin(instance, ['list', '--json'], resolved)
+      const raw: unknown = JSON.parse(result.stdout || '[]')
+      const first = Array.isArray(raw) ? (raw[0] as ProfileListEntry | undefined) : undefined
+      const source = first?.dependencies?.[name]?.resolved
+      if (typeof source === 'string') {
+        try {
+          const host = new URL(source).hostname
+          if (host === 'registry.npmjs.org') return 'npmjs'
+          if (host === 'registry.npmmirror.com') return 'npmmirror'
+        } catch {
+          /* 非 URL 的旧 pnpm 记录无法确认 registry。 */
+        }
+      }
+      const state = await stateStore.read(instance.id)
+      const remembered = state.updates[name]?.catalog?.registry
+      if (remembered === fallback) return fallback
+      throw new InstanceStoreError(
+        'invalid-state',
+        pluginMessage('main.plugin.update.previousSourceUnknown')
+      )
+    }
+  })
 
   /**
    * 在飞检查的插件名（实例 id → 名字集合）。检查在后台跑到结束（用户切走也不中止），
@@ -282,6 +389,133 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
       ? join(homeDir(), '.dsh')
       : join(options.dataRoot, 'homes', instance.id)
     return { home, profile: instance.profile ?? defaultProfile }
+  }
+
+  function profileKey(instance: LocalInstance): string {
+    const { home, profile } = homeAndProfile(instance)
+    const path = join(home, 'profiles', profile)
+    return canonicalProfilePath(path)
+  }
+
+  function contextIdentity(instance: LocalInstance): string {
+    return JSON.stringify({
+      profile: profileKey(instance),
+      useDefaultSpace: instance.useDefaultSpace,
+      launcher: instance.launcher,
+      runCommand: instance.runCommand
+    })
+  }
+
+  async function assertRequestContext(
+    instance: LocalInstance,
+    entry: { entry: string; version: string }
+  ): Promise<void> {
+    const current = options.getCurrentInstance
+      ? await options.getCurrentInstance(instance.id)
+      : instance
+    if (!current || contextIdentity(current) !== contextIdentity(instance))
+      throw new InstanceStoreError(
+        'invalid-state',
+        pluginMessage('main.plugin.runtime.contextChanged')
+      )
+    const currentEntry = await resolveDshEntry(current)
+    if (currentEntry.entry !== entry.entry || currentEntry.version !== entry.version)
+      throw new InstanceStoreError(
+        'invalid-state',
+        pluginMessage('main.plugin.runtime.contextChanged')
+      )
+  }
+
+  async function packageIdentities(
+    instance: LocalInstance,
+    entry: { entry: string; version: string }
+  ): Promise<Map<string, string>> {
+    const result = await runPlugin(instance, ['list', '--json'], entry)
+    const raw: unknown = JSON.parse(result.stdout || '[]')
+    const first = Array.isArray(raw) ? (raw[0] as ProfileListEntry | undefined) : undefined
+    const rows = await Promise.all(
+      Object.entries(first?.dependencies ?? {}).map(async ([name, item]) => {
+        const file = await stat(
+          join(profileKey(instance), 'node_modules', ...name.split('/'), 'package.json')
+        ).catch(() => null)
+        return [
+          name,
+          JSON.stringify({
+            from: item.from,
+            version: item.version,
+            resolved: item.resolved,
+            path: item.path,
+            file: file ? [file.dev, file.ino, file.size, file.mtimeMs] : null
+          })
+        ] as const
+      })
+    )
+    return new Map(rows)
+  }
+
+  async function profileFingerprint(instance: LocalInstance): Promise<string> {
+    const dir = profileKey(instance)
+    const contents = await Promise.all(
+      ['package.json', 'pnpm-lock.yaml'].map((name) =>
+        readFile(join(dir, name)).catch(() => Buffer.alloc(0))
+      )
+    )
+    return createHash('sha256')
+      .update(contents[0] ?? '')
+      .update('\0')
+      .update(contents[1] ?? '')
+      .digest('hex')
+  }
+
+  async function assertUnlocked(instance: LocalInstance, name: string): Promise<void> {
+    if (isManagedProfileQuarantined(profileKey(instance)))
+      throw new InstanceStoreError(
+        'invalid-state',
+        pluginMessage('main.plugin.operation.quarantined')
+      )
+    const locks = await updatePolicy.getLocks(instance.id)
+    if (Object.hasOwn(locks, name))
+      throw new InstanceStoreError('invalid-state', pluginMessage('main.plugin.catalog.locked'))
+  }
+
+  async function readVersionCatalog(
+    instance: LocalInstance,
+    name: string,
+    registry: PluginRegistryOption
+  ): Promise<PluginVersionCatalog> {
+    await assertUnlocked(instance, name)
+    if (pluginOperations.busy(profileKey(instance)))
+      throw new InstanceStoreError('invalid-state', pluginMessage('main.plugin.catalog.busy'))
+    const resolved = await resolveDshEntry(instance)
+    const current = (await listPlugins(instance, 'zh', resolved)).find((item) => item.name === name)
+    if (!current)
+      throw new InstanceStoreError(
+        'not-found',
+        pluginMessage('main.plugin.catalog.notInstalled', { name })
+      )
+    if (!current.updateCheckable)
+      throw new InstanceStoreError(
+        'invalid-state',
+        pluginMessage('main.plugin.catalog.sourceManaged')
+      )
+    const fingerprint = await profileFingerprint(instance)
+    const catalog = await versionCatalog.read(instance, current, resolved, registry)
+    await assertUnlocked(instance, name)
+    const after = (await listPlugins(instance, 'zh', resolved)).find((item) => item.name === name)
+    const finalEntry = await resolveDshEntry(instance)
+    await assertRequestContext(instance, resolved)
+    if (
+      pluginOperations.busy(profileKey(instance)) ||
+      finalEntry.version !== resolved.version ||
+      (await profileFingerprint(instance)) !== fingerprint ||
+      after?.version !== current.version ||
+      after?.installSource !== current.installSource
+    )
+      throw new InstanceStoreError(
+        'invalid-state',
+        pluginMessage('main.plugin.catalog.changedDuringCheck')
+      )
+    return catalog
   }
 
   /** 标记某插件开始检查；返回结束标记函数（务必在 finally 调用）。 */
@@ -338,17 +572,13 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
   async function resolveInstalledPublished(
     instance: LocalInstance,
     name: string,
-    resolved: { entry: string; version: string }
+    resolved: { entry: string; version: string },
+    registry: PluginRegistryOption = defaultRegistry()
   ): Promise<PluginPublishedSnapshot | null> {
     const plugins = await listPlugins(instance, 'zh', resolved)
     const installed = plugins.find((plugin) => plugin.name === name)?.version
     if (installed === undefined || installed === '—') return null
-    const result = await runPlugin(
-      instance,
-      ['view', name, 'time', '--json'],
-      resolved,
-      defaultRegistry()
-    )
+    const result = await runPlugin(instance, ['view', name, 'time', '--json'], resolved, registry)
     const at = publishedTimeMap(result.stdout)?.[installed]
     return typeof at === 'string' && at !== '' ? { version: installed, at } : null
   }
@@ -441,9 +671,9 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
     spec: string,
     registry: PluginRegistryOption,
     acknowledged: boolean
-  ): Promise<void> {
+  ): Promise<PluginSecurityReport> {
     const report = await securityCheck(instance, spec, { registry })
-    if (report.verdict === 'disabled' || report.verdict === 'pass') return
+    if (report.verdict === 'disabled' || report.verdict === 'pass') return report
     if (securityHardBlocked(report)) {
       const codes = report.checks
         .filter((check) => check.level === 'danger' || check.level === 'blocked')
@@ -460,6 +690,7 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
         '安全检查需要确认：请查看检查结果并点击「仍要安装」'
       )
     }
+    return report
   }
 
   async function applyEnabled(
@@ -496,11 +727,14 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
     }
     await bundleStore.setEnabled(profileDir, name, enabled, insertAt)
     // 手动重新启用后不再是「待处理」的自动禁用项：状态与界面提示条同步清除该插件。
-    const autoDisabled = enabled
-      ? state.autoDisabled.filter((item) => item.name !== name)
-      : state.autoDisabled
     await stateStore
-      .write(instance.id, { ...state, bundleIndex, autoDisabled })
+      .update(instance.id, (latest) => ({
+        ...latest,
+        bundleIndex: { ...latest.bundleIndex, ...bundleIndex },
+        autoDisabled: enabled
+          ? latest.autoDisabled.filter((item) => item.name !== name)
+          : latest.autoDisabled
+      }))
       .catch((error: unknown) => console.error('[plugin] 写入插件检查状态失败：', error))
     // 启用/禁用走 dsh 的默认规则：有 HMR 即热生效，否则需重启。
     const hmr = await hmrAvailable(instance, profileDir, bundles)
@@ -508,6 +742,40 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
   }
 
   return {
+    async listVersions(instance, name, options = {}) {
+      return readVersionCatalog(instance, name, options.registry ?? defaultRegistry())
+    },
+    async setVersionLocked(instance, name, locked) {
+      return pluginOperations.withProfile(profileKey(instance), async () => {
+        if (!locked) {
+          await updatePolicy.setLocked(instance.id, name, null)
+          return null
+        }
+        const resolved = await resolveDshEntry(instance)
+        const current = (await listPlugins(instance, 'zh', resolved)).find(
+          (item) => item.name === name
+        )
+        if (!current)
+          throw new InstanceStoreError(
+            'not-found',
+            pluginMessage('main.plugin.catalog.notInstalled', { name })
+          )
+        if (locked && !current.updateCheckable)
+          throw new InstanceStoreError(
+            'invalid-state',
+            pluginMessage('main.plugin.catalog.sourceNoLock')
+          )
+        await updatePolicy.setLocked(instance.id, name, locked ? current.version : null)
+        const locks = await updatePolicy.getLocks(instance.id)
+        return Object.hasOwn(locks, name) ? (locks[name] ?? null) : null
+      })
+    },
+    async operations(instance) {
+      return pluginOperations.list(instance.id)
+    },
+    async cancelOperation(instance, operationId) {
+      return pluginOperations.cancel(instance.id, operationId)
+    },
     async securityCheck(instance, spec, options = {}): Promise<PluginSecurityReport> {
       return securityCheck(instance, spec, options)
     },
@@ -519,111 +787,84 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
       // 该字段回到「未获取」，直到下次检查写入新版本的发布时间。不查 npm 的插件没有快照可回填。
       return plugins.map((plugin) => {
         const snapshot = plugin.updateCheckable ? state.published[plugin.name] : undefined
-        return { ...plugin, publishedAt: snapshot?.version === plugin.version ? snapshot.at : null }
+        return {
+          ...plugin,
+          publishedAt: snapshot?.version === plugin.version ? snapshot.at : null,
+          versionLock: Object.hasOwn(state.versionLocks, plugin.name)
+            ? state.versionLocks[plugin.name]
+            : null
+        }
       })
     },
 
     async check(instance, name): Promise<PluginUpdateCheck> {
+      await assertUnlocked(instance, name)
+      if (inFlightChecks.get(instance.id)?.has(name))
+        throw new InstanceStoreError('invalid-state', pluginMessage('main.plugin.catalog.checking'))
+      const revision = stateStore.revision(instance.id, name)
       const done = markChecking(instance.id, name)
       try {
-        const resolved = await resolveDshEntry(instance)
-        const plugins = await listPlugins(instance, 'zh', resolved)
-        const current = plugins.find((plugin) => plugin.name === name)
-        if (!current) throw new Error(`插件未安装：${name}`)
-        // 只有 npm 安装的插件才有可比的 registry 版本；本地 file:/link: 与 GitHub 安装的版本
-        // 由用户自行维护，直接拒绝而不是拿包名去 npm 查（会 404 或把用户钉的版本当成过期）。
-        if (!current.updateCheckable) {
-          const source =
-            current.installSource === 'file'
-              ? '本地'
-              : current.installSource === 'github'
-                ? 'GitHub'
-                : '非 npm 来源'
+        const catalog = await readVersionCatalog(instance, name, defaultRegistry())
+        if (stateStore.revision(instance.id, name) !== revision)
           throw new InstanceStoreError(
             'invalid-state',
-            `${source}安装的插件不检查 npm 更新（版本由用户自行维护）`
+            pluginMessage('main.plugin.catalog.policyChanged')
           )
-        }
-        // view 联网取 latest 的版本、dsh peer 与各版本发布时间（time 是「版本 → 发布时刻」映射，
-        // 已装版本的发布时间取自已装版本那一项，latest 的那项不用）。按默认安装源查询，与安装同源。
-        let result: CommandResult
-        try {
-          result = await runPlugin(
-            instance,
-            ['view', name, 'version', 'peerDependencies', 'time', '--json'],
-            resolved,
-            defaultRegistry()
-          )
-        } catch (error) {
-          // 插件未发布到 npm registry（如本地 file:/link: 安装但未发布）：pnpm view 会 404，
-          // 给出明确文案说明原因，而非透出裸 pnpm stderr。
-          if (isRegistryNotFound(error)) {
-            throw new InstanceStoreError(
-              'not-found',
-              `无法检查更新：插件 ${name} 未发布到 npm registry（本地安装的包不在 registry 中）`
-            )
-          }
-          throw error
-        }
-        let meta: {
-          version?: string
-          peerDependencies?: Record<string, string>
-        }
-        try {
-          meta = JSON.parse(result.stdout || '{}')
-        } catch {
-          throw new Error('无法解析插件版本信息输出')
-        }
-        const latest = meta.version ?? current.version
-        const peers = meta.peerDependencies ?? {}
-        // 展示用的 dsh 兼容范围：主包优先，否则取 dsh 子包的（锁步）公共范围——
-        // 只读主包会在只声明子包的插件上显示成空「dsh —」。
-        const dshPeer = dshPeerRange(peers)
-        // 按**实际执行命令的** dsh 版本判定，与安装闸同口径：注册表字段可能与真正运行的副本不一致。
-        const dshVersion = resolved.version
-        // 与 dsh 加载器同口径：主包与全部 @deepseek-ai/dsh-* 子包 peer 都要满足运行时版本，
-        // 任一不满足即不兼容（0.24.1 的子包锁 ^0.2.0-rc.1，实例 0.1.7-rc.2 会被拦）。
-        const compatible = peersCompatible(peers, dshVersion)
-        // 按版本序判定：已装版本高于候选（如手动装了更新版）不算「有更新」。
-        const hasUpdate = compareDshVersions(current.version, latest) < 0
-        const published = publishedTimeMap(result.stdout)?.[current.version]
-        const publishedAt = typeof published === 'string' && published !== '' ? published : null
-        // 落盘：有新版留下标记，已是最新清掉该项（标记只在再次检查或升级时变化）；
-        // 发布时间按「已装版本」存快照，未收录该版本时保留原快照。
+        const selected =
+          catalog.versions.find((item) => item.version === catalog.recommended) ??
+          catalog.versions[0]
+        const latest = selected?.version ?? catalog.current
+        const compatible = selected === undefined || selected.compatible === true
+        const dshPeer = selected?.dshPeer ?? null
+        const dshVersion = catalog.dshVersion
+        const publishedAt = catalog.publishedAt
+        const hasUpdate = catalog.versions.length > 0
         await checkStateWriter.persistCheck(
           instance.id,
           name,
-          hasUpdate ? { current: current.version, latest, compatible, dshPeer, dshVersion } : null,
-          publishedAt !== null ? { version: current.version, at: publishedAt } : null
+          hasUpdate
+            ? { current: catalog.current, latest, compatible, dshPeer, dshVersion, catalog }
+            : null,
+          publishedAt !== null ? { version: catalog.current, at: publishedAt } : null,
+          revision
         )
+        await assertUnlocked(instance, name)
         return {
           name,
-          current: current.version,
+          current: catalog.current,
           latest,
           hasUpdate,
           compatible,
           dshPeer,
           dshVersion,
-          publishedAt
+          publishedAt,
+          catalog
         }
       } finally {
         done()
       }
     },
-
     async checkState(instance): Promise<PluginCheckSnapshot> {
       const state = await stateStore.read(instance.id)
       return {
         lastCheckedAt: state.lastCheckedAt,
         updates: state.updates,
         checking: [...(inFlightChecks.get(instance.id) ?? [])],
-        autoDisabled: state.autoDisabled
+        autoDisabled: state.autoDisabled,
+        versionLocks: state.versionLocks
       }
     },
 
     async setEnabled(instance, name, enabled): Promise<PluginEnableResult> {
+      if (isManagedProfileQuarantined(profileKey(instance)))
+        throw new InstanceStoreError(
+          'invalid-state',
+          pluginMessage('main.plugin.operation.quarantined')
+        )
       const { home, profile } = homeAndProfile(instance)
-      return applyEnabled(instance, join(home, 'profiles', profile), name, enabled)
+      return pluginOperations.withProfile(profileKey(instance), () =>
+        applyEnabled(instance, join(home, 'profiles', profile), name, enabled)
+      )
     },
 
     async reconcileRuntime(instance, runtimeVersion): Promise<RuntimeReconcileResult> {
@@ -636,7 +877,7 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
       // profile 尚未初始化（实例从未真正启动过）：只记下版本，不做判定。
       if (profileBundles === null) {
         await stateStore
-          .write(instance.id, { ...state, runtimeVersion, autoDisabled: [] })
+          .update(instance.id, (latest) => ({ ...latest, runtimeVersion, autoDisabled: [] }))
           .catch((error: unknown) => console.error('[plugin] 写入插件检查状态失败：', error))
         return { checked: false, disabled: [] }
       }
@@ -666,7 +907,12 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
       }
 
       await stateStore
-        .write(instance.id, { ...state, runtimeVersion, bundleIndex, autoDisabled: disabled })
+        .update(instance.id, (latest) => ({
+          ...latest,
+          runtimeVersion,
+          bundleIndex: { ...latest.bundleIndex, ...bundleIndex },
+          autoDisabled: disabled
+        }))
         .catch((error: unknown) => console.error('[plugin] 写入插件检查状态失败：', error))
       return { checked: true, disabled }
     },
@@ -713,132 +959,245 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
 
     async install(instance, spec, options = {}): Promise<PluginMutationResult> {
       const registry = options.registry ?? defaultRegistry()
-      const { home, profile } = homeAndProfile(instance)
-      const profileDir = join(home, 'profiles', profile)
-      const before = await bundleStore.read(profileDir)
-
-      const resolved = await resolveDshEntry(instance)
-      await guardSecurity(instance, spec, registry, options.securityAcknowledged === true)
-      await runPlugin(instance, ['add', spec], resolved, registry)
-      const plugins = await listPlugins(instance, 'zh', resolved)
-      const hasHostSide = plugins.some(
-        (plugin) => plugin.hasHostSide && specMatchesName(spec, plugin.name)
+      const kind = classifyPluginSpec(spec)
+      const name = kind === 'npm' ? splitNpmSpec(spec).name : 'source-install'
+      const sourceManifest =
+        kind === 'file' ? readManifest(resolve(spec.replace(/^file:/i, ''))) : null
+      const sourceName = typeof sourceManifest?.name === 'string' ? sourceManifest.name : null
+      if (kind === 'npm') await assertUnlocked(instance, name)
+      else if (sourceName) await assertUnlocked(instance, sourceName)
+      else if (Object.keys(await updatePolicy.getLocks(instance.id)).length > 0)
+        throw new InstanceStoreError(
+          'invalid-state',
+          pluginMessage('main.plugin.update.sourceIdentityUnknown')
+        )
+      return pluginOperations.run(
+        instance.id,
+        profileKey(instance),
+        {
+          name,
+          kind: 'install',
+          targetVersion: kind === 'npm' ? splitNpmSpec(spec).requested : null,
+          operationId: options.operationId,
+          intent: JSON.stringify({
+            spec,
+            registry,
+            cwd: kind === 'file' ? process.cwd() : null,
+            enable: options.enable ?? 'preserve',
+            securityAcknowledged: options.securityAcknowledged === true,
+            compatibilityAcknowledged: options.compatibilityAcknowledged === true,
+            allowStopInstance: options.allowStopInstance === true
+          })
+        },
+        async (control) => {
+          const entry = await resolveDshEntry(instance)
+          if (kind === 'npm') {
+            const plan = await planNpmInstall(instance, spec, registry)
+            if (!plan.targetVersion)
+              throw new InstanceStoreError(
+                'invalid-state',
+                pluginMessage('main.plugin.update.targetUnknown')
+              )
+            const previous =
+              (await listPlugins(instance, 'zh', entry)).find((item) => item.name === name) ?? null
+            return updateExecutor(
+              {
+                instance,
+                entry,
+                name,
+                version: plan.targetVersion,
+                registry,
+                previous,
+                enable: options.enable ?? previous?.enabled ?? true,
+                securityAcknowledged: options.securityAcknowledged === true,
+                compatibilityAcknowledged: options.compatibilityAcknowledged === true,
+                allowStopInstance: options.allowStopInstance === true
+              },
+              control
+            )
+          }
+          const before = await listPlugins(instance, 'zh', entry)
+          const beforeIdentities = await packageIdentities(instance, entry)
+          await assertRequestContext(instance, entry)
+          await guardSecurity(instance, spec, registry, options.securityAcknowledged === true)
+          if (!(await supportsManagedProbe(instance, entry)))
+            throw new InstanceStoreError(
+              'invalid-state',
+              pluginMessage('main.plugin.update.sourceManagedRequired')
+            )
+          control.checkCancelled()
+          await control.closeCancellation()
+          const release = await prepareRuntime(instance, options.allowStopInstance === true, () =>
+            control.setPhase('stopping', pluginMessage('main.plugin.phase.stopping'))
+          )
+          try {
+            const oldSource = sourceName
+              ? before.find((item) => item.name === sourceName)
+              : undefined
+            if (oldSource) await bundleStore.setEnabled(profileKey(instance), oldSource.name, false)
+            await control.setPhase(
+              'installing',
+              pluginMessage('main.plugin.phase.installingSource')
+            )
+            const sourceVersion = sourceManifest?.version
+            await runManagedPlugin(
+              instance,
+              ['add', spec],
+              entry,
+              registry,
+              sourceName && sourceVersion && pluginSemver(sourceVersion)
+                ? { expected: { name: sourceName, version: sourceVersion } }
+                : undefined
+            )
+            await control.setPhase(
+              'validating',
+              pluginMessage('main.plugin.phase.validatingSource')
+            )
+            const plugins = await listPlugins(instance, 'zh', entry)
+            const afterIdentities = await packageIdentities(instance, entry)
+            const changed = plugins.filter(
+              (item) => beforeIdentities.get(item.name) !== afterIdentities.get(item.name)
+            )
+            const installed =
+              changed.length === 1
+                ? changed[0]
+                : changed.length === 0 && sourceName
+                  ? plugins.find((item) => item.name === sourceName)
+                  : undefined
+            if (!installed)
+              throw new InstanceStoreError(
+                'invalid-state',
+                pluginMessage('main.plugin.update.sourceResultUnknown')
+              )
+            if (sourceName && installed.name !== sourceName)
+              throw new InstanceStoreError(
+                'invalid-state',
+                pluginMessage('main.plugin.update.sourceResultUnknown')
+              )
+            await bundleStore.setEnabled(profileKey(instance), installed.name, false)
+            const manifest = readManifest(
+              join(profileKey(instance), 'node_modules', ...installed.name.split('/'))
+            )
+            if (
+              manifest?.name !== installed.name ||
+              (manifest.version ?? '—') !== installed.version ||
+              !manifest.dsh?.bundle?.patch
+            )
+              throw new InstanceStoreError(
+                'invalid-state',
+                pluginMessage('main.plugin.update.sourceNoBundle')
+              )
+            await assertRequestContext(instance, entry)
+            const desiredEnabled =
+              options.enable ?? before.find((item) => item.name === installed.name)?.enabled ?? true
+            await control.setPhase(
+              'applying',
+              pluginMessage(
+                !desiredEnabled
+                  ? 'main.plugin.phase.sourceKeepDisabled'
+                  : 'main.plugin.phase.sourceEnableNextStart'
+              )
+            )
+            await bundleStore.setEnabled(profileKey(instance), installed.name, desiredEnabled)
+            return { hasHostSide: installed.hasHostSide, application: 'restart-required' }
+          } finally {
+            if (isManagedProfileQuarantined(profileKey(instance)))
+              void waitManagedProfileSettled(profileKey(instance)).then(release)
+            else release()
+          }
+        }
       )
-      // 「安装后启用」缺省勾选，与 dsh 默认行为一致；取消时按真实包名把包移出加载清单
-      // （add 已把包写进 bundles），保留 dependency → 列表显示「已禁用」。
-      // 纯 client 插件不由清单控制，标识不出可禁用的包，无需额外动作。
-      const installed = plugins.find((plugin) => specMatchesName(spec, plugin.name))
-      if (options.enable === false && installed !== undefined && installed.hasHostSide) {
-        await applyEnabled(instance, profileDir, installed.name, false, { resolved, plugins })
-      }
-      const after = await bundleStore.read(profileDir)
-      const hmr = await hmrAvailable(
-        instance,
-        profileDir,
-        after?.bundles ?? before?.bundles ?? null
-      )
-      // 与 dsh 同口径：替换/重装已装包同样热生效（dsh-hmr 按磁盘身份换模块代），只看 HMR。
-      return {
-        hasHostSide,
-        application: defaultApplication(hmr)
-      }
     },
 
     async upgrade(instance, name, version, options = {}): Promise<PluginMutationResult> {
+      await assertUnlocked(instance, name)
       const registry = options.registry ?? defaultRegistry()
-      const { home, profile } = homeAndProfile(instance)
-      const profileDir = join(home, 'profiles', profile)
-      const resolved = await resolveDshEntry(instance)
-      const before = await bundleStore.read(profileDir)
-      const current = (await listPlugins(instance, 'zh', resolved)).find(
-        (plugin) => plugin.name === name
-      )
-      await guardSecurity(
-        instance,
-        `${name}@${version}`,
-        registry,
-        options.securityAcknowledged === true
-      )
-      const hadHostSide = current?.hasHostSide ?? false
-      const previousVersion =
-        current !== undefined && current.version !== '—' ? current.version : null
-      // 升级前的启用状态：有 host 半时由加载清单判定（依赖在、清单外 = 已禁用）。
-      const wasEnabled =
-        !hadHostSide || before === null || !before.dependencies.includes(name)
-          ? true
-          : before.bundles.includes(name)
-      // 与 dsh 官方 updateBundle 同口径：有 HMR 才走「先移除再安装」；无 HMR 直接覆盖安装、报告重启。
-      const hmr = await hmrAvailable(instance, profileDir, before?.bundles ?? null)
-
-      /** 安装失败后把移除的旧版本装回去（同安装源）；恢复也失败时抛出明确后果。 */
-      const restorePrevious = async (installError: unknown): Promise<never> => {
-        const reason = installError instanceof Error ? installError.message : String(installError)
-        if (previousVersion === null) {
-          throw new InstanceStoreError(
-            'invalid-state',
-            `升级 ${name} 到 ${version} 失败，且旧版本未知无法恢复：${reason}`
+      return pluginOperations.run(
+        instance.id,
+        profileKey(instance),
+        {
+          name,
+          kind: 'upgrade',
+          targetVersion: version,
+          operationId: options.operationId,
+          intent: JSON.stringify({
+            spec: `${name}@${version}`,
+            registry,
+            securityAcknowledged: options.securityAcknowledged === true,
+            compatibilityAcknowledged: options.compatibilityAcknowledged === true,
+            allowStopInstance: options.allowStopInstance === true
+          })
+        },
+        async (control) => {
+          const entry = await resolveDshEntry(instance)
+          const previous = (await listPlugins(instance, 'zh', entry)).find(
+            (item) => item.name === name
+          )
+          if (
+            !previous ||
+            !pluginSemver(previous.version) ||
+            !pluginSemver(version) ||
+            comparePluginVersions(version, previous.version) <= 0
+          )
+            throw new InstanceStoreError(
+              'invalid-state',
+              pluginMessage('main.plugin.update.newerRequired')
+            )
+          return updateExecutor(
+            {
+              instance,
+              entry,
+              name,
+              version,
+              registry,
+              previous,
+              enable: previous.enabled !== false,
+              securityAcknowledged: options.securityAcknowledged === true,
+              compatibilityAcknowledged: options.compatibilityAcknowledged === true,
+              allowStopInstance: options.allowStopInstance === true
+            },
+            control
           )
         }
-        try {
-          await runPlugin(instance, ['add', `${name}@${previousVersion}`], resolved, registry)
-        } catch (restoreError) {
-          const restoreReason =
-            restoreError instanceof Error ? restoreError.message : String(restoreError)
-          throw new InstanceStoreError(
-            'invalid-state',
-            `升级 ${name} 到 ${version} 失败，且旧版本 ${previousVersion} 恢复失败，插件可能已不在 profile 中。安装失败：${reason}；恢复失败：${restoreReason}`
-          )
-        }
-        throw new InstanceStoreError(
-          'invalid-state',
-          `升级 ${name} 到 ${version} 失败，已恢复旧版本 ${previousVersion}：${reason}`
-        )
-      }
-
-      if (hmr && previousVersion !== null) {
-        // 先停止并移除旧版本，再安装新版本：新版本按全新装载热生效，无需重启。
-        await runPlugin(instance, ['remove', name], resolved)
-        try {
-          await runPlugin(instance, ['add', `${name}@${version}`], resolved, registry)
-        } catch (error) {
-          await restorePrevious(error)
-        }
-      } else {
-        // 无 HMR，或列表读不出已装版本（无从移除与回滚）：直接覆盖安装；
-        // 无 HMR 时重启后生效（与 dsh 官方无 HMR 分支一致）。
-        await runPlugin(instance, ['add', `${name}@${version}`], resolved, registry)
-      }
-
-      // 移除会把包移出加载清单，重装默认启用：升级前已禁用（有 host 半）的插件要恢复为禁用。
-      const installed = (await listPlugins(instance, 'zh', resolved)).find(
-        (plugin) => plugin.name === name
       )
-      if (!wasEnabled && installed?.hasHostSide) {
-        await applyEnabled(instance, profileDir, name, false, { resolved })
-      }
-      // 升级换了版本：清掉可升级标记，并同步落下新版本的发布时间快照（无需再次检查即可显示）。
-      // 取不到发布时间（如离线）时返回 null，由 writer 清掉旧版本的陈旧快照，下次检查补齐。
-      const published = await resolveInstalledPublished(instance, name, resolved).catch(() => null)
-      await checkStateWriter.syncCheckAfterUpgrade(instance.id, name, published)
-      return {
-        hasHostSide: hadHostSide || (installed?.hasHostSide ?? false),
-        application: defaultApplication(hmr)
-      }
     },
 
     async remove(instance, name): Promise<PluginMutationResult> {
-      const { home, profile } = homeAndProfile(instance)
-      const profileDir = join(home, 'profiles', profile)
-      const before = await bundleStore.read(profileDir)
-      const resolved = await resolveDshEntry(instance)
-      // 卸载前先判 host 半（卸载后包已不在，读不到元数据）。
-      const hasHostSide = await hostSideOf(instance, name, resolved)
-      await runPlugin(instance, ['remove', name], resolved)
-      // 卸载后该插件的检查痕迹（可升级标记、发布时间快照）不再有意义。
-      await checkStateWriter.dropCheck(instance.id, name)
-      // 卸载走 dsh 的默认规则：有 HMR 即热卸载，否则需重启。
-      const hmr = await hmrAvailable(instance, profileDir, before?.bundles ?? null)
-      return { hasHostSide, application: defaultApplication(hmr) }
+      return pluginOperations.run(
+        instance.id,
+        profileKey(instance),
+        { name, kind: 'remove', targetVersion: null, intent: 'user-uninstall' },
+        async (control) => {
+          const resolved = await resolveDshEntry(instance)
+          const hasHostSide = await hostSideOf(instance, name, resolved)
+          if (!(await supportsManagedProbe(instance, resolved)))
+            throw new InstanceStoreError(
+              'invalid-state',
+              pluginMessage('main.plugin.update.sourceManagedRequired')
+            )
+          await control.closeCancellation()
+          const release = await prepareRuntime(instance, false, () =>
+            control.setPhase('stopping', pluginMessage('main.plugin.phase.stopping'))
+          )
+          try {
+            await bundleStore.setEnabled(profileKey(instance), name, false)
+            await control.setPhase('removing', pluginMessage('main.plugin.phase.removing'))
+            await runManagedPlugin(instance, ['remove', name], resolved, defaultRegistry())
+            if ((await listPlugins(instance, 'zh', resolved)).some((item) => item.name === name))
+              throw new InstanceStoreError(
+                'invalid-state',
+                pluginMessage('main.plugin.update.installedMismatch')
+              )
+            await checkStateWriter.dropCheck(instance.id, name)
+            await updatePolicy.setLocked(instance.id, name, null)
+            return { hasHostSide, application: 'restart-required' }
+          } finally {
+            if (isManagedProfileQuarantined(profileKey(instance)))
+              void waitManagedProfileSettled(profileKey(instance)).then(release)
+            else release()
+          }
+        }
+      )
     }
   }
 }

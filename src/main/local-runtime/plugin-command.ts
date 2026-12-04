@@ -10,16 +10,22 @@
  */
 import { delimiter, dirname } from 'node:path'
 import { redactLine, redactSecret } from '@shared/redact'
-import { pluginRegistryUrl } from '@shared/settings'
+import { pluginRegistryArguments, pluginRegistryEnvironment } from './plugin-registry-arguments'
 import type { LocalInstance, PluginRegistryOption } from '@shared/contracts'
 import { InstanceStoreError } from '../registry/instance-store'
 import { withBundledPnpmPath } from '../shell/bundled-pnpm'
 import { mergeLoginPath } from './login-path'
 import { mergeShellEnv } from './shell-env'
 import type { CommandResult, CommandRunner } from './exec-file'
+import {
+  createManagedPluginCommandRunner,
+  type PluginManagedCommandRunner
+} from './plugin-managed-command'
 
 export interface PluginCommandDeps {
   run: CommandRunner
+  /** 托管操作的协作取消执行器；缺省使用受控 stdin 并等待官方操作结束。 */
+  runManaged?: CommandRunner
   /** 实例的 DSH_HOME 与 profile（与启动路径同一推导，由调用方提供）。 */
   homeAndProfile: (instance: LocalInstance) => { home: string; profile: string }
   /** 真实 node 解析；缺省按脚本同目录探测（见 plugin-manager.defaultResolveNode）。 */
@@ -43,9 +49,10 @@ export interface PluginCommandDeps {
 export interface PluginCommandOptions {
   /** 覆盖默认超时；列表这类轻命令需要更短的失败窗口。 */
   timeoutMs?: number
+  signal?: AbortSignal
 }
 
-export interface PluginCommandRunner {
+export interface PluginCommandRunner extends PluginManagedCommandRunner {
   /**
    * 构造并执行一次插件命令；非零退出抛 invalid-state（消息为脱敏后的 stderr 尾部）。
    * dsh 拒绝安装（不兼容闸、pnpm 失败等）时，这段说明是用户唯一能看到的失败原因，
@@ -89,7 +96,29 @@ export function createPluginCommandRunner(deps: PluginCommandDeps): PluginComman
     return { ...process.env, PATH: mergeLoginPath(process.env.PATH ?? '', loginEnvPath) }
   }
 
+  async function resolveEnvironment(instance: LocalInstance, entry: string) {
+    const { home, profile } = deps.homeAndProfile(instance)
+    const node = deps.resolveNode(entry)
+    const baseEnv = await resolveBaseEnv()
+    const basePath = baseEnv.PATH ?? ''
+    const nodeAndBase = node !== null ? `${dirname(node)}${delimiter}${basePath}` : basePath
+    return {
+      home,
+      profile,
+      node,
+      env: {
+        ...baseEnv,
+        PATH: withBundledPnpmPath(nodeAndBase, deps.pnpmBinDir),
+        DSH_HOME: home,
+        PNPM_SHIM_BYPASS: '1'
+      }
+    }
+  }
+
+  const managed = createManagedPluginCommandRunner(deps, resolveEnvironment)
+
   return {
+    ...managed,
     async runPlugin(instance, args, resolved, registry, options) {
       const { home, profile } = deps.homeAndProfile(instance)
       // 预检在拼命令之前：残留的 0 字节写锁会让 dsh 空等 120 秒，先把能确定回收的锁挪走。
@@ -98,28 +127,19 @@ export function createPluginCommandRunner(deps: PluginCommandDeps): PluginComman
       const fullArgs =
         registry === undefined || registry === null
           ? args
-          : [...args, '--registry', pluginRegistryUrl(registry)]
+          : [...args, ...pluginRegistryArguments(args, registry)]
       const pluginArgs = ['plugin', '--profile', profile, ...fullArgs]
-      const node = deps.resolveNode(resolved.entry)
+      const { node, env: baseEnv } = await resolveEnvironment(instance, resolved.entry)
+      const env = { ...baseEnv, ...pluginRegistryEnvironment(args, registry) }
       // 登录 shell 完整环境 / 仅登录 PATH（见 resolveBaseEnv）：打包后 GUI 启动缺 pnpm/node 目录，
       // dsh plugin 转发 pnpm 会失败；node 目录始终前置，dsh 自己 spawn 的 pnpm 也解析到同一个 node。
-      const baseEnv = await resolveBaseEnv()
-      const basePath = baseEnv.PATH ?? ''
-      const nodePath = node !== null ? dirname(node) : null
       // node 目录前置；随包 pnpm 启动器目录按平台并入：Windows 前置（系统 pnpm 全局 shim 已损坏，
       // 自带 pnpm 必须胜出），其余平台后置兜底（系统 pnpm 与用户既有 profile 的 store 大版本匹配，
       // 优先用它，避免 pnpm 10 操作 pnpm 12 建的 profile 触发 ERR_PNPM_UNEXPECTED_STORE）。
-      const nodeAndBase = nodePath !== null ? `${nodePath}${delimiter}${basePath}` : basePath
-      const env: NodeJS.ProcessEnv = {
-        ...baseEnv,
-        PATH: withBundledPnpmPath(nodeAndBase, deps.pnpmBinDir),
-        DSH_HOME: home,
-        // pnpm v12 全局命令默认走「上下文感知 shim」（globalShims）：转发 pnpm 时该 shim 会做
-        // 签名完整性校验并二次派发，nvm 等按需切换 node 的 Windows 环境下校验失败
-        // （shim integrity check failed）。插件命令把 pnpm 当普通工具直接调用，设 PNPM_SHIM_BYPASS=1
-        // 绕过 shim 派发（与启动路径一致；无 shim 的环境下为无副作用的空操作）。
-        PNPM_SHIM_BYPASS: '1'
-      }
+      // pnpm v12 全局命令默认走「上下文感知 shim」（globalShims）：转发 pnpm 时该 shim 会做
+      // 签名完整性校验并二次派发，nvm 等按需切换 node 的 Windows 环境下校验失败
+      // （shim integrity check failed）。插件命令把 pnpm 当普通工具直接调用，设 PNPM_SHIM_BYPASS=1
+      // 绕过 shim 派发（与启动路径一致；无 shim 的环境下为无副作用的空操作）。
       const nodeInvocation = deps.nodeInvocation
       const invocation =
         node !== null
@@ -135,6 +155,7 @@ export function createPluginCommandRunner(deps: PluginCommandDeps): PluginComman
       try {
         result = await deps.run(invocation.command, invocation.args, {
           env: invocation.env,
+          ...(options?.signal === undefined ? {} : { signal: options.signal }),
           ...(options?.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {})
         })
       } catch (error) {

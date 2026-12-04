@@ -16,6 +16,7 @@ import {
   recordOf
 } from './plugin-view-meta'
 import { githubUrlFrom } from './peer-compatibility'
+import { pluginMessage } from './plugin-messages'
 
 export interface RegistryMetadataDeps {
   /** 在实例的 dsh 环境里运行 plugin 子命令。 */
@@ -31,15 +32,22 @@ export interface RegistryMetadataDeps {
   isRegistryNotFound(error: unknown): boolean
 }
 
+export interface VersionRegistryMetadata {
+  /** 保留原始兼容声明，不能把畸形 engines/peers 归一化为无约束。 */
+  fields: Record<string, unknown>
+  peers: Record<string, string>
+  publishedAt: string | null
+}
+
 export interface RegistryMetadataReader {
-  /** 查某个精确版本的 peer 范围与发布时间；版本不存在时抛 not-found。 */
+  /** 查某个精确版本的 manifest 与发布时间；版本不存在时抛 not-found。 */
   viewVersionMeta(
     instance: LocalInstance,
     name: string,
     version: string,
     resolved: { entry: string; version: string },
     registry: PluginRegistryOption
-  ): Promise<{ peers: Record<string, string>; publishedAt: string | null }>
+  ): Promise<VersionRegistryMetadata>
   /** 从 registry 元数据推导插件仓库地址；查不到按「没有仓库」处理。 */
   resolveRepositoryUrl(
     instance: LocalInstance,
@@ -56,7 +64,17 @@ export function createRegistryMetadataReader(deps: RegistryMetadataDeps): Regist
       try {
         result = await deps.runPlugin(
           instance,
-          ['view', `${name}@${version}`, 'peerDependencies', 'time', '--json'],
+          [
+            'view',
+            `${name}@${version}`,
+            'name',
+            'version',
+            'engines',
+            'peerDependencies',
+            'dsh',
+            'time',
+            '--json'
+          ],
           resolved,
           registry
         )
@@ -65,8 +83,20 @@ export function createRegistryMetadataReader(deps: RegistryMetadataDeps): Regist
           throw new InstanceStoreError('not-found', `版本不存在：${name}@${version}`)
         throw error
       }
+      if (result.code !== 0)
+        throw new InstanceStoreError(
+          'io-error',
+          pluginMessage('main.plugin.artifact.metadataParseFailed')
+        )
+      const fields = parseViewMeta(result.stdout)
+      if (fields.name !== name || fields.version !== version)
+        throw new InstanceStoreError(
+          'invalid-state',
+          pluginMessage('main.plugin.update.targetMismatch')
+        )
       return {
-        peers: peerMapOf(parseViewMeta(result.stdout)),
+        fields,
+        peers: peerMapOf(fields),
         publishedAt: publishedAtOf(publishedTimeMap(result.stdout), version)
       }
     },

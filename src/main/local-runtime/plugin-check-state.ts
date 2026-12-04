@@ -7,17 +7,24 @@
  *   registry 未收录该版本时（published 为 null）保留原快照，显示端只在版本号一致时才读它。
  */
 import type { PluginCheckRecord } from '@shared/contracts'
-import type { PluginCheckState, PluginPublishedSnapshot, PluginStateStore } from './plugin-state'
+import {
+  createPluginStateCoordinator,
+  type PluginStateMutation,
+  type PluginStateCoordinator,
+  type PluginPublishedSnapshot,
+  type PluginStateStore
+} from './plugin-state'
 
 export interface CheckStateWriter {
   /** 状态落盘失败不影响本次检查/改动结果：只是重启后看不到标记。 */
-  writeState(instanceId: string, state: PluginCheckState): Promise<void>
-  /** 把一次检查结果并入持久化状态，并刷新「上次检查」时刻。 */
+  writeState(instanceId: string, mutation: PluginStateMutation): Promise<void>
+  /** 合并检查结果并刷新时刻；锁定或 expectedRevision 与当前插件策略不符时丢弃回包。 */
   persistCheck(
     instanceId: string,
     name: string,
     record: PluginCheckRecord | null,
-    published: PluginPublishedSnapshot | null
+    published: PluginPublishedSnapshot | null,
+    expectedRevision?: number
   ): Promise<void>
   /** 该插件的检查痕迹随卸载失效：可升级标记与发布时间快照一并丢弃（不刷新「上次检查」时刻）。 */
   dropCheck(instanceId: string, name: string): Promise<void>
@@ -32,10 +39,13 @@ export interface CheckStateWriter {
   ): Promise<void>
 }
 
-export function createCheckStateWriter(stateStore: PluginStateStore): CheckStateWriter {
+export function createCheckStateWriter(
+  stateStore: PluginStateStore | PluginStateCoordinator
+): CheckStateWriter {
+  const coordinator = createPluginStateCoordinator(stateStore)
   /** 状态落盘失败不影响本次检查/改动结果：只是重启后看不到标记。 */
-  async function writeState(instanceId: string, state: PluginCheckState): Promise<void> {
-    await stateStore.write(instanceId, state).catch((error: unknown) => {
+  async function writeState(instanceId: string, mutation: PluginStateMutation): Promise<void> {
+    await coordinator.update(instanceId, mutation).catch((error: unknown) => {
       console.error('[plugin] 写入插件检查状态失败：', error)
     })
   }
@@ -43,38 +53,50 @@ export function createCheckStateWriter(stateStore: PluginStateStore): CheckState
   return {
     writeState,
 
-    async persistCheck(instanceId, name, record, published) {
-      const state = await stateStore.read(instanceId)
-      const updates = { ...state.updates }
-      if (record === null) delete updates[name]
-      else updates[name] = record
-      const snapshots = { ...state.published }
-      if (published !== null) snapshots[name] = published
-      await writeState(instanceId, {
-        ...state,
-        lastCheckedAt: new Date().toISOString(),
-        updates,
-        published: snapshots
+    async persistCheck(instanceId, name, record, published, expectedRevision) {
+      await writeState(instanceId, (state) => {
+        if (Object.hasOwn(state.versionLocks, name)) return null
+        if (
+          expectedRevision !== undefined &&
+          coordinator.revision(instanceId, name) !== expectedRevision
+        )
+          return null
+        const updates = { ...state.updates, ...(record === null ? {} : { [name]: record }) }
+        if (record === null) delete updates[name]
+        const snapshots = {
+          ...state.published,
+          ...(published === null ? {} : { [name]: published })
+        }
+        return {
+          ...state,
+          lastCheckedAt: new Date().toISOString(),
+          updates,
+          published: snapshots
+        }
       })
     },
 
     async dropCheck(instanceId, name) {
-      const state = await stateStore.read(instanceId)
-      const updates = { ...state.updates }
-      delete updates[name]
-      const snapshots = { ...state.published }
-      delete snapshots[name]
-      await writeState(instanceId, { ...state, updates, published: snapshots })
+      await writeState(instanceId, (state) => {
+        const updates = { ...state.updates }
+        delete updates[name]
+        const snapshots = { ...state.published }
+        delete snapshots[name]
+        return { ...state, updates, published: snapshots }
+      })
     },
 
     async syncCheckAfterUpgrade(instanceId, name, published) {
-      const state = await stateStore.read(instanceId)
-      const updates = { ...state.updates }
-      delete updates[name]
-      const snapshots = { ...state.published }
-      if (published !== null) snapshots[name] = published
-      else delete snapshots[name]
-      await writeState(instanceId, { ...state, updates, published: snapshots })
+      await writeState(instanceId, (state) => {
+        const updates = { ...state.updates }
+        delete updates[name]
+        const snapshots = {
+          ...state.published,
+          ...(published === null ? {} : { [name]: published })
+        }
+        if (published === null) delete snapshots[name]
+        return { ...state, updates, published: snapshots }
+      })
     }
   }
 }

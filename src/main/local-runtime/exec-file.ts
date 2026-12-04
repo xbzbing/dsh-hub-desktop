@@ -17,6 +17,7 @@ export interface CommandRunOptions {
   env?: NodeJS.ProcessEnv
   /** 本次执行的超时（毫秒）；不传则由调用方实现决定默认值。 */
   timeoutMs?: number
+  signal?: AbortSignal
 }
 
 export type CommandRunner = (

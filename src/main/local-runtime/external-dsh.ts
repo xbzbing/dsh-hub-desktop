@@ -78,7 +78,9 @@ export interface ExternalDshScanner {
   scan(): Promise<ExternalDshWeb[]>
 }
 
-export function createExternalDshScanner(options: ExternalDshScannerOptions): ExternalDshScanner {
+export function createExternalDshScanner(
+  options: ExternalDshScannerOptions
+): ExternalDshScanner & { hasUnmanagedWeb(): Promise<boolean> } {
   const platform = options.platform ?? process.platform
   const hubPid = options.hubPid
   const run =
@@ -110,6 +112,17 @@ export function createExternalDshScanner(options: ExternalDshScannerOptions): Ex
       }))
 
   return {
+    async hasUnmanagedWeb(): Promise<boolean> {
+      const queried =
+        platform === 'win32'
+          ? await run('powershell.exe', ['-NoProfile', '-Command', WIN_PROCESS_SCRIPT])
+          : await run('ps', ['-axo', 'pid=,ppid=,command='])
+      const entries = parseProcessTable(queried.stdout)
+      if (queried.code !== 0 || entries.length === 0)
+        throw new Error('The process table could not establish an exclusive shared profile')
+      // 共享空间保护不能把查询失败当成无人使用，也不能以尚未监听为由忽略正在启动的外部 Host。
+      return selectDshWebProcesses(entries, collectDescendants(hubPid, entries)).length > 0
+    },
     async scan(): Promise<ExternalDshWeb[]> {
       // 排除集合 = Hub 主进程的整棵子树(见 collectDescendants)。
       const excludePids = (entries: ProcessEntry[]): Set<number> =>

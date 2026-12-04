@@ -1,9 +1,9 @@
 /**
- * npm spec 的安装目标规划：查 registry 得到目标版本、peer 范围与发布时间。
+ * npm spec 的安装目标规划：查 registry 得到目标版本、兼容声明与发布时间。
  *
  * 用户写死精确版本时只查该版本；裸名与 dist-tag 走一次多字段查询，按「dist-tag latest
  * 与最大稳定版的较大者」取目标——dist-tag 滞后时不能装到旧版。目标版本与查询返回的版本
- * 不一致时补查一次，保证 peer 与发布时间都是目标版本的口径。
+ * 不一致时补查一次，保证兼容声明与发布时间都是目标版本的口径。
  *
  * 运行时入口、已装列表、命令执行与 registry 元数据读取由调用方注入，本模块不感知
  * 实例目录布局与状态存储。
@@ -15,7 +15,9 @@ import type {
   PluginRegistryOption
 } from '@shared/contracts'
 import { InstanceStoreError } from '../registry/instance-store'
-import { dshPeerRange, peersCompatible } from './peer-compatibility'
+import { evaluatePluginVersionCompatibility } from './plugin-version-compatibility'
+import { pluginMessage } from './plugin-messages'
+import type { VersionRegistryMetadata } from './plugin-registry-meta'
 import type { DshCommandEntry } from './plugin-dsh-entry'
 import {
   installedVersionOf,
@@ -26,7 +28,6 @@ import {
 import {
   isRegistryNotFound,
   parseViewMeta,
-  peerMapOf,
   publishedAtOf,
   publishedTimeMap,
   recordOf,
@@ -50,14 +51,14 @@ export interface InstallPlanDeps {
     resolved: DshCommandEntry,
     registry?: PluginRegistryOption
   ): Promise<CommandResult>
-  /** 查某个精确版本的 peer 范围与发布时间。 */
+  /** 查某个精确版本的原始 manifest 与发布时间。 */
   viewVersionMeta(
     instance: LocalInstance,
     name: string,
     version: string,
     resolved: DshCommandEntry,
     registry: PluginRegistryOption
-  ): Promise<{ peers: Record<string, string>; publishedAt: string | null }>
+  ): Promise<VersionRegistryMetadata>
 }
 
 export function createInstallPlanResolver(deps: InstallPlanDeps) {
@@ -73,15 +74,20 @@ export function createInstallPlanResolver(deps: InstallPlanDeps) {
       name
     )
 
-    // 用户显式指定了精确版本：只查该版本的 peer 与发布时间（同时校验它确实存在）。
+    // 用户显式指定了精确版本：只查该版本的 manifest 与发布时间（同时校验它确实存在）。
     if (requested !== null && isVersionLiteral(requested)) {
-      const { peers, publishedAt } = await deps.viewVersionMeta(
+      const { fields, publishedAt } = await deps.viewVersionMeta(
         instance,
         name,
         requested,
         resolved,
         registry
       )
+      if (fields.name !== name || fields.version !== requested)
+        throw new InstanceStoreError(
+          'invalid-state',
+          pluginMessage('main.plugin.update.targetMismatch')
+        )
       return {
         installSpec: `${name}@${requested}`,
         input,
@@ -91,20 +97,31 @@ export function createInstallPlanResolver(deps: InstallPlanDeps) {
         latestVersion: null,
         versionSource: 'requested',
         publishedAt,
-        dshPeer: dshPeerRange(peers),
+        ...evaluatePluginVersionCompatibility(fields, resolved.version),
         dshVersion: resolved.version,
-        compatible: peersCompatible(peers, resolved.version),
         installedVersion
       }
     }
 
-    // 裸名或 dist-tag：一次查询拿版本集合、dist-tags、peer 与发布时间（多字段时 time 嵌套在
+    // 裸名或 dist-tag：一次查询拿版本集合、dist-tags、manifest 与发布时间（多字段时 time 嵌套在
     // `time` 键下，publishedTimeMap 兼容两种形状）。
     let result: CommandResult
     try {
       result = await deps.runPlugin(
         instance,
-        ['view', name, 'version', 'versions', 'dist-tags', 'peerDependencies', 'time', '--json'],
+        [
+          'view',
+          name,
+          'name',
+          'version',
+          'versions',
+          'dist-tags',
+          'engines',
+          'peerDependencies',
+          'dsh',
+          'time',
+          '--json'
+        ],
         resolved,
         registry
       )
@@ -117,6 +134,11 @@ export function createInstallPlanResolver(deps: InstallPlanDeps) {
       }
       throw error
     }
+    if (result.code !== 0)
+      throw new InstanceStoreError(
+        'io-error',
+        pluginMessage('main.plugin.artifact.metadataParseFailed')
+      )
     const meta = parseViewMeta(result.stdout)
     const distTags = recordOf(meta['dist-tags'])
     const latestVersion =
@@ -142,14 +164,19 @@ export function createInstallPlanResolver(deps: InstallPlanDeps) {
       versionSource = requested === null ? 'resolved-latest' : 'requested'
     }
 
-    // peer 与发布时间必须是目标版本的口径：与本次查询返回的版本不一致时补一次查询。
-    let peers = peerMapOf(meta)
+    // 兼容声明与发布时间必须是目标版本的口径：目标不同补查，否则验证初查 identity 后复用。
+    let fields = meta
     let publishedAt = publishedAtOf(publishedTimeMap(result.stdout), target)
     if (target !== viewed) {
       const detail = await deps.viewVersionMeta(instance, name, target, resolved, registry)
-      peers = detail.peers
+      fields = detail.fields
       publishedAt = detail.publishedAt
     }
+    if (fields.name !== name || fields.version !== target)
+      throw new InstanceStoreError(
+        'invalid-state',
+        pluginMessage('main.plugin.update.targetMismatch')
+      )
 
     return {
       installSpec: `${name}@${target}`,
@@ -160,9 +187,8 @@ export function createInstallPlanResolver(deps: InstallPlanDeps) {
       latestVersion,
       versionSource,
       publishedAt,
-      dshPeer: dshPeerRange(peers),
+      ...evaluatePluginVersionCompatibility(fields, resolved.version),
       dshVersion: resolved.version,
-      compatible: peersCompatible(peers, resolved.version),
       installedVersion
     }
   }
