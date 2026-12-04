@@ -10,6 +10,7 @@ import {
   seedInstance,
   seedPluginFixture
 } from './plugins-fixture'
+import { E2E_TIMEOUT } from './timeouts'
 
 /**
  * 检查升级的异常分支：不兼容（警告不给升级）、批量检查期间锁定、陈旧记录失效。
@@ -45,17 +46,18 @@ async function relaunch(extraEnv: NodeJS.ProcessEnv): Promise<void> {
   await openDetail(win)
 }
 
-test('检查升级（不兼容）：给警告不给升级按钮', async () => {
-  test.setTimeout(90_000)
+test('检查升级（不兼容）：明确警告，查看版本不直接安装', async () => {
   // 关掉再以不兼容开关重启应用，让假 bin.js 的 view 返回高版本 peer。
   await relaunch({ DSH_E2E_PLUGIN_INCOMPAT: '1' })
 
-  await expect(win.getByTestId('plugin-row-demo-plugin')).toBeVisible({ timeout: 15_000 })
+  await expect(win.getByTestId('plugin-row-demo-plugin')).toBeVisible({
+    timeout: E2E_TIMEOUT.operation
+  })
   await win.getByTestId('plugin-check-demo-plugin').click()
-  // 不兼容：出现警告，且不出现升级按钮。
+  // 不兼容仍可查看目录，选择必须另行确认精确版本风险。
   const status = win.getByTestId('plugin-incompatible-demo-plugin')
-  await expect(status).toBeVisible({ timeout: 15_000 })
-  await expect(win.getByTestId('plugin-upgrade-demo-plugin')).toHaveCount(0)
+  await expect(status).toBeVisible({ timeout: E2E_TIMEOUT.operation })
+  await expect(win.getByTestId('plugin-upgrade-demo-plugin')).toHaveText('选择版本')
 
   // 行内说明按宽度截断：hover 展开气泡给出完整文案（与截断前同文）。
   const tip = win.locator('.info-tip').filter({ has: status })
@@ -82,10 +84,11 @@ test('检查升级（不兼容）：给警告不给升级按钮', async () => {
 })
 
 test('一键检查：批量进行中锁定单行检查按钮，结束后解锁', async () => {
-  test.setTimeout(90_000)
   // 以「view 慢响应」重启，制造可观察的批量检查窗口。
   await relaunch({ DSH_E2E_PLUGIN_VIEW_DELAY_MS: '1500' })
-  await expect(win.getByTestId('plugin-row-demo-plugin')).toBeVisible({ timeout: 15_000 })
+  await expect(win.getByTestId('plugin-row-demo-plugin')).toBeVisible({
+    timeout: E2E_TIMEOUT.operation
+  })
 
   const rowCheck = win.getByTestId('plugin-check-demo-plugin')
   await expect(rowCheck).toBeEnabled()
@@ -94,7 +97,9 @@ test('一键检查：批量进行中锁定单行检查按钮，结束后解锁',
   // 批量检查进行中：单行检查按钮锁定（同一时刻只让系统检查在跑）。
   await expect(rowCheck).toBeDisabled({ timeout: 10_000 })
   // 批量结束后解锁，并给出升级按钮（view 返回 1.1.0）。
-  await expect(win.getByTestId('plugin-upgrade-demo-plugin')).toBeVisible({ timeout: 30_000 })
+  await expect(win.getByTestId('plugin-upgrade-demo-plugin')).toBeVisible({
+    timeout: E2E_TIMEOUT.operation
+  })
   await expect(rowCheck).toBeEnabled()
 
   // 有更新按类别汇总写入底部信息栏。
@@ -105,7 +110,6 @@ test('一键检查：批量进行中锁定单行检查按钮，结束后解锁',
 })
 
 test('陈旧的检查记录（旧版本写入 / 已装版本更高）→ 不再显示过期提示', async () => {
-  test.setTimeout(90_000)
   await openDetail(win)
   const stateDir = join(DATA_DIR, 'plugin-state')
   await mkdir(stateDir, { recursive: true })
@@ -127,10 +131,12 @@ test('陈旧的检查记录（旧版本写入 / 已装版本更高）→ 不再�
     )
     await win.reload()
     await expect(win.getByTestId('view-home').or(win.getByTestId('view-detail'))).toBeVisible({
-      timeout: 15_000
+      timeout: E2E_TIMEOUT.operation
     })
     await openDetail(win)
-    await expect(win.getByTestId('plugin-row-demo-plugin')).toBeVisible({ timeout: 15_000 })
+    await expect(win.getByTestId('plugin-row-demo-plugin')).toBeVisible({
+      timeout: E2E_TIMEOUT.operation
+    })
   }
 
   // 记录与已装版本（1.0.0）一致 → 正常恢复为「不兼容」警告。
@@ -143,7 +149,9 @@ test('陈旧的检查记录（旧版本写入 / 已装版本更高）→ 不再�
       dshVersion: VERSION
     }
   })
-  await expect(win.getByTestId('plugin-incompatible-demo-plugin')).toBeVisible({ timeout: 15_000 })
+  await expect(win.getByTestId('plugin-incompatible-demo-plugin')).toBeVisible({
+    timeout: E2E_TIMEOUT.operation
+  })
 
   // 旧版本写入的记录（无 current）：无法校验是否仍适用 → 丢弃，不再显示过期提示。
   await seed({

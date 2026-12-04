@@ -5,6 +5,8 @@ import { securityReportEnv } from './security-report'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { openUpgradeConfirmation } from './plugins-fixture'
+import { E2E_TIMEOUT } from './timeouts'
 
 /**
  * 插件更新内容的 Markdown 渲染 + 升级确认框宽度。
@@ -57,11 +59,15 @@ if (cmd === 'list') {
   process.exit(0)
 }
 if (cmd === 'view') {
+  const spec = sub[1] || 'demo-plugin'
+  const at = spec.lastIndexOf('@')
   process.stdout.write(JSON.stringify({
-    version: ${JSON.stringify(LATEST_VERSION)},
+    name: at > 0 ? spec.slice(0, at) : spec,
+    version: at > 0 ? spec.slice(at + 1) : ${JSON.stringify(LATEST_VERSION)},
     versions: ${JSON.stringify([INSTALLED_VERSION, LATEST_VERSION])},
     'dist-tags': { latest: ${JSON.stringify(LATEST_VERSION)} },
     peerDependencies: { '@deepseek-ai/dsh': '>=0.1.7-rc.2' },
+    dsh: { bundle: { patch: './cordis.patch.yml' } },
     repository: { type: 'git', url: 'git+https://github.com/demo/demo-plugin.git' },
     time: { ${JSON.stringify(LATEST_VERSION)}: '2026-09-28T11:16:59.586Z' }
   }))
@@ -164,7 +170,7 @@ test.beforeAll(async () => {
     'utf8'
   )
   await win.reload()
-  await expect(win.getByTestId('view-home')).toBeVisible({ timeout: 15_000 })
+  await expect(win.getByTestId('view-home')).toBeVisible({ timeout: E2E_TIMEOUT.operation })
 })
 
 test.afterAll(async () => {
@@ -199,13 +205,12 @@ async function openUpgradeDialog(): Promise<void> {
   if (!(await upgrade.isVisible())) {
     await win.getByTestId('plugin-check-demo-plugin').click()
   }
-  await expect(upgrade).toBeVisible({ timeout: 20_000 })
-  await upgrade.click()
+  await expect(upgrade).toBeVisible({ timeout: E2E_TIMEOUT.operation })
+  await openUpgradeConfirmation(win)
   await expect(win.getByTestId('upgrade-confirm-dialog')).toBeVisible()
 }
 
 test('更新内容按 Markdown 渲染：标题、列表、代码块、表格都成为元素', async () => {
-  test.setTimeout(120_000)
   await openUpgradeDialog()
 
   const notes = win.getByTestId('install-confirm-notes')
@@ -228,7 +233,6 @@ test('更新内容按 Markdown 渲染：标题、列表、代码块、表格都�
 })
 
 test('更新内容里的外链：http(s) 可点击，危险协议被净化掉', async () => {
-  test.setTimeout(120_000)
   await openUpgradeDialog()
 
   const notes = win.getByTestId('install-confirm-notes')
@@ -251,7 +255,6 @@ test('更新内容里的外链：http(s) 可点击，危险协议被净化掉', 
 })
 
 test('升级确认框宽度比 560px 基准加宽 10%', async () => {
-  test.setTimeout(120_000)
   await openUpgradeDialog()
 
   const dialog = win.getByTestId('upgrade-confirm-dialog')
@@ -264,7 +267,6 @@ test('升级确认框宽度比 560px 基准加宽 10%', async () => {
 })
 
 test('安装确认框用同一套 Markdown 渲染', async () => {
-  test.setTimeout(120_000)
   await openDetail()
   await win.getByTestId('plugins-install-btn').click()
   const dialog = win.getByTestId('install-plugin-dialog')
@@ -273,7 +275,7 @@ test('安装确认框用同一套 Markdown 渲染', async () => {
   await win.getByTestId('install-plugin-submit').click()
 
   const notes = win.getByTestId('install-confirm-notes')
-  await expect(notes.locator('h1')).toBeVisible({ timeout: 20_000 })
+  await expect(notes.locator('h1')).toBeVisible({ timeout: E2E_TIMEOUT.operation })
   await expect(notes.locator('h1')).toHaveText('1.1.0 更新内容')
   // 安装与升级共用确认区：宽度一致。
   const width = (await dialog.boundingBox())?.width ?? 0

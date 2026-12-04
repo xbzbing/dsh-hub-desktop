@@ -176,7 +176,6 @@ test.afterAll(async () => {
 })
 
 test('HTTP 实例经 SOCKS5 代理启动并打开工作区', async () => {
-  test.setTimeout(120_000)
   const created = await win.evaluate(
     async (input) => {
       const result = await window.dshHub.instances.create({

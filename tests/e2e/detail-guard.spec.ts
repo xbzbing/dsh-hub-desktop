@@ -3,6 +3,7 @@ import { e2eDataDir, e2eEnv } from './data-dir'
 import { buildLaunchArgs } from './launch-args'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { mkdir, rm } from 'node:fs/promises'
+import { E2E_TIMEOUT } from './timeouts'
 /**
  * 高风险 UI 状态迁移的端到端守卫：
  * 1. 删除确认框打开时经 切换修饰键+数字 切换实例 —— 确认框必须随详情整体重挂载消失，
@@ -45,7 +46,6 @@ async function createUnreachableInstance(name: string): Promise<string> {
 }
 
 test('删除确认框打开时切换实例：确认框随详情重挂载消失，不误删', async () => {
-  test.setTimeout(90_000)
   const aId = await createUnreachableInstance('守卫实例一')
   const bId = await createUnreachableInstance('守卫实例二')
 
@@ -67,7 +67,7 @@ test('删除确认框打开时切换实例：确认框随详情重挂载消失�
   await expect.poll(() => reachedError(aId), { timeout: 20_000 }).toBe(true)
   await expect.poll(() => reachedError(bId), { timeout: 20_000 }).toBe(true)
   await win.reload()
-  await expect(win.getByTestId('view-home')).toBeVisible({ timeout: 15_000 })
+  await expect(win.getByTestId('view-home')).toBeVisible({ timeout: E2E_TIMEOUT.operation })
 
   // 打开 A 的删除确认框
   await win.getByTestId(`inst-${aId}`).click()
@@ -92,7 +92,6 @@ test('删除确认框打开时切换实例：确认框随详情重挂载消失�
 })
 
 test('主题偏好跨重启持久化', async () => {
-  test.setTimeout(90_000)
   await win.getByTestId('settings-btn').click()
   await expect(win.getByTestId('view-settings')).toBeVisible()
   await win.getByTestId('settings-theme-dark').click()

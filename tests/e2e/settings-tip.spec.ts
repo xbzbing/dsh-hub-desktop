@@ -1,6 +1,7 @@
 import { _electron as electron, expect, test } from '@playwright/test'
 import { e2eDataDir, e2eEnv } from './data-dir'
 import { buildLaunchArgs } from './launch-args'
+import { E2E_TIMEOUT } from './timeouts'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { mkdir, rm } from 'node:fs/promises'
 /**
@@ -96,14 +97,13 @@ test('带说明的复选框行：点 label 正文仍切换勾选', async () => {
 })
 
 test('刷新环境缓存：无运行实例只出结果 toast，不弹重启确认', async () => {
-  test.setTimeout(60_000)
   // 承接上一条：设置页仍打开、本机无运行实例。
   // 先等勾选留下的「设置已保存」toast 消失，确保新 toast 来自本次刷新。
   await expect(win.getByTestId('toast')).toHaveCount(0, { timeout: 15_000 })
   // 冷缓存要先解析登录环境再失效重解析，两轮子进程解析给足超时预算。
   await win.getByTestId('settings-refresh-env').click()
   const toast = win.getByTestId('toast').first()
-  await expect(toast).toBeVisible({ timeout: 30_000 })
+  await expect(toast).toBeVisible({ timeout: E2E_TIMEOUT.operation })
   // 结果 toast（有变化 / 无变化 / 不可比 / 失败）都要落在环境刷新这条语义上
   await expect(toast).toContainText(/环境|nvironment/i)
   // 没有可重启的实例，不该出现重启确认框

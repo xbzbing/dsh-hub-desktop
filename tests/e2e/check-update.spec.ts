@@ -3,6 +3,7 @@ import { e2eDataDir, e2eEnv } from './data-dir'
 import { buildLaunchArgs } from './launch-args'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { mkdir, rm } from 'node:fs/promises'
+import { E2E_TIMEOUT } from './timeouts'
 /**
  * 设置页「检查更新」：入口按钮常驻在「关于」卡片内，点击后经
  * `app:check-update` 走完 IPC 全链路，结果落在原位（最新 / 有新版本）。
@@ -45,7 +46,7 @@ test('设置页提供检查更新入口，检查后就地给出结果或失败�
   await button.click()
   // 通路成功 → 结果区；GitHub 不可达 → 失败 toast；两者都算走完 IPC 全链路。
   await expect(win.getByTestId('settings-update-result').or(win.getByTestId('toast'))).toBeVisible({
-    timeout: 20_000
+    timeout: E2E_TIMEOUT.network
   })
   if (await win.getByTestId('settings-update-result').isVisible()) {
     await expect(win.getByTestId('settings-update-verdict')).not.toHaveText('')

@@ -6,6 +6,7 @@ import { accessSync, symlinkSync } from 'node:fs'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
+import { E2E_TIMEOUT } from './timeouts'
 
 /**
  * 运行时二次确认是 hub 风格的渲染层对话框（非系统原生对话框）：
@@ -87,7 +88,6 @@ test('创建后启动触发下载确认：hub 风格对话框，取消即收敛�
   // 本用例要等主进程走完「本机探测无 dsh → 拉 registry latest」才弹确认框，
   // 实测依赖一次 npm registry 往返：网络抖动时单这一步就可能吃掉 40s 以上，
   // 故总预算放宽，避免后续点击与状态轮询被挤掉（本地正常路径约 3s 完成）。
-  test.setTimeout(150_000)
   await expect(win.getByTestId('app-shell')).toBeVisible({ timeout: 10_000 })
 
   // 向导三步创建本地实例（默认启动器 dsh、未固定版本）
@@ -103,7 +103,7 @@ test('创建后启动触发下载确认：hub 风格对话框，取消即收敛�
 
   // hub 与 PATH 都无可用 dsh → 解析 registry latest → 下载确认等待用户拍板
   const dialog = win.getByTestId('runtime-confirm-dialog')
-  await expect(dialog).toBeVisible({ timeout: 90_000 })
+  await expect(dialog).toBeVisible({ timeout: E2E_TIMEOUT.network })
   await expect(dialog).toContainText('未找到可复用的 dsh 运行时')
   await expect(win.getByTestId('runtime-confirm-body')).toContainText('@deepseek-ai/dsh@')
   await expect(win.getByTestId('runtime-confirm-registry')).toContainText(

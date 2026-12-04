@@ -10,10 +10,10 @@ import {
   seedInstance,
   seedPluginFixture
 } from './plugins-fixture'
+import { E2E_TIMEOUT } from './timeouts'
 
 /**
- * 本地/GitHub 安装的插件不参与 npm 更新检查：行内检查按钮保持可见但禁用，
- * 悬停说明原因；一键检查跳过它们。
+ * 本地/GitHub 安装的插件不参与 npm 更新检查：来源状态块明确原因，批量检查跳过。
  *
  * 假 dsh 的本地插件在 list 里报 `file:` 安装说明，真实版本来自本地包清单。
  */
@@ -35,12 +35,11 @@ test.afterAll(async () => {
   await rm(DATA_DIR, { recursive: true, force: true })
 })
 
-test('本地安装的插件：检查按钮禁用并说明原因，一键检查跳过', async () => {
-  test.setTimeout(90_000)
+test('本地安装的插件：来源状态块说明原因，批量检查明确跳过', async () => {
   await openDetail(win)
 
   const row = win.getByTestId('plugin-row-local-plugin')
-  await expect(row).toBeVisible({ timeout: 15_000 })
+  await expect(row).toBeVisible({ timeout: E2E_TIMEOUT.operation })
   // 版本取本地 package.json，不把 file: 安装说明当版本展示。
   await expect(row).toContainText(LOCAL_PLUGIN_VERSION)
 
@@ -57,25 +56,15 @@ test('本地安装的插件：检查按钮禁用并说明原因，一键检查�
   // 本地插件不可检查 npm 更新，不展示「点检查升级获取」的发布时间占位。
   await expect(detail).not.toContainText('点检查升级获取')
 
-  // 按钮仍在原位（与 npm 插件同一列），只是禁用。
   const check = win.getByTestId('plugin-check-local-plugin')
-  await expect(check).toBeVisible()
-  await expect(check).toContainText('检查升级')
-  await expect(check).toBeDisabled()
-
-  // 悬停说明原因：禁用按钮本身不派发指针事件，气泡挂在包裹层上。
-  const bubble = win.locator('.info-tip').filter({ has: check }).locator('.info-tip-bubble')
-  await expect(bubble).toHaveText('本地/GitHub 安装的插件不支持检查 npm 更新')
-  await expect.poll(() => bubble.evaluate((element) => getComputedStyle(element).opacity)).toBe('0')
-  await check.hover()
-  await expect.poll(() => bubble.evaluate((element) => getComputedStyle(element).opacity)).toBe('1')
-  await win.mouse.move(4, 4)
+  await expect(check).toHaveCount(0)
+  await expect(win.getByTestId('plugin-source-state-local-plugin')).toHaveText('本地维护')
 
   // 一键检查：npm 插件被检查（出现升级按钮），本地插件被跳过、不产生任何检查结论。
   await win.getByTestId('plugins-check-all-btn').click()
   await expect(win.getByTestId('plugin-upgrade-demo-plugin')).toBeVisible({ timeout: 30_000 })
   await expect(win.getByTestId(`plugin-uptodate-local-plugin`)).toHaveCount(0)
   await expect(win.getByTestId(`plugin-check-error-local-plugin`)).toHaveCount(0)
-  await expect(check).toBeDisabled()
-  await expect(check).not.toContainText('检查中')
+  await expect(win.getByTestId('plugins-batch-summary')).toContainText('来源不支持 1')
+  await expect(check).toHaveCount(0)
 })

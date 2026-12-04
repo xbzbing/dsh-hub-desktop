@@ -3,6 +3,7 @@ import { e2eDataDir, e2eEnv } from './data-dir'
 import { buildLaunchArgs } from './launch-args'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { rm } from 'node:fs/promises'
+import { E2E_TIMEOUT } from './timeouts'
 /**
  * Cmd+R（重载渲染层）后应停留在刷新前的页面：
  * 详情页刷新后仍是同一实例的详情页（数据重新拉取），总览刷新后仍是总览。
@@ -35,7 +36,7 @@ test.beforeAll(async () => {
   if (!created.ok) throw new Error('创建实例失败')
 
   await win.reload()
-  await expect(win.getByTestId('view-home')).toBeVisible({ timeout: 15_000 })
+  await expect(win.getByTestId('view-home')).toBeVisible({ timeout: E2E_TIMEOUT.operation })
 })
 
 test.afterAll(async () => {
@@ -44,31 +45,28 @@ test.afterAll(async () => {
 })
 
 test('详情页刷新后仍在同一实例的详情页，而不是回到实例列表', async () => {
-  test.setTimeout(90_000)
   await win.locator('[data-testid^="detail-"]').first().click()
   await expect(win.getByTestId('view-detail')).toBeVisible()
   await expect(win.getByTestId('view-detail')).toContainText(INSTANCE_NAME)
 
   await win.reload()
 
-  await expect(win.getByTestId('view-detail')).toBeVisible({ timeout: 15_000 })
+  await expect(win.getByTestId('view-detail')).toBeVisible({ timeout: E2E_TIMEOUT.operation })
   await expect(win.getByTestId('view-detail')).toContainText(INSTANCE_NAME)
   await expect(win.getByTestId('view-home')).toBeHidden()
 })
 
 test('总览刷新后仍是总览', async () => {
-  test.setTimeout(90_000)
   await win.getByTestId('detail-overview-btn').click()
   await expect(win.getByTestId('view-home')).toBeVisible()
 
   await win.reload()
 
-  await expect(win.getByTestId('view-home')).toBeVisible({ timeout: 15_000 })
+  await expect(win.getByTestId('view-home')).toBeVisible({ timeout: E2E_TIMEOUT.operation })
   await expect(win.getByTestId('view-detail')).toBeHidden()
 })
 
 test('实例被删除后刷新：留在总览，不进空详情页', async () => {
-  test.setTimeout(90_000)
   await win.locator('[data-testid^="detail-"]').first().click()
   await expect(win.getByTestId('view-detail')).toBeVisible()
 

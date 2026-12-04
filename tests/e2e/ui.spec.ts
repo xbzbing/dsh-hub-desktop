@@ -1,6 +1,7 @@
 import { _electron as electron, expect, test } from '@playwright/test'
 import { e2eDataDir, e2eEnv } from './data-dir'
 import { buildLaunchArgs } from './launch-args'
+import { E2E_TIMEOUT } from './timeouts'
 import { openSelect } from './select'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { mkdir, rm } from 'node:fs/promises'
@@ -95,7 +96,6 @@ test('空态 → 向导三步创建本地实例 → 表格与侧栏可见', asyn
 })
 
 test('按住修饰键显示序号,修饰键+数字切换实例', async () => {
-  test.setTimeout(60_000)
   // 切换修饰键随平台:macOS 为 ⌘(Meta),其余平台(Windows/Linux)为 Alt。
   const switchMod = process.platform === 'darwin' ? 'Meta' : 'Alt'
   const switchModLower = process.platform === 'darwin' ? 'meta' : 'alt'
@@ -335,7 +335,7 @@ test('按住修饰键显示序号,修饰键+数字切换实例', async () => {
 
 test('侧栏实例名称进入工作区或错误详情，随后可删除实例', async () => {
   // 确保在首页视图
-  await expect(win.getByTestId('view-home')).toBeVisible({ timeout: 10_000 })
+  await expect(win.getByTestId('view-home')).toBeVisible({ timeout: E2E_TIMEOUT.operation })
   await expect(win.getByTestId('instances-table')).toBeVisible()
   const firstSidebarItem = win.locator('[data-testid^="inst-"]').first()
   await firstSidebarItem.click()

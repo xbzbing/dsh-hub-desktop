@@ -1,4 +1,5 @@
 import { defineConfig } from '@playwright/test'
+import { E2E_TIMEOUT } from './tests/e2e/timeouts'
 
 // 测试语言默认钉在中文:经各用例 `...process.env` 进入 Electron 启动环境,
 // 界面与工作区文案断言不随宿主系统语言漂移;显式传入同名变量仍可覆盖。
@@ -23,12 +24,17 @@ export default defineConfig({
   // 默认 testMatch 会把 `*.test.ts` 一并收集，用 Playwright 的 CJS 加载器跑 Vitest 导入会直接失败。
   testMatch: '**/*.spec.ts',
   globalSetup: './tests/e2e/global-setup.ts',
-  timeout: 30_000,
-  expect: { timeout: 10_000 },
+  // 单例上限只是活性兜底：本机同时跑着常驻应用或别的 agent 的构建时，用例会慢数倍。
+  // 性能断言另有显式预算（见 perf.spec），不随这里放大。
+  timeout: E2E_TIMEOUT.test,
+  expect: { timeout: E2E_TIMEOUT.expect },
   retries: 0,
   workers: Number.isFinite(WORKERS) && WORKERS > 0 ? WORKERS : 4,
   reporter: [['list']],
   use: {
+    // 点击/填表默认 30s 就要等到元素可交互；繁忙机器上「列表行还没渲染出来」会先撞这个上限，
+    // 报出的却不是断言失败而是 click 超时。让它与子进程操作共用同一个活性上限。
+    actionTimeout: E2E_TIMEOUT.operation,
     trace: 'retain-on-failure'
   }
 })

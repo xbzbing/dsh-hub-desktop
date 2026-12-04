@@ -4,6 +4,7 @@ import { expect, test } from '@playwright/test'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { e2eDataDir } from './data-dir'
 import { launchPluginApp, openDetail, seedInstance, seedPluginFixture } from './plugins-fixture'
+import { E2E_TIMEOUT } from './timeouts'
 
 /**
  * profile 写锁预检：残留锁在插件命令前被挪走，活锁原样保留。
@@ -72,7 +73,6 @@ async function relaunchWithLock(lockPath: string, content: string, ageMs = 0): P
 }
 
 test('残留 0 字节锁：打开详情后自动挪走，插件列表正常渲染', async () => {
-  test.setTimeout(90_000)
   const lockPath = join(profileDir(), 'package.json.lock')
   const before = await staleBackups()
   // 空锁要跨过 2 秒回收宽限才会被搬走（宽限用于避开「建文件 → 写 PID」的微秒级窗口），
@@ -80,8 +80,10 @@ test('残留 0 字节锁：打开详情后自动挪走，插件列表正常渲�
   await relaunchWithLock(lockPath, '', 10_000)
 
   // 列表命令没有被锁挡住：插件行正常渲染。
-  await expect(win.getByTestId('plugin-list')).toBeVisible({ timeout: 20_000 })
-  await expect(win.getByTestId('plugin-row-demo-plugin')).toBeVisible({ timeout: 20_000 })
+  await expect(win.getByTestId('plugin-list')).toBeVisible({ timeout: E2E_TIMEOUT.operation })
+  await expect(win.getByTestId('plugin-row-demo-plugin')).toBeVisible({
+    timeout: E2E_TIMEOUT.operation
+  })
 
   // 预检在命令之前完成：锁已消失，0 字节内容原样备份到 stale-locks。
   await expect.poll(() => exists(lockPath)).toBe(false)
@@ -93,7 +95,6 @@ test('残留 0 字节锁：打开详情后自动挪走，插件列表正常渲�
 })
 
 test('活锁不动：PID 仍存活时锁留在 profile 目录，不产生备份', async () => {
-  test.setTimeout(90_000)
   const lockPath = join(profileDir(), 'package.json.lock')
   // 用测试进程自己的 PID：主进程 process.kill(pid, 0) 必定判定存活。
   const content = `${process.pid}\n`
@@ -104,10 +105,10 @@ test('活锁不动：PID 仍存活时锁留在 profile 目录，不产生备份'
   // 重新加载页面会重新拉取插件列表，从而再次经过写锁预检。
   await win.reload()
   await expect(win.getByTestId('view-home').or(win.getByTestId('view-detail'))).toBeVisible({
-    timeout: 15_000
+    timeout: E2E_TIMEOUT.operation
   })
   await openDetail(win)
-  await expect(win.getByTestId('plugin-list')).toBeVisible({ timeout: 20_000 })
+  await expect(win.getByTestId('plugin-list')).toBeVisible({ timeout: E2E_TIMEOUT.operation })
 
   // 持有者存活：锁保持原样，没有新增备份。
   expect(await readFile(lockPath, 'utf8')).toBe(content)

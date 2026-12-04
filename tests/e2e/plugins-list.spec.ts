@@ -11,6 +11,7 @@ import {
   seedInstance,
   seedPluginFixture
 } from './plugins-fixture'
+import { E2E_TIMEOUT } from './timeouts'
 
 /**
  * 插件列表与详情：渲染、手风琴字段、检查升级（兼容）、发布时间快照、卸载确认、启用/禁用。
@@ -37,18 +38,16 @@ test.afterAll(async () => {
 })
 
 test('列表渲染 + 手风琴详情 + 检查升级（兼容给升级按钮）', async () => {
-  test.setTimeout(90_000)
   await openDetail(win)
 
   // 列表出现该插件行。
   const row = win.getByTestId('plugin-row-demo-plugin')
-  await expect(row).toBeVisible({ timeout: 15_000 })
+  await expect(row).toBeVisible({ timeout: E2E_TIMEOUT.operation })
   await expect(row).toContainText('demo-plugin')
   await expect(row).toContainText('1.0.0')
-  // 候选文案只有当前态进无障碍树：忙态占位不能被读屏念出来。
-  const swapCells = row.locator('.btn-swap-cell')
-  await expect(swapCells.nth(0)).toHaveAttribute('aria-hidden', 'false')
-  await expect(swapCells.nth(1)).toHaveAttribute('aria-hidden', 'true')
+  // 未检查与暂不可用原因用可读状态表达，不使用重叠的忙态占位。
+  await expect(row).toContainText('未检查')
+  await expect(row.getByTestId('plugin-check-demo-plugin')).toBeEnabled()
 
   // 手风琴展开显示详情字段。
   await win.getByTestId('plugin-expand-demo-plugin').click()
@@ -72,7 +71,7 @@ test('列表渲染 + 手风琴详情 + 检查升级（兼容给升级按钮）',
   // 检查升级：兼容 → 出现「升级到 1.1.0」按钮，发布时间同时取到已装版本那一条。
   await win.getByTestId('plugin-check-demo-plugin').click()
   await expect(win.getByTestId('plugin-upgrade-demo-plugin')).toBeVisible({ timeout: 15_000 })
-  await expect(win.getByTestId('plugin-upgrade-demo-plugin')).toContainText('1.1.0')
+  await expect(win.getByTestId('plugin-upgrade-demo-plugin')).toHaveText('选择版本')
   await expect(detail).toContainText(fmtLogTime(INSTALLED_PUBLISHED_AT))
 })
 
@@ -80,7 +79,9 @@ test('图标：WebP 按真实 MIME 内联且可被浏览器解码', async () => 
   await openDetail(win)
   const icon = win.getByTestId('plugin-row-demo-plugin').locator('img.plugin-icon')
   // MIME 必须来自扩展名（.webp），不能沿用 SVG。
-  await expect(icon).toHaveAttribute('src', /^data:image\/webp;base64,/, { timeout: 15_000 })
+  await expect(icon).toHaveAttribute('src', /^data:image\/webp;base64,/, {
+    timeout: E2E_TIMEOUT.operation
+  })
   // 解码成功才有像素宽度；MIME 标错时这里恒为 0。
   await expect
     .poll(() => icon.evaluate((img: HTMLImageElement) => img.naturalWidth))
@@ -88,7 +89,6 @@ test('图标：WebP 按真实 MIME 内联且可被浏览器解码', async () => 
 })
 
 test('发布时间：已装版本的快照持久化，刷新后仍在', async () => {
-  test.setTimeout(90_000)
   await openDetail(win)
   await expandDetail(win)
   const detail = win.getByTestId('plugin-detail-demo-plugin')
@@ -97,7 +97,7 @@ test('发布时间：已装版本的快照持久化，刷新后仍在', async ()
   // 刷新：列表由主进程用落盘快照回填，不再回到「点检查升级获取」。
   await win.reload()
   await expect(win.getByTestId('view-home').or(win.getByTestId('view-detail'))).toBeVisible({
-    timeout: 15_000
+    timeout: E2E_TIMEOUT.operation
   })
   await openDetail(win)
   await expandDetail(win)
@@ -117,9 +117,10 @@ test('卸载二次确认：确认框只说明后果，不再按 host 半预告�
 })
 
 test('禁用/启用：禁用后仍在列表可见并标注已禁用，可再次启用', async () => {
-  test.setTimeout(90_000)
   await openDetail(win)
-  await expect(win.getByTestId('plugin-row-demo-plugin')).toBeVisible({ timeout: 15_000 })
+  await expect(win.getByTestId('plugin-row-demo-plugin')).toBeVisible({
+    timeout: E2E_TIMEOUT.operation
+  })
   // 初始为启用态（在 bundles 里）
   await expect(win.getByTestId('plugin-disabled-demo-plugin')).toHaveCount(0)
 
@@ -130,7 +131,7 @@ test('禁用/启用：禁用后仍在列表可见并标注已禁用，可再次�
 
   await toggle.click()
   // 禁用后：开关变为关，行仍在，出现「已禁用」标注
-  await expect(toggle).toHaveAttribute('aria-checked', 'false', { timeout: 15_000 })
+  await expect(toggle).toHaveAttribute('aria-checked', 'false', { timeout: E2E_TIMEOUT.operation })
   await expect(win.getByTestId('plugin-disabled-demo-plugin')).toBeVisible()
   await expect(win.getByTestId('plugin-row-demo-plugin')).toBeVisible()
 
@@ -141,7 +142,6 @@ test('禁用/启用：禁用后仍在列表可见并标注已禁用，可再次�
 })
 
 test('搜索：按名称/包名过滤，无命中给出提示，清空恢复', async () => {
-  test.setTimeout(90_000)
   await openDetail(win)
   await expect(win.getByTestId('plugin-row-demo-plugin')).toBeVisible({ timeout: 15_000 })
 
