@@ -26,10 +26,14 @@ import {
   type PluginMutationResult,
   type PluginPackageInfo,
   type PluginSecurityReport,
-  type PluginUpdateCheck
+  type PluginUpdateCheck,
+  type PluginVersionCatalog,
+  type PluginVersionLock,
+  type PluginOperationSnapshot
 } from '@shared/contracts'
 import { InstanceStoreError, requireInstance, type InstanceStore } from '../registry/instance-store'
 import type { PluginManager } from '../local-runtime/plugin-manager'
+import { pluginMessage } from '../local-runtime/plugin-messages'
 import { parseId, type IpcWrap } from './ipc-utils'
 import { isAllowedPluginLink } from './plugin-link-policy'
 
@@ -93,6 +97,65 @@ export function registerPluginHandlers(
         const instance = await requireLocal(id)
         if (!deps.pluginManager) throw new InstanceStoreError('internal', '插件管理能力不可用')
         return deps.pluginManager.checkState(instance)
+      })
+  )
+
+  ipcMain.handle(
+    PLUGIN_IPC.listVersions,
+    (
+      _event,
+      id: unknown,
+      name: unknown,
+      options: unknown
+    ): Promise<IpcResult<PluginVersionCatalog>> =>
+      wrap(async () => {
+        const instance = await requireLocal(id)
+        const pluginName = PLUGIN_NAME_SCHEMA.parse(name)
+        const parsedOptions = PLUGIN_REGISTRY_OPTIONS_SCHEMA.parse(options ?? {})
+        if (!deps.pluginManager)
+          throw new InstanceStoreError('internal', pluginMessage('main.plugin.managerUnavailable'))
+        return deps.pluginManager.listVersions(instance, pluginName, parsedOptions)
+      })
+  )
+
+  ipcMain.handle(
+    PLUGIN_IPC.setVersionLocked,
+    (
+      _event,
+      id: unknown,
+      name: unknown,
+      locked: unknown
+    ): Promise<IpcResult<PluginVersionLock | null>> =>
+      wrap(async () => {
+        const instance = await requireLocal(id)
+        const pluginName = PLUGIN_NAME_SCHEMA.parse(name)
+        const value = z.boolean().parse(locked)
+        if (!deps.pluginManager)
+          throw new InstanceStoreError('internal', pluginMessage('main.plugin.managerUnavailable'))
+        return deps.pluginManager.setVersionLocked(instance, pluginName, value)
+      })
+  )
+
+  ipcMain.handle(
+    PLUGIN_IPC.operations,
+    (_event, id: unknown): Promise<IpcResult<PluginOperationSnapshot[]>> =>
+      wrap(async () => {
+        const instance = await requireLocal(id)
+        if (!deps.pluginManager)
+          throw new InstanceStoreError('internal', pluginMessage('main.plugin.managerUnavailable'))
+        return deps.pluginManager.operations(instance)
+      })
+  )
+
+  ipcMain.handle(
+    PLUGIN_IPC.cancelOperation,
+    (_event, id: unknown, operationId: unknown): Promise<IpcResult<{ cancelled: boolean }>> =>
+      wrap(async () => {
+        const instance = await requireLocal(id)
+        const operation = z.string().uuid().parse(operationId)
+        if (!deps.pluginManager)
+          throw new InstanceStoreError('internal', pluginMessage('main.plugin.managerUnavailable'))
+        return deps.pluginManager.cancelOperation(instance, operation)
       })
   )
 

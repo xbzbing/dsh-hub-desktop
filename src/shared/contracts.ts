@@ -201,6 +201,14 @@ export const PLUGIN_IPC = {
   list: 'plugin:list',
   /** 检查某插件的最新版本与 dsh peer 兼容性（联网 view）。 */
   check: 'plugin:check',
+  /** 列出比已装版本新的 npm 版本及各自的兼容性。 */
+  listVersions: 'plugin:listVersions',
+  /** 设置此实例中插件的版本锁定策略。 */
+  setVersionLocked: 'plugin:setVersionLocked',
+  /** 查询此实例的插件操作阶段。 */
+  operations: 'plugin:operations',
+  /** 取消尚未进入切换区的插件操作。 */
+  cancelOperation: 'plugin:cancelOperation',
   /** 读取持久化的检查状态（可升级标记 + 在飞检查），渲染层挂载时恢复。 */
   checkState: 'plugin:checkState',
   /** 安装插件；spec 为 npm 名 / name@version / github: / file: 形态。 */
@@ -260,7 +268,10 @@ export const PLUGIN_INSTALL_OPTIONS_SCHEMA = z.object({
   enable: z.boolean().optional(),
   registry: PLUGIN_REGISTRY_SCHEMA.optional(),
   /** 用户已查看安全检查结果并确认「仍要安装」；仅对 warn/unavailable 生效。 */
-  securityAcknowledged: z.boolean().optional()
+  securityAcknowledged: z.boolean().optional(),
+  compatibilityAcknowledged: z.boolean().optional(),
+  allowStopInstance: z.boolean().optional(),
+  operationId: z.string().uuid().optional()
 })
 
 export type PluginInstallOptions = z.infer<typeof PLUGIN_INSTALL_OPTIONS_SCHEMA>
@@ -278,7 +289,11 @@ export type PluginRegistryOptions = z.infer<typeof PLUGIN_REGISTRY_OPTIONS_SCHEM
 /** 升级参数：安装源档位 + 安全检查确认。 */
 export const PLUGIN_UPGRADE_OPTIONS_SCHEMA = z.object({
   registry: PLUGIN_REGISTRY_SCHEMA.optional(),
-  securityAcknowledged: z.boolean().optional()
+  securityAcknowledged: z.boolean().optional(),
+  compatibilityAcknowledged: z.boolean().optional(),
+  operationId: z.string().uuid().optional(),
+  /** 无法确认热停止时，用户明确同意停止 Hub 托管实例后更新。 */
+  allowStopInstance: z.boolean().optional()
 })
 
 export type PluginUpgradeOptions = z.infer<typeof PLUGIN_UPGRADE_OPTIONS_SCHEMA>
@@ -501,6 +516,63 @@ export interface PluginInfo {
    * null = 尚无该版本的快照（未检查过，或 registry 未收录该版本）。
    */
   publishedAt: string | null
+  /** 此实例的版本锁定策略；旧状态缺省为未锁定。 */
+  versionLock?: PluginVersionLock | null
+}
+
+export interface PluginVersionLock {
+  version: string
+  lockedAt: string
+}
+
+export interface PluginVersion {
+  version: string
+  publishedAt: string | null
+  tags: string[]
+  prerelease: boolean
+  deprecated: string | null
+  bundle: boolean
+  /** 无法准确判断时为 null，不能直接提交。 */
+  compatible: boolean | null
+  dshPeer: string | null
+}
+
+export interface PluginVersionCatalog {
+  name: string
+  current: string
+  registry: PluginRegistryOption
+  dshVersion: string
+  versions: PluginVersion[]
+  omitted: number
+  recommended: string | null
+  /** 已装版本的发布时间。 */
+  publishedAt: string | null
+}
+
+export type PluginOperationPhase =
+  | 'preparing'
+  | 'stopping'
+  | 'removing'
+  | 'installing'
+  | 'validating'
+  | 'applying'
+  | 'restoring'
+  | 'done'
+  | 'error'
+  | 'cancelled'
+
+export interface PluginOperationSnapshot {
+  operationId: string
+  instanceId: string
+  name: string
+  kind: 'install' | 'upgrade' | 'remove'
+  targetVersion: string | null
+  phase: PluginOperationPhase
+  canCancel: boolean
+  detail: string | null
+  error: string | null
+  result: PluginMutationResult | null
+  updatedAt: string
 }
 
 /** 插件检查升级结果。 */
@@ -523,6 +595,8 @@ export interface PluginUpdateCheck {
    * null = registry 未收录该版本（本地 file: / GitHub 安装等）。
    */
   publishedAt: string | null
+  /** 新目录；旧持久化结果只有摘要时缺省。 */
+  catalog?: PluginVersionCatalog
 }
 
 /**
@@ -566,6 +640,7 @@ export interface PluginCheckRecord {
   compatible: boolean
   dshPeer: string | null
   dshVersion: string | null
+  catalog?: PluginVersionCatalog
 }
 
 /**
@@ -580,6 +655,7 @@ export interface PluginCheckSnapshot {
   checking: string[]
   /** 最近一次「dsh 版本变更后核对」中被自动禁用的插件（供界面提示）。 */
   autoDisabled: PluginAutoDisabled[]
+  versionLocks?: Record<string, PluginVersionLock>
 }
 
 /** 因与运行时 dsh 不兼容而被自动禁用的插件。 */
