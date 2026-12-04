@@ -2698,11 +2698,11 @@ details.adv[open] {
 .plugin-actions .plugin-version-btn {
   gap: var(--gap-xs);
   color: var(--accent);
-  background: var(--accent-soft);
+  background: var(--info-soft);
   border-color: color-mix(in oklch, var(--accent) 24%, var(--border));
 }
 .plugin-version-btn:hover:not(:disabled) {
-  background: color-mix(in oklch, var(--accent) 18%, var(--surface));
+  background: var(--selection-soft);
   border-color: var(--accent);
 }
 .plugin-actions .plugin-version-btn:disabled {
@@ -2731,12 +2731,12 @@ details.adv[open] {
   background: var(--fg-soft);
   color: var(--muted);
 }
-.plugin-actions .plugin-version-lock-btn {
+.plugin-actions .btn-icon {
   width: 29px;
   padding: 0;
 }
 .plugin-version-lock-btn[aria-pressed='true']:not(:disabled) {
-  background: var(--accent-soft);
+  background: var(--selection-soft);
   color: var(--accent);
   border-color: color-mix(in oklch, var(--accent) 35%, var(--border));
 }

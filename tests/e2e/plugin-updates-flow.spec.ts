@@ -106,7 +106,8 @@ test('compact update actions, lock and quiet status work with hover and keyboard
       [
         'plugin-check-demo-plugin',
         'plugin-upgrade-demo-plugin',
-        'plugin-version-lock-demo-plugin'
+        'plugin-version-lock-demo-plugin',
+        'plugin-remove-demo-plugin'
       ].map(async (id) => {
         const button = win.getByTestId(id)
         const box = await button.boundingBox()
@@ -122,6 +123,9 @@ test('compact update actions, lock and quiet status work with hover and keyboard
     expect(new Set(dimensions.map((item) => item.font)).size).toBe(1)
     expect(dimensions[0]!.padding).toBe(dimensions[1]!.padding)
     expect(dimensions[2]!.width).toBe(dimensions[2]!.height)
+    expect(dimensions[3]!.width).toBe(dimensions[2]!.width)
+    expect(dimensions[3]!.height).toBe(dimensions[2]!.height)
+    expect(dimensions[3]!.padding).toBe(dimensions[2]!.padding)
     expect(dimensions[2]!.width).toBeLessThan(dimensions[0]!.width)
     expect(dimensions[0]!.height).toBeGreaterThanOrEqual(27)
     await testInfo.attach(`button-dimensions-${theme}`, {
@@ -133,9 +137,22 @@ test('compact update actions, lock and quiet status work with hover and keyboard
       JSON.stringify(dimensions, null, 2),
       'utf8'
     )
+    await win.getByTestId('plugin-check-demo-plugin').hover()
+    await expect(versionButton).toHaveCSS(
+      'background-color',
+      theme === 'light' ? 'rgb(237, 246, 255)' : 'rgb(23, 58, 93)'
+    )
     await win
       .getByTestId('plugins-card')
       .screenshot({ path: testInfo.outputPath(`plugins-${theme}.png`) })
+    await versionButton.hover()
+    await expect(versionButton).toHaveCSS(
+      'background-color',
+      theme === 'light' ? 'rgb(227, 242, 253)' : 'rgb(25, 58, 89)'
+    )
+    await win
+      .getByTestId('plugins-card')
+      .screenshot({ path: testInfo.outputPath(`plugins-hover-${theme}.png`) })
   }
   const versionTip = versionButton.locator('..').getByRole('tooltip')
   await versionButton.hover()
