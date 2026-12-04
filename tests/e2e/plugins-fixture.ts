@@ -138,7 +138,9 @@ if (cmd === 'view') {
   const at = requested.lastIndexOf('@')
   const name = at > 0 ? requested.slice(0, at) : requested
   const version = at > 0 ? requested.slice(at + 1) : ${JSON.stringify(LATEST_VERSION)}
-  const versions = process.env.DSH_E2E_PLUGIN_VERSION_CATALOG === '1' ? ['1.0.0', '1.1.0', '1.2.0', '1.3.0-rc.1'] : ${JSON.stringify(FAKE_VERSIONS)}
+   const versions = process.env.DSH_E2E_PLUGIN_NO_UPDATE === name
+     ? [${JSON.stringify(INSTALLED_VERSION)}]
+     : process.env.DSH_E2E_PLUGIN_VERSION_CATALOG === '1' ? ['1.0.0', '1.1.0', '1.2.0', '1.3.0-rc.1'] : ${JSON.stringify(FAKE_VERSIONS)}
   process.stdout.write(JSON.stringify({
     name,
     version,

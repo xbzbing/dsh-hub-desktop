@@ -71,7 +71,9 @@ test('列表渲染 + 手风琴详情 + 检查升级（兼容给升级按钮）',
   // 检查升级：兼容 → 出现「升级到 1.1.0」按钮，发布时间同时取到已装版本那一条。
   await win.getByTestId('plugin-check-demo-plugin').click()
   await expect(win.getByTestId('plugin-upgrade-demo-plugin')).toBeVisible({ timeout: 15_000 })
-  await expect(win.getByTestId('plugin-upgrade-demo-plugin')).toHaveText('选择版本')
+  await expect(win.getByTestId('plugin-upgrade-demo-plugin')).toHaveAccessibleName(
+    '选择版本 · 3 个较新版本'
+  )
   await expect(detail).toContainText(fmtLogTime(INSTALLED_PUBLISHED_AT))
 })
 

@@ -18,6 +18,7 @@ const ENV = {
   DSH_E2E_PLUGIN_VERSION_CATALOG: '1',
   DSH_E2E_PLUGIN_SECOND: '1',
   DSH_E2E_PLUGIN_LOCAL: '1',
+  DSH_E2E_PLUGIN_NO_UPDATE: 'other-plugin',
   DSH_E2E_PLUGIN_PREPARE_DELAY_MS: '1500',
   DSH_E2E_PLUGIN_MUTATION_DELAY_MS: '1500'
 }
@@ -25,12 +26,15 @@ let app: ElectronApplication
 let win: Page
 let fixture: PluginFixture
 let instanceId: string
+let rendererErrors: string[]
 
 test.beforeEach(async () => {
   fixture = await seedPluginFixture(DATA_DIR)
   const launched = await launchPluginApp(DATA_DIR, ENV)
   app = launched.app
   win = launched.win
+  rendererErrors = []
+  win.on('pageerror', (error) => rendererErrors.push(error.message))
   instanceId = await seedInstance(win, DATA_DIR)
   const settings = await win.evaluate(() =>
     window.dshHub.settings.update({ pluginSecurityCheck: false })
@@ -44,6 +48,7 @@ test.beforeEach(async () => {
 })
 test.afterEach(async () => {
   await app?.close()
+  expect(rendererErrors).toEqual([])
 })
 
 async function viewsFor(name: string): Promise<number> {
@@ -73,7 +78,7 @@ async function selectVersion(version: string, running = false): Promise<void> {
     })
 }
 
-test('real Electron controls share dimensions in both themes; disabled and source states remain readable', async () => {
+test('compact update actions, lock and quiet status work with hover and keyboard in both themes', async () => {
   const testInfo = test.info()
   await win.getByTestId('plugin-toggle-demo-plugin').click()
   await expect(win.getByTestId('plugin-toggle-demo-plugin')).toHaveAttribute(
@@ -81,9 +86,18 @@ test('real Electron controls share dimensions in both themes; disabled and sourc
     'false'
   )
   await win.getByTestId('plugin-check-demo-plugin').click()
-  await expect(win.getByTestId('plugin-upgrade-demo-plugin')).toHaveText('选择版本', {
+  const versionButton = win.getByTestId('plugin-upgrade-demo-plugin')
+  const lockButton = win.getByTestId('plugin-version-lock-demo-plugin')
+  await expect(versionButton).toHaveAccessibleName('选择版本 · 3 个较新版本', {
     timeout: E2E_TIMEOUT.operation
   })
+  await expect(versionButton).toHaveText('选择版本3')
+  await expect(versionButton.locator('.plugin-version-count')).toHaveText('3')
+  await win.getByTestId('plugin-check-other-plugin').click()
+  const upToDate = win.getByTestId('plugin-uptodate-other-plugin')
+  await expect(upToDate).toHaveText('无更新', { timeout: E2E_TIMEOUT.operation })
+  await expect(upToDate.locator('svg')).toHaveCount(0)
+  await expect(win.getByTestId('plugin-upgrade-other-plugin')).toHaveCount(0)
   await expect(win.getByTestId('plugin-source-state-local-plugin')).toHaveText('本地维护')
   await expect(win.getByTestId('plugin-check-local-plugin')).toHaveCount(0)
   for (const theme of ['light', 'dark'] as const) {
@@ -101,12 +115,14 @@ test('real Electron controls share dimensions in both themes; disabled and sourc
           return { font: css.fontSize, padding: css.padding }
         })
         expect(box).not.toBeNull()
-        return { height: box!.height, ...style }
+        return { width: box!.width, height: box!.height, ...style }
       })
     )
     expect(new Set(dimensions.map((item) => item.height)).size).toBe(1)
     expect(new Set(dimensions.map((item) => item.font)).size).toBe(1)
-    expect(new Set(dimensions.map((item) => item.padding)).size).toBe(1)
+    expect(dimensions[0]!.padding).toBe(dimensions[1]!.padding)
+    expect(dimensions[2]!.width).toBe(dimensions[2]!.height)
+    expect(dimensions[2]!.width).toBeLessThan(dimensions[0]!.width)
     expect(dimensions[0]!.height).toBeGreaterThanOrEqual(27)
     await testInfo.attach(`button-dimensions-${theme}`, {
       body: JSON.stringify(dimensions),
@@ -121,6 +137,71 @@ test('real Electron controls share dimensions in both themes; disabled and sourc
       .getByTestId('plugins-card')
       .screenshot({ path: testInfo.outputPath(`plugins-${theme}.png`) })
   }
+  const versionTip = versionButton.locator('..').getByRole('tooltip')
+  await versionButton.hover()
+  await expect(versionTip).toHaveCSS('opacity', '1')
+  await expect(versionTip).toContainText('不会立即安装')
+  const versionTipBox = await versionTip.boundingBox()
+  expect(versionTipBox).not.toBeNull()
+  expect(versionTipBox!.y).toBeGreaterThanOrEqual(0)
+  await win.getByTestId('plugin-check-demo-plugin').hover()
+  await expect(versionTip).toHaveCSS('opacity', '0')
+  await win.getByTestId('plugin-check-demo-plugin').focus()
+  await win.keyboard.press('Tab')
+  await expect(versionButton).toBeFocused()
+  await expect(versionTip).toHaveCSS('opacity', '1')
+  await win.keyboard.press('Tab')
+  await expect(lockButton).toBeFocused()
+  const lockTip = lockButton.locator('..').getByRole('tooltip')
+  await expect(lockTip).toHaveCSS('opacity', '1')
+  await expect(lockTip).toContainText('Hub 将跳过此插件的检查与更新')
+  await expect(lockButton).toHaveAttribute('aria-label', '锁定版本')
+  const lockTipBox = await lockTip.boundingBox()
+  const viewportWidth = await win.evaluate(() => window.innerWidth)
+  expect(lockTipBox).not.toBeNull()
+  expect(lockTipBox!.x).toBeGreaterThanOrEqual(0)
+  expect(lockTipBox!.x + lockTipBox!.width).toBeLessThanOrEqual(viewportWidth)
+  await win
+    .getByTestId('plugins-card')
+    .screenshot({ path: testInfo.outputPath('lock-tooltip.png') })
+  await win.keyboard.press('Tab')
+  await win.getByTestId('plugin-remove-demo-plugin').hover()
+  await expect(lockTip).toHaveCSS('opacity', '0')
+  await lockButton.click()
+  await expect(lockButton).toHaveAttribute('aria-pressed', 'true')
+  await expect(lockButton).toHaveAccessibleName('解除锁定')
+  await win.getByTestId('plugin-remove-demo-plugin').hover()
+  for (const theme of ['light', 'dark'] as const) {
+    await win.emulateMedia({ colorScheme: theme })
+    await win
+      .getByTestId('plugins-card')
+      .screenshot({ path: testInfo.outputPath(`locked-${theme}.png`) })
+  }
+  await lockButton.click()
+  await win.getByTestId('plugin-check-demo-plugin').click()
+  await expect(versionButton).toHaveAccessibleName('选择版本 · 3 个较新版本', {
+    timeout: E2E_TIMEOUT.operation
+  })
+  await win.setViewportSize({ width: 760, height: 900 })
+  await win.getByTestId('plugin-remove-demo-plugin').hover()
+  const narrowRow = await win.getByTestId('plugin-row-demo-plugin').boundingBox()
+  const narrowLock = await lockButton.boundingBox()
+  expect(narrowRow).not.toBeNull()
+  expect(narrowLock).not.toBeNull()
+  expect(narrowLock!.x + narrowLock!.width).toBeLessThanOrEqual(narrowRow!.x + narrowRow!.width)
+  for (const trigger of [upToDate, versionButton]) {
+    await trigger.hover()
+    const tip = trigger.locator('..').getByRole('tooltip')
+    await expect(tip).toHaveCSS('opacity', '1')
+    const tipBox = await tip.boundingBox()
+    expect(tipBox).not.toBeNull()
+    expect(tipBox!.x).toBeGreaterThanOrEqual(0)
+    expect(tipBox!.x + tipBox!.width).toBeLessThanOrEqual(760)
+  }
+  await win.getByTestId('plugin-remove-demo-plugin').hover()
+  await win
+    .getByTestId('plugins-card')
+    .screenshot({ path: testInfo.outputPath('plugins-narrow.png') })
   const list = win.getByTestId('plugin-list')
   await expect(list.locator('.plugin-row').first()).toHaveAttribute(
     'data-testid',
@@ -171,7 +252,15 @@ test('selecting a non-latest version installs it exactly and keeps disabled stat
   await selectVersion('1.1.0')
   const consent = win.getByTestId('upgrade-confirm-stop-consent')
   await expect(consent).not.toBeChecked()
-  await expect(win.getByTestId('upgrade-confirm-dialog')).toContainText('停止此 Hub 托管实例')
+  await expect(win.getByTestId('upgrade-confirm-dialog')).toContainText('停止的是整个 dsh 实例')
+  await expect(consent).toHaveAccessibleDescription(/安装完成后需手动启动/)
+  await win
+    .getByTestId('upgrade-confirm-dialog')
+    .locator('.plugin-stop-consent')
+    .scrollIntoViewIfNeeded()
+  await win.getByTestId('upgrade-confirm-dialog').screenshot({
+    path: test.info().outputPath('upgrade-consent.png')
+  })
   await win.getByTestId('upgrade-confirm-submit').click()
   const panel = win.getByTestId('upgrade-confirm-dialog').getByTestId('plugin-operation-panel')
   await expect(panel).toContainText('准备资源与核验', { timeout: 10_000 })
@@ -204,6 +293,58 @@ test('preparation cancellation finishes without removing the installed plugin', 
   await expect(panel).toContainText('已取消', { timeout: E2E_TIMEOUT.operation })
   expect(await readMutations(fixture.mutationLog)).toEqual([])
   await expect(win.getByTestId('plugin-row-demo-plugin')).toContainText('1.0.0')
+})
+
+test('background preparation keeps disabled version controls neutral and explains why on hover', async () => {
+  await app.close()
+  const launched = await launchPluginApp(DATA_DIR, {
+    ...ENV,
+    DSH_E2E_PLUGIN_PREPARE_DELAY_MS: '8000'
+  })
+  app = launched.app
+  win = launched.win
+  win.on('pageerror', (error) => rendererErrors.push(error.message))
+  await openDetail(win)
+  await selectVersion('1.1.0')
+  await win.getByTestId('upgrade-confirm-submit').click()
+  await win.getByTestId('upgrade-confirm-background').click()
+  const version = win.getByTestId('plugin-upgrade-demo-plugin')
+  const lock = win.getByTestId('plugin-version-lock-demo-plugin')
+  for (const button of [version, lock]) {
+    await expect(button).toBeDisabled()
+    await win.getByTestId('plugins-card').locator('h3').first().hover()
+    const usesMutedColor = (): Promise<boolean> =>
+      button.evaluate((element) => {
+        const css = getComputedStyle(element)
+        return css.color === css.getPropertyValue('--muted').trim()
+      })
+    await expect.poll(usesMutedColor).toBe(true)
+    await button.hover()
+    const tip = button.locator('..').getByRole('tooltip')
+    await expect(tip).toHaveCSS('opacity', '1')
+    await expect(tip).toHaveText('此 profile 正在执行插件操作')
+    await expect.poll(usesMutedColor).toBe(true)
+  }
+  const panel = win.getByTestId('plugins-card').getByTestId('plugin-operation-panel')
+  const operationId = (await panel.locator('.num').textContent())!.trim()
+  await panel.getByTestId('plugin-operation-cancel').click()
+  await expect
+    .poll(
+      () =>
+        win.evaluate(
+          async ({ id, operationId }) => {
+            const result = await window.dshHub.plugin.operations(id)
+            return result.ok
+              ? result.value.find((operation) => operation.operationId === operationId)?.phase
+              : null
+          },
+          { id: instanceId, operationId }
+        ),
+      { timeout: E2E_TIMEOUT.operation }
+    )
+    .toBe('cancelled')
+  await expect(panel).toBeHidden({ timeout: E2E_TIMEOUT.operation })
+  expect(await readMutations(fixture.mutationLog)).toEqual([])
 })
 
 test('failed installation rolls back the original version without enabling a disabled plugin', async () => {

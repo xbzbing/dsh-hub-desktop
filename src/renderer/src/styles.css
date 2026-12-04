@@ -2695,6 +2695,65 @@ details.adv[open] {
   height: 29px;
   line-height: 17px;
 }
+.plugin-actions .plugin-version-btn {
+  gap: var(--gap-xs);
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: color-mix(in oklch, var(--accent) 24%, var(--border));
+}
+.plugin-version-btn:hover:not(:disabled) {
+  background: color-mix(in oklch, var(--accent) 18%, var(--surface));
+  border-color: var(--accent);
+}
+.plugin-actions .plugin-version-btn:disabled {
+  background: var(--fg-soft);
+  color: var(--muted);
+  border-color: var(--border);
+}
+.plugin-actions .btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.plugin-version-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 5px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: var(--fs-meta);
+  font-variant-numeric: tabular-nums;
+}
+.plugin-version-btn:disabled .plugin-version-count {
+  background: var(--fg-soft);
+  color: var(--muted);
+}
+.plugin-actions .plugin-version-lock-btn {
+  width: 29px;
+  padding: 0;
+}
+.plugin-version-lock-btn[aria-pressed='true']:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: color-mix(in oklch, var(--accent) 35%, var(--border));
+}
+.plugin-update-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gap-xs);
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  white-space: nowrap;
+}
+.plugin-update-dot {
+  width: var(--gap-xs);
+  height: var(--gap-xs);
+  border-radius: 50%;
+  background: var(--ok);
+}
 .plugin-source-state {
   border: 1px dashed var(--border);
   border-radius: var(--radius-sm);
@@ -2772,6 +2831,17 @@ details.adv[open] {
   .plugin-status-inline {
     white-space: normal;
     max-width: 100%;
+  }
+  /* 窄窗操作靠左排列：前部状态与版本入口的气泡改向右展开。 */
+  .plugin-actions .info-tip:has(.plugin-update-status, .plugin-version-btn) .info-tip-bubble {
+    left: 0;
+    right: auto;
+  }
+  .plugin-actions
+    .info-tip:has(.plugin-update-status, .plugin-version-btn)
+    .info-tip-bubble::before {
+    left: 10px;
+    right: auto;
   }
 }
 /* 检查结果内联在操作行最左：不换行、单行超长时省略号截断（完整文案见 title）。 */
