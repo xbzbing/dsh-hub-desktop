@@ -14,7 +14,7 @@
 | [0002](./0002-zero-runtime-deps.md) | 运行时零 npm 依赖（zod 并入打包产物） | 已采纳 |
 | [0003](./0003-ipc-envelope-and-enum-registry.md) | IPC 错误信封 + zod 边界校验 + 安装源以枚举传递 | 已采纳 |
 | [0004](./0004-release-windows-unsigned.md) | 发布策略：windows-unsigned、资产白名单、无自动发布流水线 | 已采纳（决策 3 见 0008、0020） |
-| [0005](./0005-plugin-restart-parity-with-dsh.md) | 插件生效判定与 dsh 同口径（只看 HMR） | 已采纳 |
+| [0005](./0005-plugin-restart-parity-with-dsh.md) | 插件生效判定与 dsh 同口径（只看 HMR） | 安装 / 升级 / 卸载生效判定被 0023 取代 |
 | [0006](./0006-i18n-hardcode-scan.md) | i18n 硬编码文案由扫描测试守护 | 已采纳 |
 | [0007](./0007-e2e-dual-platform-and-hidden-mode.md) | E2E 双平台 + 隐藏模式与 keyring 处置 | 已采纳 |
 | [0008](./0008-semi-automated-publish.md) | 半自动发布脚本：人工发起、逐步幂等、停点可控 | 已采纳（构建与触发见 0020） |
@@ -22,7 +22,7 @@
 | [0010](./0010-markdown-release-notes.md) | 更新内容按 Markdown 渲染（引入 micromark/mdast 生态，AST → React 元素） | 已采纳 |
 | [0011](./0011-external-dsh-detection-by-process-tree.md) | 外部 dsh 探测按进程树排除 Hub 托管实例 | 已采纳 |
 | [0012](./0012-stop-semantics-process-tree-drain.md) | 停止语义按「整棵进程树排空」判定 | 已采纳 |
-| [0013](./0013-plugin-upgrade-remove-then-install.md) | 插件升级先停止并移除、再安装（与 dsh 官方 `updateBundle` 一致） | 已采纳 |
+| [0013](./0013-plugin-upgrade-remove-then-install.md) | 插件升级先停止并移除、再安装（与 dsh 官方 `updateBundle` 一致） | 已被 0023 取代 |
 | [0014](./0014-instance-download-controlled-path.md) | 实例分区下载受控放行（主进程定路径 + 文件名清洗 + 对话框兜底） | 落盘方式被 0015 取代 |
 | [0015](./0015-download-save-dialog.md) | 下载落点由用户在保存对话框确认（默认路径预填系统下载目录） | 已采纳 |
 | [0016](./0016-workspace-find-page-first.md) | 工作区 ⌘/Ctrl+F 由页面优先响应，菜单快捷键兜底 | 已采纳 |
@@ -32,3 +32,5 @@
 | [0020](./0020-github-actions-release.md) | 发布主路径迁到 GitHub Actions（Windows runner，Draft 停点） | 已采纳 |
 | [0021](./0021-local-instance-auto-restart.md) | 本机实例意外退出按退避自动重启（按实例开关） | 已采纳 |
 | [0022](./0022-vite8-react19-upgrade.md) | Vite 8 / React 19 升级与版本线调整（TS 7 暂缓） | 已采纳 |
+| [0023](./0023-plugin-update-lifecycle.md) | 插件版本策略、受控停止切换与未知操作持久隔离 | 已采纳 |
+| [0024](./0024-e2e-timeout-budgets.md) | E2E 超时预算统一为活性上限（180s/15s），重试保持关闭 | 已采纳 |
