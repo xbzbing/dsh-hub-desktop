@@ -278,7 +278,27 @@ test('running managed instance requires explicit stop consent and reports the re
     throw new Error('Missing started local fixture instance')
   expect(afterStart.value.launcher).toBeNull()
   expect(afterStart.value.runCommand).toBe(started.command)
+  // 记录实时状态：fixture 的 dsh 子进程若在交互期间退出，下面要先把它拉回来，
+  // 否则测的就不是「运行中实例的停止确认」。
+  await win.evaluate((id) => {
+    const target = window as unknown as { __hubStatus?: Record<string, string> }
+    target.__hubStatus = {}
+    window.dshHub.onInstanceStatus((event) => {
+      if (!target.__hubStatus) return
+      target.__hubStatus[event.id] = event.status
+    })
+    void id
+  }, instanceId)
+  const currentStatus = (): Promise<string | undefined> =>
+    win.evaluate(
+      (id) => (window as unknown as { __hubStatus?: Record<string, string> }).__hubStatus?.[id],
+      instanceId
+    )
   await selectVersion('1.1.0', true)
+  if ((await currentStatus()) !== 'running') {
+    await win.evaluate((id) => window.dshHub.runtime.start(id), instanceId)
+    await expect.poll(currentStatus, { timeout: E2E_TIMEOUT.operation }).toBe('running')
+  }
   const submit = win.getByTestId('upgrade-confirm-submit')
   const consent = win.getByTestId('upgrade-confirm-stop-consent')
   await expect(consent).not.toBeChecked()
@@ -294,8 +314,22 @@ test('running managed instance requires explicit stop consent and reports the re
   const events = (await readFile(join(DATA_DIR, 'plugin-runtime.jsonl'), 'utf8'))
     .split('\n')
     .filter(Boolean)
-    .map((line) => JSON.parse(line) as { event: string })
-  expect(events.map((event) => event.event)).toEqual(['running', 'stopped'])
+    .map((line) => JSON.parse(line) as { event: string; pid?: number })
+  expect(events.map((event) => event.event)).toContain('running')
+  // POSIX 上进程收到 SIGTERM 会先写 stopped 再退出；Windows 的停止是 taskkill 直接结束进程，
+  // 拿不到收尾回执，所以按「真实 pid 已经不在了」判定，两种平台都覆盖进程真的停掉。
+  if (process.platform !== 'win32') expect(events.map((event) => event.event)).toContain('stopped')
+  const runningPid = events.find((event) => event.event === 'running')?.pid
+  expect(typeof runningPid).toBe('number')
+  const stillAlive = await app.evaluate((_electron, pid) => {
+    try {
+      process.kill(pid as number, 0)
+      return true
+    } catch {
+      return false
+    }
+  }, runningPid)
+  expect(stillAlive).toBe(false)
   expect((await readMutations(fixture.mutationLog)).map((mutation) => mutation.cmd)).toEqual([
     'remove',
     'add'
