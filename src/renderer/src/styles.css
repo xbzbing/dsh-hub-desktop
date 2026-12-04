@@ -2524,7 +2524,14 @@ details.adv[open] {
 }
 .plugin-row {
   border-top: 1px solid var(--border);
-  padding: 8px 0;
+  margin: 0 -8px;
+  padding: 8px;
+  border-radius: 8px;
+  transition: background-color 0.12s ease;
+}
+.plugin-row:hover,
+.plugin-row:has(:focus-visible) {
+  background: var(--info-soft);
 }
 .plugin-row:first-child {
   border-top: none;
@@ -2843,13 +2850,15 @@ details.adv[open] {
     white-space: normal;
     max-width: 100%;
   }
-  /* 窄窗操作靠左排列：前部状态与版本入口的气泡改向右展开。 */
-  .plugin-actions .info-tip:has(.plugin-update-status, .plugin-version-btn) .info-tip-bubble {
+  /* 窄窗操作靠左排列：状态、版本与锁定入口的气泡改向右展开。 */
+  .plugin-actions
+    .info-tip:has(.plugin-update-status, .plugin-version-btn, .plugin-version-lock-btn)
+    .info-tip-bubble {
     left: 0;
     right: auto;
   }
   .plugin-actions
-    .info-tip:has(.plugin-update-status, .plugin-version-btn)
+    .info-tip:has(.plugin-update-status, .plugin-version-btn, .plugin-version-lock-btn)
     .info-tip-bubble::before {
     left: 10px;
     right: auto;

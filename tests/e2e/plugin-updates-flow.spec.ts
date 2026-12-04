@@ -78,6 +78,66 @@ async function selectVersion(version: string, running = false): Promise<void> {
     })
 }
 
+test('plugin rows highlight only the hovered or keyboard-operated row without shifting controls', async () => {
+  const row = win.getByTestId('plugin-row-demo-plugin')
+  const otherRow = win.getByTestId('plugin-row-other-plugin')
+  const expand = win.getByTestId('plugin-expand-demo-plugin')
+  const toggle = win.getByTestId('plugin-toggle-demo-plugin')
+  const lock = win.getByTestId('plugin-version-lock-demo-plugin')
+  const search = win.getByTestId('plugins-filter-input')
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-checked', 'false')
+  await expect(row).toHaveClass(/plugin-row--disabled/)
+  const mutations = await readMutations(fixture.mutationLog)
+  for (const theme of ['light', 'dark'] as const) {
+    await win.emulateMedia({ colorScheme: theme })
+    const highlight = theme === 'light' ? 'rgb(237, 246, 255)' : 'rgb(23, 58, 93)'
+    for (const width of [760, 1100]) {
+      await win.setViewportSize({ width, height: 900 })
+      await search.focus()
+      await search.hover()
+      await expect(row).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+      const baseline = await lock.boundingBox()
+      for (const trigger of [expand, toggle, lock, win.getByTestId('plugin-remove-demo-plugin')]) {
+        await trigger.hover()
+        await expect(row).toHaveCSS('background-color', highlight)
+        await expect(otherRow).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+        expect(await lock.boundingBox()).toEqual(baseline)
+      }
+      await expect(lock.locator('..').getByRole('tooltip')).toHaveCSS('opacity', '0')
+      await win.getByTestId('plugin-toggle-other-plugin').hover()
+      await expect(row).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+      await expect(otherRow).toHaveCSS('background-color', highlight)
+      await search.hover()
+      await expand.focus()
+      await win.keyboard.press('Tab')
+      await expect(toggle).toBeFocused()
+      await expect(row).toHaveCSS('background-color', highlight)
+      await expect(otherRow).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+      await lock.hover()
+      const lockTip = lock.locator('..').getByRole('tooltip')
+      await expect(lockTip).toHaveCSS('opacity', '1')
+      const tipBox = await lockTip.boundingBox()
+      expect(tipBox).not.toBeNull()
+      expect(tipBox!.x).toBeGreaterThanOrEqual(0)
+      expect(tipBox!.x + tipBox!.width).toBeLessThanOrEqual(width)
+      expect(tipBox!.y).toBeGreaterThanOrEqual(0)
+      await win.getByTestId('plugins-card').screenshot({
+        path: test.info().outputPath(`row-hover-${theme}-${width}.png`)
+      })
+      await search.focus()
+      await search.hover()
+      await expect(row).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+    }
+  }
+  await expand.click()
+  await expect(expand).toHaveAttribute('aria-expanded', 'true')
+  await row.hover({ position: { x: 12, y: (await row.boundingBox())!.height - 8 } })
+  await expect(row).toHaveCSS('background-color', 'rgb(23, 58, 93)')
+  expect(await readMutations(fixture.mutationLog)).toEqual(mutations)
+  await expect(toggle).toHaveAttribute('aria-checked', 'false')
+})
+
 test('compact update actions, lock and quiet status work with hover and keyboard in both themes', async () => {
   const testInfo = test.info()
   await win.getByTestId('plugin-toggle-demo-plugin').click()
