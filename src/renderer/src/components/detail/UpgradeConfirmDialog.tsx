@@ -15,6 +15,7 @@ import { REGISTRY_CHOICES, registryLabel } from './registry-choices'
 import { usePluginPlanSecurity } from '../../lib/use-plugin-security-check'
 import PluginOperationPanel from './PluginOperationPanel'
 import { usePluginOperations } from '../../lib/use-plugin-operations'
+import PluginStopConsent from './PluginStopConsent'
 
 const BRIDGE = window.dshHub
 
@@ -290,16 +291,13 @@ export default function UpgradeConfirmDialog(props: {
             }
           />
           <p className="meta mt8">{t('detail.plugin.upgradeKeepState')}</p>
-          <label className="plugin-version-prerelease">
-            <input
-              type="checkbox"
-              checked={allowStopInstance}
-              disabled={upgrading}
-              onChange={(event) => setAllowStopInstance(event.target.checked)}
-              data-testid="upgrade-confirm-stop-consent"
-            />
-            {t('detail.plugin.stopConsent')}
-          </label>
+          <PluginStopConsent
+            t={t}
+            checked={allowStopInstance}
+            disabled={upgrading}
+            onChange={setAllowStopInstance}
+            testId="upgrade-confirm-stop-consent"
+          />
           {upgradeError !== null && (
             <p className="meta err-text mt8" data-testid="upgrade-confirm-error">
               {t('detail.plugin.upgradeFailedInline', { msg: upgradeError })}

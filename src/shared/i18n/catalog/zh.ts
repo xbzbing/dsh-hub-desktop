@@ -420,8 +420,10 @@ export const ZH_MESSAGES = {
   'detail.plugin.prereleaseHidden': '另有预发布版本，开启上方选项可查看。',
   'detail.plugin.versionsOmitted': '目录有界展示，另省略 {count} 个版本。',
   'detail.plugin.catalogStale': '已装版本已变化，请刷新列表后重新检查。',
-  'detail.plugin.stopConsent':
-    '若实例正在运行，我同意先停止此 Hub 托管实例再更换插件；完成后需手动启动。外部接管实例须先手动停止。',
+  'detail.plugin.stopConsent': '允许 Hub 在安装前停止此实例（如果正在运行）',
+  'detail.plugin.stopConsentHint':
+    '停止的是整个 dsh 实例，不只是此插件。安装完成后需手动启动；若实例不是由 Hub 启动，请先自行停止。',
+  'detail.plugin.installConfirmHint': '确认版本与安装选项后，点击安装',
   'detail.plugin.operation.preparing': '准备资源与核验',
   'detail.plugin.operation.stopping': '停止实例',
   'detail.plugin.operation.removing': '移除旧版本',

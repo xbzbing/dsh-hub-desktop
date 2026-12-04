@@ -6,6 +6,7 @@ import { createTranslator } from '@shared/i18n'
 import { initialCheckState, type PluginCheckState } from '../../lib/plugins-card-state'
 import { PluginRow } from './plugins-card-parts'
 import PluginOperationPanel from './PluginOperationPanel'
+import PluginStopConsent from './PluginStopConsent'
 
 vi.mock('../../store', () => ({
   useAppStore: (selector: (state: { settings: { npmRegistry: string } }) => unknown) =>
@@ -106,6 +107,28 @@ describe('plugin update row', () => {
     const error = row({}, { status: 'error', error: 'registry offline', result: null })
     expect(error).toContain('registry offline')
     expect(error).toContain('重试检查')
+  })
+})
+
+describe('plugin stop consent', () => {
+  it('uses the standard checkbox style, visible explanation and accessible association', () => {
+    const html = renderToStaticMarkup(
+      createElement(PluginStopConsent, {
+        t,
+        checked: false,
+        disabled: false,
+        onChange: noop,
+        testId: 'stop-consent'
+      })
+    )
+    expect(html).toContain('class="check"')
+    expect(html).toContain('允许 Hub 在安装前停止此实例')
+    expect(html).toContain('停止的是整个 dsh 实例，不只是此插件')
+    expect(html).toContain('安装完成后需手动启动')
+    expect(html).toContain('请先自行停止')
+    expect(html).toContain('aria-describedby=')
+    expect(html).not.toContain('checked=""')
+    expect(html).not.toContain('plugin-version-prerelease')
   })
 })
 

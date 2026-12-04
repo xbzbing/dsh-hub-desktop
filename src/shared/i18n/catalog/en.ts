@@ -449,7 +449,10 @@ export const EN_MESSAGES = {
   'detail.plugin.versionsOmitted': 'Bounded catalog: {count} more versions omitted.',
   'detail.plugin.catalogStale': 'The installed version changed. Refresh the list and check again.',
   'detail.plugin.stopConsent':
-    'If running, I agree to stop this Hub-managed instance before replacing plugins; I will restart it manually afterward. Externally managed instances must be stopped manually first.',
+    'Allow Hub to stop this instance before installation if it is running',
+  'detail.plugin.stopConsentHint':
+    'This stops the entire dsh instance, not just this plugin. Restart it manually after installation. If the instance was not started by Hub, stop it yourself first.',
+  'detail.plugin.installConfirmHint': 'Review the version and options, then click Install',
   'detail.plugin.operation.preparing': 'Preparing resources and checking identity',
   'detail.plugin.operation.stopping': 'Stopping instance',
   'detail.plugin.operation.removing': 'Removing old version',
