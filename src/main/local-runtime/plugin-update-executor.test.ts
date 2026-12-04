@@ -53,6 +53,67 @@ function writes(run: StatefulRun): string[][] {
 }
 
 describe('plugin update executor through manager', () => {
+  it('运行中官方更新不要求独立离线 operations，也不调用停止适配或写 profile', async () => {
+    const fixture = setup()
+    const acquireProfile = vi.fn(async () => ({
+      mode: 'live' as const,
+      profileDir: '/fixture-profile',
+      accessUrl: 'http://127.0.0.1:12345/',
+      port: 12345,
+      version: '0.1.7-rc.2',
+      assertCurrent: vi.fn(async () => undefined),
+      release: fixture.release
+    }))
+    const executeLive = vi.fn(async () => ({ application: 'applied' as const, hasHostSide: true }))
+    const bundles = fakeBundles({ bundles: [NAME], dependencies: [NAME] })
+    const manager = createPluginManager({
+      ...fixture.options,
+      bundleStore: bundles.store,
+      supportsManagedProbe: async () => false,
+      acquireProfile,
+      executeLive
+    })
+    await expect(manager.upgrade(localInstance(), NAME, '1.2.0')).resolves.toEqual({
+      hasHostSide: true,
+      application: 'applied'
+    })
+    expect(acquireProfile).toHaveBeenCalledOnce()
+    expect(executeLive).toHaveBeenCalledOnce()
+    expect(fixture.lease).not.toHaveBeenCalled()
+    expect(fixture.managed).not.toHaveBeenCalled()
+    expect(writes(fixture.run)).toEqual([])
+    expect(bundles.calls).toEqual([])
+    expect(fixture.release).toHaveBeenCalledOnce()
+    expect(fixture.dispose).toHaveBeenCalledOnce()
+  })
+
+  it('运行中官方接口拒绝后不回退到离线写入或请求停止实例', async () => {
+    const fixture = setup()
+    const executeLive = vi.fn(async () => {
+      throw new Error('live service unavailable')
+    })
+    const manager = createPluginManager({
+      ...fixture.options,
+      acquireProfile: async () => ({
+        mode: 'live',
+        profileDir: '/fixture-profile',
+        accessUrl: 'http://127.0.0.1:12345/',
+        port: 12345,
+        version: '0.1.7-rc.2',
+        assertCurrent: async () => undefined,
+        release: fixture.release
+      }),
+      executeLive
+    })
+    await expect(manager.upgrade(localInstance(), NAME, '1.2.0')).rejects.toThrow(
+      'live service unavailable'
+    )
+    expect(executeLive).toHaveBeenCalledOnce()
+    expect(fixture.lease).not.toHaveBeenCalled()
+    expect(writes(fixture.run)).toEqual([])
+    expect(fixture.release).toHaveBeenCalledOnce()
+  })
+
   it('缓存只准备包体，获得租约之后才写 profile；精确安装与恢复加载顺序', async () => {
     const fixture = setup()
     const bundles = fakeBundles({ bundles: ['before', NAME, 'after'], dependencies: [NAME] })
@@ -419,27 +480,24 @@ describe('plugin update executor through manager', () => {
     expect((await manager.list(instance)).find((item) => item.name === NAME)?.version).toBe('1.1.0')
   })
 
-  it('切换区关闭取消窗口；停止回调与显式停止同意传给租约', async () => {
+  it('离线切换关闭取消窗口，但不授予停止运行实例的许可', async () => {
     const fixture = setup()
     const manager = createPluginManager(fixture.options)
     const instance = localInstance({ id: 'cancel-closed' })
-    fixture.lease.mockImplementation(async (target, allowStop, onStopping) => {
+    fixture.lease.mockImplementation(async (target, allowStop) => {
       expect(target).toEqual(instance)
-      expect(allowStop).toBe(true)
+      expect(allowStop).toBe(false)
       const receipt = (await manager.operations(instance))[0]
       if (!receipt) throw new Error('切换前必须有操作回执')
       expect(receipt.canCancel).toBe(false)
       expect(await manager.cancelOperation(instance, receipt.operationId)).toEqual({
         cancelled: false
       })
-      await onStopping()
-      expect((await manager.operations(instance))[0]?.phase).toBe('stopping')
+      expect((await manager.operations(instance))[0]?.phase).toBe('preparing')
       expect(writes(fixture.run)).toEqual([])
       return fixture.release
     })
-    expect(
-      (await manager.upgrade(instance, NAME, '1.2.0', { allowStopInstance: true })).application
-    ).toBe('restart-required')
+    expect((await manager.upgrade(instance, NAME, '1.2.0')).application).toBe('restart-required')
     expect(fixture.release).toHaveBeenCalledOnce()
   })
 

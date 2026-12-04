@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent, ReactNode } from 'react'
-import type { PluginInstallPlan, PluginRegistryOption } from '@shared/contracts'
+import type {
+  PluginInstallPlan,
+  PluginMutationResult,
+  PluginRegistryOption
+} from '@shared/contracts'
 import type { Translator } from '@shared/i18n'
 import { pluginRegistryFromUrl } from '@shared/settings'
 import { Icon } from '../../lib/icons'
@@ -16,7 +20,6 @@ import { usePluginPlanSecurity } from '../../lib/use-plugin-security-check'
 import { trackPluginInstall } from '../../lib/plugin-install-tracker'
 import { usePluginOperations } from '../../lib/use-plugin-operations'
 import PluginOperationPanel from './PluginOperationPanel'
-import PluginStopConsent from './PluginStopConsent'
 
 const BRIDGE = window.dshHub
 
@@ -26,8 +29,9 @@ export interface InstallConfirmation {
   enable: boolean
   /** 本次解析与安装所用的安装源档位（解析时选定的档位，第二步不再展示下拉）。 */
   registry: PluginRegistryOption
-  /** applied = 已即时生效；restart-required = 需重启实例。 */
-  application: 'applied' | 'restart-required'
+  /** 主进程返回的实际生效结果，不按插件类型推断。 */
+  application: PluginMutationResult['application']
+  refreshWarning?: string
 }
 
 /**
@@ -54,7 +58,6 @@ export default function InstallPluginDialog(props: {
   const npmRegistry = useAppStore((state) => state.settings.npmRegistry)
   const securityEnabled = useAppStore((state) => state.settings.pluginSecurityCheck)
   const toast = useAppStore((state) => state.toast)
-  const instanceRunning = useAppStore((state) => state.statuses[instanceId]?.status === 'running')
 
   const [spec, setSpec] = useState('')
   // 默认安装源跟随应用设置的镜像档位（打开对话框时读取；设置改动后重开生效）。
@@ -72,7 +75,6 @@ export default function InstallPluginDialog(props: {
   /** 安装后启用：缺省按安全检查结论定（普通安装勾选）；取消则只安装，装完落在禁用态。 */
   const [enableAfter, setEnableAfter] = useState(true)
   const [riskAccepted, setRiskAccepted] = useState(false)
-  const [allowStopInstance, setAllowStopInstance] = useState(false)
   const [operationId, setOperationId] = useState<string | null>(null)
   const { operations, error: operationError } = usePluginOperations(instanceId, installing)
   /** 曾因输入变更作废过确认区：footer 提示改为「需重新确定」。 */
@@ -104,7 +106,6 @@ export default function InstallPluginDialog(props: {
       // 输入即作废已确认的计划：确认区、风险勾选与在途取数都不再适用。
       setPlan(null)
       setRiskAccepted(false)
-      setAllowStopInstance(false)
       setReconfirmNeeded(true)
     }
   }
@@ -127,18 +128,22 @@ export default function InstallPluginDialog(props: {
     }
     setPlan(result.value)
     setRiskAccepted(false)
-    setAllowStopInstance(false)
     setReconfirmNeeded(false)
   }
 
   const install = async (): Promise<void> => {
     const bridge = BRIDGE
     const confirmed = plan
-    if (!bridge || confirmed === null || busy || confirmed.compatible === null) return
+    if (
+      !bridge ||
+      confirmed === null ||
+      busy ||
+      (confirmed.kind === 'npm' && confirmed.compatible === null)
+    )
+      return
     // 不兼容：未勾选风险确认时不允许提交（按钮同时禁用，这里再兜一层）。
     if (confirmed.compatible === false && !riskAccepted) return
     if (securityChecking || securityBlockedNow) return
-    if (instanceRunning && !allowStopInstance) return
     const id = crypto.randomUUID()
     setOperationId(id)
     setBusy(true)
@@ -154,7 +159,6 @@ export default function InstallPluginDialog(props: {
         registry,
         securityAcknowledged: securityAck,
         compatibilityAcknowledged: riskAccepted,
-        allowStopInstance,
         operationId: id
       })
     )
@@ -174,7 +178,8 @@ export default function InstallPluginDialog(props: {
     await onInstalled(confirmed, {
       enable: enableAfter,
       registry,
-      application: result.value.application
+      application: result.value.application,
+      refreshWarning: result.value.refreshWarning
     })
     // 已「放到后台」：对话框已收起，收尾不再碰它的状态（否则会关掉用户此刻打开的另一个对话框）。
     if (backgroundedRef.current) return
@@ -218,9 +223,8 @@ export default function InstallPluginDialog(props: {
     securityBlockedNow ||
     (plan === null
       ? spec.trim() === ''
-      : plan.compatible === null ||
-        (plan.compatible === false && !riskAccepted) ||
-        (instanceRunning && !allowStopInstance))
+      : (plan.kind === 'npm' && plan.compatible === null) ||
+        (plan.compatible === false && !riskAccepted))
 
   /** 阻止后返回第一步修改标识或安装源；保留输入，作废已确认的计划。 */
   const backToEdit = (): void => {
@@ -378,13 +382,6 @@ export default function InstallPluginDialog(props: {
               placement="above-start"
             />
           </div>
-          <PluginStopConsent
-            t={t}
-            checked={allowStopInstance}
-            disabled={installing}
-            onChange={setAllowStopInstance}
-            testId="install-confirm-stop-consent"
-          />
           {installError !== null && (
             <p className="meta err-text mt8" data-testid="install-plugin-error">
               {t('detail.plugin.installFailed', { msg: installError })}

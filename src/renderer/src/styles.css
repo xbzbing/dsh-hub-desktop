@@ -1783,6 +1783,10 @@ h3,
   overflow-y: auto;
   padding: 16px 18px;
 }
+.modal-plugin .modal-body {
+  /* 最后一个安装选项滚到末尾时仍位于页脚渐隐区之上。 */
+  padding-bottom: var(--gap-lg);
+}
 .modal-foot {
   --modal-foot-bg: color-mix(in oklch, var(--bg) 45%, var(--surface));
   flex: none;
@@ -2784,17 +2788,6 @@ details.adv[open] {
   align-items: center;
   gap: 8px;
   margin: 12px 0;
-}
-.plugin-stop-consent {
-  margin-top: 12px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: color-mix(in oklch, var(--bg) 45%, var(--surface));
-}
-.plugin-stop-consent-hint {
-  margin: 4px 0 0 23px;
-  line-height: 1.6;
 }
 .plugin-operation {
   align-items: flex-start;

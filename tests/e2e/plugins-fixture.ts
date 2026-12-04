@@ -12,7 +12,12 @@ import { join, dirname, resolve, sep } from 'node:path'
 import { e2eEnv } from './data-dir'
 import { buildLaunchArgs } from './launch-args'
 import { securityReportEnv } from './security-report'
-import { pluginArtifactIntegrity, seedPluginArtifacts } from './plugins-artifacts-fixture'
+import {
+  pluginArtifactBytes,
+  pluginArtifactIntegrity,
+  seedPluginArtifacts
+} from './plugins-artifacts-fixture'
+import { pluginLiveHttpFixture } from './plugin-live-http-fixture'
 import { E2E_TIMEOUT } from './timeouts'
 
 /** 播种实例固定使用的 dsh 版本：`resolveDshEntry` 因此命中隔离目录里的假 bin.js。 */
@@ -52,7 +57,7 @@ export interface PluginFixture {
  * - list --json：读取隔离 profile 已装身份，DSH_E2E_PLUGIN_SECOND=1 时显示第二个 npm 插件；
  * - view ... --json：版本信息（versions 故意乱序且 dist-tag 滞后，用于验证解析不取末位、
  *   也不盲信 dist-tag）；`DSH_E2E_PLUGIN_INCOMPAT=1` 时返回不兼容 peer；
- * - 带 --port 启动本机 HTTP fixture，由真实子进程和退出回执验证停止流程。
+ * - 带 --port 启动本机官方 HTTP RPC fixture，由真实子进程与运行回执验证不停机。
  */
 function fakeBin(dataDir: string): string {
   return `
@@ -63,23 +68,7 @@ const i = args.indexOf('plugin')
 if (i === -1) {
   const portIndex = args.indexOf('--port')
   if (portIndex < 0) process.exit(0)
-  const http = require('http')
-  const server = http.createServer((_request, response) => { response.writeHead(200, { 'content-type': 'text/html' }); response.end('<h1>Isolated fake dsh</h1>') })
-  server.listen(Number(args[portIndex + 1]), '127.0.0.1', () => {
-    fs.appendFileSync(${JSON.stringify(join(dataDir, 'plugin-runtime.jsonl'))}, JSON.stringify({ event: 'running', pid: process.pid }) + String.fromCharCode(10))
-    console.log('dsh web: http://127.0.0.1:' + server.address().port + '/')
-  })
-  let stopping = false
-  const stop = () => {
-    if (stopping) return
-    stopping = true
-    setTimeout(() => server.close(() => {
-      fs.appendFileSync(${JSON.stringify(join(dataDir, 'plugin-runtime.jsonl'))}, JSON.stringify({ event: 'stopped', pid: process.pid }) + String.fromCharCode(10))
-      process.exit(0)
-    }), 1500)
-  }
-  process.on('SIGTERM', stop)
-  process.on('SIGINT', stop)
+   ${pluginLiveHttpFixture(dataDir, FAKE_PLUGIN_MANIFEST)}
 } else {
 const rest = args.slice(i + 1)
 // 跳过 --profile <name>
@@ -107,7 +96,7 @@ if (cmd === 'list') {
       path: ${JSON.stringify(join(dataDir, 'fake-plugin-2'))}
     }
   }
-  for (const name of Object.keys(deps)) {
+   for (const name of Object.keys(deps)) {
     if (installed && !installed[name]) { delete deps[name]; continue }
     const dir = path.join(profileDir, 'node_modules', name)
     try {
@@ -115,8 +104,18 @@ if (cmd === 'list') {
       deps[name].version = manifest.version
       deps[name].path = dir
       deps[name].resolved = 'https://registry.npmjs.org/' + name + '/-/' + name + '-' + manifest.version + '.tgz'
-    } catch {}
-  }
+     } catch {}
+   }
+   for (const name of Object.keys(installed || {})) {
+     if (deps[name] || (name === 'other-plugin' && process.env.DSH_E2E_PLUGIN_SECOND !== '1')) continue
+     const dir = path.join(profileDir, 'node_modules', name)
+     try {
+       const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'))
+       if (manifest.name !== name || !manifest.dsh?.bundle) continue
+       deps[name] = { from: name, version: manifest.version, path: dir,
+         resolved: 'https://registry.npmjs.org/' + name + '/-/' + name + '-' + manifest.version + '.tgz' }
+     } catch {}
+   }
   // 本地 file: 安装的插件：列表里的 version 是安装说明，真实版本在本地清单里。
   if (process.env.DSH_E2E_PLUGIN_LOCAL === '1') {
     deps['local-plugin'] = {
@@ -140,7 +139,7 @@ if (cmd === 'view') {
   const version = at > 0 ? requested.slice(at + 1) : ${JSON.stringify(LATEST_VERSION)}
    const versions = process.env.DSH_E2E_PLUGIN_NO_UPDATE === name
      ? [${JSON.stringify(INSTALLED_VERSION)}]
-     : process.env.DSH_E2E_PLUGIN_VERSION_CATALOG === '1' ? ['1.0.0', '1.1.0', '1.2.0', '1.3.0-rc.1'] : ${JSON.stringify(FAKE_VERSIONS)}
+     : process.env.DSH_E2E_PLUGIN_VERSION_CATALOG === '1' && name !== 'new-plugin' ? ['1.0.0', '1.1.0', '1.2.0', '1.3.0-rc.1'] : ${JSON.stringify(FAKE_VERSIONS)}
   process.stdout.write(JSON.stringify({
     name,
     version,
@@ -223,6 +222,25 @@ export async function seedManagedPluginFixture(dataDir: string, entryDir: string
   )
   await writeFile(join(operationsDir, 'operations.mjs'), fakeManagedOperations(dataDir))
   await seedPluginArtifacts(dataDir)
+  const artifactFile = join(dataDir, 'plugin-artifact-fixture.json')
+  const artifacts = JSON.parse(await readFile(artifactFile, 'utf8')) as {
+    json: Record<string, unknown>
+    bytes: Record<string, string>
+  }
+  for (const base of ['https://registry.npmjs.org', 'https://registry.npmmirror.com']) {
+    const name = 'new-plugin'
+    const version = LATEST_VERSION
+    const tarball = `${base}/${name}/-/${name}-${version}.tgz`
+    artifacts.json[`${base}/${name}/${version}`] = {
+      name,
+      version,
+      engines: { dsh: '>=0.1.7-rc.2' },
+      dsh: { bundle: { patch: './cordis.patch.yml' } },
+      dist: { tarball, integrity: pluginArtifactIntegrity(name, version) }
+    }
+    artifacts.bytes[tarball] = pluginArtifactBytes(name, version).toString('base64')
+  }
+  await writeFile(artifactFile, JSON.stringify(artifacts))
   await writeFile(
     join(dataDir, 'plugin-release-notes.md'),
     '# Fixture release\n\nOffline E2E package information.\n',

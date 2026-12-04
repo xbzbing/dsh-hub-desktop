@@ -1,6 +1,6 @@
 # 0023. 插件版本策略、受控停止切换与未知操作持久隔离
 
-- 状态：已采纳
+- 状态：运行中默认停止实例与固定重启回执部分已被 [0025](./0025-live-plugin-management-without-instance-stop.md) 取代；其它决策保留
 - 日期：2026-12-04
 - 取代：[0013](./0013-plugin-upgrade-remove-then-install.md)，以及 [0005](./0005-plugin-restart-parity-with-dsh.md) 中安装 / 升级 / 卸载仅凭 HMR 推断生效的部分；不改写旧篇历史论证，不改变独立启用 / 禁用入口的既有判定。
 

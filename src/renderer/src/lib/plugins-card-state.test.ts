@@ -335,10 +335,14 @@ describe('pluginApplyNotice（改动后的提示方案）', () => {
     expect(pluginApplyNotice({ running: true, application: 'applied' })).toBe('applied')
   })
 
-  it('运行中 + restart-required（profile 无 HMR）→ 需重启', () => {
+  it('运行中 + 官方 restart-required → 提示重启而不自行停机', () => {
     expect(pluginApplyNotice({ running: true, application: 'restart-required' })).toBe(
       'restart-required'
     )
+  })
+
+  it.each([true, false])('overridden 不误报已生效或通过重启解决，running=%s', (running) => {
+    expect(pluginApplyNotice({ running, application: 'overridden' })).toBe('overridden')
   })
 })
 

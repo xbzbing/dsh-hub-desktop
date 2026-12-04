@@ -114,8 +114,14 @@ export function createPluginOperations(dataRoot?: string) {
             result:
               r.result &&
               typeof r.result.hasHostSide === 'boolean' &&
-              ['applied', 'restart-required'].includes(r.result.application)
-                ? r.result
+              ['applied', 'restart-required', 'overridden'].includes(r.result.application)
+                ? {
+                    hasHostSide: r.result.hasHostSide,
+                    application: r.result.application,
+                    ...(typeof r.result.refreshWarning === 'string'
+                      ? { refreshWarning: redactSecret(redactLine(r.result.refreshWarning)) }
+                      : {})
+                  }
                 : null,
             updatedAt: typeof r.updatedAt === 'string' ? r.updatedAt : new Date().toISOString()
           })

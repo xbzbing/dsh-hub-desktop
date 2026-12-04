@@ -270,7 +270,6 @@ export const PLUGIN_INSTALL_OPTIONS_SCHEMA = z.object({
   /** 用户已查看安全检查结果并确认「仍要安装」；仅对 warn/unavailable 生效。 */
   securityAcknowledged: z.boolean().optional(),
   compatibilityAcknowledged: z.boolean().optional(),
-  allowStopInstance: z.boolean().optional(),
   operationId: z.string().uuid().optional()
 })
 
@@ -291,9 +290,7 @@ export const PLUGIN_UPGRADE_OPTIONS_SCHEMA = z.object({
   registry: PLUGIN_REGISTRY_SCHEMA.optional(),
   securityAcknowledged: z.boolean().optional(),
   compatibilityAcknowledged: z.boolean().optional(),
-  operationId: z.string().uuid().optional(),
-  /** 无法确认热停止时，用户明确同意停止 Hub 托管实例后更新。 */
-  allowStopInstance: z.boolean().optional()
+  operationId: z.string().uuid().optional()
 })
 
 export type PluginUpgradeOptions = z.infer<typeof PLUGIN_UPGRADE_OPTIONS_SCHEMA>
@@ -602,15 +599,16 @@ export interface PluginUpdateCheck {
 /**
  * 插件改动结果。
  *
- * `application` 与 dsh 自身的 ChangeResult.application 同口径（dsh plugin CLI 不返回该字段，
- * 由 hub 按同一规则推断）：
- * - `applied`：已热生效，无需重启（仅 HMR 可用的 profile，如 web）；
- * - `restart-required`：已保存但未激活，需重启 Host（仅 profile 无 HMR 时——
- *   替换/升级已装包同样热生效，dsh-hmr 按磁盘身份换模块代，无「已装包必须重启」特例）。
+ * 运行中操作采用 dsh 官方 ChangeResult.application；离线操作只保存磁盘状态：
+ * - `applied`：官方已确认生效，无需重启；
+ * - `restart-required`：已保存，等待实例下次启动加载；
+ * - `overridden`：被更高优先级配置覆盖，不能声称已生效或要求重启解决。
  */
 export interface PluginMutationResult {
   hasHostSide: boolean
-  application: 'applied' | 'restart-required'
+  application: 'applied' | 'restart-required' | 'overridden'
+  /** 官方操作已完成，但后续只读状态刷新不可用；不表示需要重试写请求。 */
+  refreshWarning?: string
 }
 
 /** 插件启用/禁用结果。 */

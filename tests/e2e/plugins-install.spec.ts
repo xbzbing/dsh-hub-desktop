@@ -1,4 +1,4 @@
-import { rm } from 'node:fs/promises'
+import { rm, writeFile } from 'node:fs/promises'
 import { expect, test } from '@playwright/test'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { e2eDataDir } from './data-dir'
@@ -73,33 +73,55 @@ test('安装两步：确定解析出版本、确认后才下发带 --registry �
   // 插件名在版本行之上：先看清对象再读版本。
   await expect(win.getByTestId('install-confirm-name')).toHaveText('demo-plugin')
   await expect(win.getByTestId('install-plugin-submit')).toContainText(LATEST_VERSION)
-  const stopConsent = win.getByTestId('install-confirm-stop-consent')
-  await expect(stopConsent).not.toBeChecked()
-  await expect(stopConsent).toHaveAccessibleDescription(/停止的是整个 dsh 实例/)
+  await expect(win.getByTestId('install-confirm-stop-consent')).toHaveCount(0)
+  await expect(dialog.locator('.plugin-stop-consent')).toHaveCount(0)
+  const enableAfter = win.getByTestId('install-confirm-enable-after')
+  await expect(enableAfter).toBeChecked()
+  await expect(enableAfter).toHaveAccessibleName('安装后启用')
+  await expect(win.getByTestId('install-plugin-submit')).toBeEnabled()
   await expect(dialog.locator('.modal-foot')).toContainText('确认版本与安装选项后，点击安装')
   await expect(dialog.locator('.modal-foot')).not.toContainText('输入变更后需重新确定')
   const checkboxFonts = await dialog
     .locator('label.check')
     .evaluateAll((labels) => labels.map((label) => getComputedStyle(label).fontSize))
   expect(new Set(checkboxFonts).size).toBe(1)
-  await dialog.locator('.plugin-stop-consent').scrollIntoViewIfNeeded()
-  await stopConsent.focus()
+  await enableAfter.scrollIntoViewIfNeeded()
+  await enableAfter.focus()
   await win.keyboard.press('End')
-  await expect
-    .poll(async () => {
-      const consentBox = await dialog.locator('.plugin-stop-consent-hint').boundingBox()
-      const bodyBox = await dialog.locator('.modal-body').boundingBox()
-      const fade = await dialog
-        .locator('.modal-foot')
-        .evaluate((element) => Number.parseFloat(getComputedStyle(element, '::before').height))
-      return Boolean(
-        consentBox &&
-        bodyBox &&
-        consentBox.y + consentBox.height <= bodyBox.y + bodyBox.height - fade
-      )
+  let optionGeometry: Record<string, unknown> = {}
+  try {
+    await expect
+      .poll(async () => {
+        const optionBox = await enableAfter.locator('..').boundingBox()
+        const bodyBox = await dialog.locator('.modal-body').boundingBox()
+        const fade = await dialog
+          .locator('.modal-foot')
+          .evaluate((element) => Number.parseFloat(getComputedStyle(element, '::before').height))
+        const paddingBottom = await dialog
+          .locator('.modal-body')
+          .evaluate((element) => getComputedStyle(element).paddingBottom)
+        optionGeometry = {
+          optionBottom: optionBox && optionBox.y + optionBox.height,
+          bodyBottom: bodyBox && bodyBox.y + bodyBox.height,
+          fadeHeight: fade,
+          paddingBottom
+        }
+        return Boolean(
+          optionBox &&
+          bodyBox &&
+          optionBox.y + optionBox.height <= bodyBox.y + bodyBox.height - fade
+        )
+      })
+      .toBe(true)
+  } finally {
+    const geometryPath = test.info().outputPath('install-option-fade-geometry.json')
+    await writeFile(geometryPath, JSON.stringify(optionGeometry, null, 2), 'utf8')
+    await test.info().attach('install-option-fade-geometry', {
+      path: geometryPath,
+      contentType: 'application/json'
     })
-    .toBe(true)
-  await dialog.screenshot({ path: test.info().outputPath('install-consent.png') })
+  }
+  await dialog.screenshot({ path: test.info().outputPath('install-options-no-stop-consent.png') })
 
   // 未点安装前不得有任何 add。
   expect((await readMutations(fixture.mutationLog)).length).toBe(before)

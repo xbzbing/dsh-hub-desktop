@@ -15,7 +15,6 @@ import { REGISTRY_CHOICES, registryLabel } from './registry-choices'
 import { usePluginPlanSecurity } from '../../lib/use-plugin-security-check'
 import PluginOperationPanel from './PluginOperationPanel'
 import { usePluginOperations } from '../../lib/use-plugin-operations'
-import PluginStopConsent from './PluginStopConsent'
 
 const BRIDGE = window.dshHub
 
@@ -49,7 +48,6 @@ export default function UpgradeConfirmDialog(props: {
     registry: PluginRegistryOption,
     securityAcknowledged: boolean,
     compatibilityAcknowledged: boolean,
-    allowStopInstance: boolean,
     operationId: string
   ) => Promise<UpgradeOutcome>
 }): ReactNode {
@@ -57,7 +55,6 @@ export default function UpgradeConfirmDialog(props: {
   const closeLabel = useAppStore((state) => state.t('common.close'))
   const npmRegistry = useAppStore((state) => state.settings.npmRegistry)
   const securityEnabled = useAppStore((state) => state.settings.pluginSecurityCheck)
-  const instanceRunning = useAppStore((state) => state.statuses[instanceId]?.status === 'running')
 
   // 默认安装源跟随应用设置的镜像档位：与 check 的默认源同口径（主进程同一设置推导）。
   const [registry, setRegistry] = useState<PluginRegistryOption>(
@@ -69,7 +66,6 @@ export default function UpgradeConfirmDialog(props: {
   const [resolveError, setResolveError] = useState<string | null>(null)
   const [upgradeError, setUpgradeError] = useState<string | null>(null)
   const [riskAccepted, setRiskAccepted] = useState(false)
-  const [allowStopInstance, setAllowStopInstance] = useState(false)
   const [operationId, setOperationId] = useState<string | null>(null)
   const { operations, error: operationError } = usePluginOperations(instanceId, upgrading)
   /** 安装源小节默认展开；展开安全检查后收起，把纵向空间让给它。 */
@@ -91,7 +87,6 @@ export default function UpgradeConfirmDialog(props: {
     setResolveError(null)
     setPlan(null)
     setRiskAccepted(false)
-    setAllowStopInstance(false)
     void bridge.plugin
       .resolveInstall(instanceId, `${name}@${version}`, { registry })
       .then((result) => {
@@ -126,12 +121,11 @@ export default function UpgradeConfirmDialog(props: {
     // 不兼容：未勾选风险确认时不允许提交（按钮同时禁用，这里再兜一层）。
     if (plan.compatible === false && !riskAccepted) return
     if (securityChecking || securityBlockedNow) return
-    if (instanceRunning && !allowStopInstance) return
     const id = crypto.randomUUID()
     setOperationId(id)
     setUpgrading(true)
     setUpgradeError(null)
-    const result = await onConfirm(registry, securityAck, riskAccepted, allowStopInstance, id)
+    const result = await onConfirm(registry, securityAck, riskAccepted, id)
     // 已「放到后台」：本确认框只对当前插件生效这一次，收起即失效，收尾不再执行。
     // 否则这里的 onClose() 作用的是用户此刻打开的另一个插件的确认框 —— 上一次
     // 后台升级每完成一次就关掉一个新打开的确认框，表现为「点谁的升级都被放到后台」。
@@ -164,7 +158,6 @@ export default function UpgradeConfirmDialog(props: {
     securityBlockedNow ||
     plan === null ||
     plan.compatible === null ||
-    (instanceRunning && !allowStopInstance) ||
     (plan.compatible === false && !riskAccepted)
 
   return (
@@ -291,13 +284,6 @@ export default function UpgradeConfirmDialog(props: {
             }
           />
           <p className="meta mt8">{t('detail.plugin.upgradeKeepState')}</p>
-          <PluginStopConsent
-            t={t}
-            checked={allowStopInstance}
-            disabled={upgrading}
-            onChange={setAllowStopInstance}
-            testId="upgrade-confirm-stop-consent"
-          />
           {upgradeError !== null && (
             <p className="meta err-text mt8" data-testid="upgrade-confirm-error">
               {t('detail.plugin.upgradeFailedInline', { msg: upgradeError })}
