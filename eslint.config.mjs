@@ -12,6 +12,7 @@ export default tseslint.config(
       'node_modules',
       'coverage',
       'hub-data',
+      'docs/local/**',
       'build/npm-runtime',
       'build/pnpm-runtime'
     ]
