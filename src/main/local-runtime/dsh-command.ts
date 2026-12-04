@@ -1,5 +1,5 @@
 /**
- * dsh 命令行形态判定：这一行命令是不是一次 **dsh web profile 启动**。
+ * dsh 命令行形态判定：定位真实入口与选定的 profile。
  *
  * 只回答「命令行长什么样」，不碰进程表、不碰端口 —— 进程表与端口的判定在
  * `dsh-processes.ts` 与 `listening-ports.ts`。全部是纯函数，便于穷举测试。
@@ -24,21 +24,42 @@
  */
 function isDshEntryToken(token: string): boolean {
   const normalized = token.replace(/\\/g, '/')
-  if (normalized.endsWith('@deepseek-ai/dsh/lib/bin.js')) return true
-  return normalized.endsWith('/dsh') || normalized.endsWith('/dsh.js')
+  if (normalized.endsWith('/@deepseek-ai/dsh/lib/bin.js')) return true
+  return (
+    normalized === 'dsh' ||
+    normalized === 'dsh.js' ||
+    normalized.endsWith('/dsh') ||
+    normalized.endsWith('/dsh.js')
+  )
 }
 
-/**
- * 裸名 token(`dsh` / `dsh.js`,无路径分隔符)是否可作 dsh 入口。
- *
- * 只有紧跟在 node 可执行文件之后才算:`node dsh --profile web` 是入口,
- * 而 `npm run dsh -- --profile web` 里的 `dsh` 是脚本名,不是入口。
- */
-function isBareDshToken(token: string, previous: string | undefined): boolean {
-  if (token !== 'dsh' && token !== 'dsh.js') return false
-  if (previous === undefined) return false
-  const base = previous.replace(/\\/g, '/').split('/').pop() ?? ''
-  return base === 'node' || base === 'node.exe'
+function executableName(token: string): string {
+  return (token.replace(/\\/g, '/').split('/').pop() ?? '').toLowerCase()
+}
+
+const NODE_MODE_EXECUTABLE_NAMES = new Set([
+  'node',
+  'node.exe',
+  'electron',
+  'electron.exe',
+  'electron helper',
+  'dsh hub',
+  'dsh hub.exe',
+  'dsh hub helper'
+])
+
+/** 只识别 Node、Electron 与本产品的纯 Node carrier；不从命令行推断运行环境。 */
+function nodeModeExecutableEnd(tokens: string[]): number | null {
+  let executable = ''
+  let matched: number | null = null
+  for (let end = 0; end < tokens.length; end += 1) {
+    const token = tokens[end] ?? ''
+    if (token.startsWith('-') || (end > 0 && /^(?:\/|[A-Za-z]:[\\/])/.test(token))) break
+    executable += `${end === 0 ? '' : ' '}${token}`
+    if (NODE_MODE_EXECUTABLE_NAMES.has(executableName(executable))) matched = end
+    if (/\.(?:[cm]?js|exe)$/i.test(executable)) break
+  }
+  return matched
 }
 
 /**
@@ -48,8 +69,24 @@ function isBareDshToken(token: string, previous: string | undefined): boolean {
  * 不能因此把真的 dsh 进程排除掉。
  */
 function isShellWrapper(tokens: string[]): boolean {
-  const first = tokens[0]?.replace(/\\/g, '/').split('/').pop() ?? ''
-  if (['bash', 'sh', 'zsh', 'fish', 'ps', 'grep', 'pgrep', 'rg'].includes(first)) return true
+  const first = executableName(tokens[0] ?? '')
+  if (
+    [
+      'bash',
+      'sh',
+      'zsh',
+      'fish',
+      'ps',
+      'grep',
+      'pgrep',
+      'rg',
+      'cmd.exe',
+      'powershell.exe',
+      'pwsh',
+      'pwsh.exe'
+    ].includes(first)
+  )
+    return true
   // 绝对路径形态的包装器(/usr/bin/pgrep -f …/dsh web):命令词出现在中间位置。
   // 只看 dsh 入口之前的那一段:入口之后的 token 是 dsh 自己的参数,
   // `--patch /home/u/grep` 这类取值不能把整个进程误判成 grep 包装行。
@@ -62,7 +99,7 @@ function isShellWrapper(tokens: string[]): boolean {
 }
 
 /**
- * 从 dsh 入口之后的参数里判定这是不是一次 **web profile 启动**。
+ * 从真实 dsh 入口之后提取 profile；显式选择优先于旧的位置参数。
  *
  * 形态:
  * - `dsh web …` —— 旧形态,web 是位置参数;
@@ -70,39 +107,89 @@ function isShellWrapper(tokens: string[]): boolean {
  * - `dsh plugin --profile web …` —— 插件管理命令,不提供工作区,必须排除
  *   (Hub 自己执行插件命令也走这个形态)。
  */
-function isWebProfileArgs(args: string[]): boolean {
-  if (args[0] === 'plugin') return false
-  if (args[0] === 'web') return true
+function profileOfArgs(args: string[]): string | null {
+  if (args[0] === 'plugin') return null
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i] ?? ''
-    if (arg === '--profile') return (args[i + 1] ?? '').toLowerCase() === 'web'
-    if (arg.startsWith('--profile=')) return arg.slice('--profile='.length).toLowerCase() === 'web'
+    if (arg === '--profile') {
+      const value = args[i + 1] ?? ''
+      return value !== '' && !value.startsWith('-') ? value : null
+    }
+    if (arg.startsWith('--profile=')) return arg.slice('--profile='.length) || null
   }
-  return false
+  const legacy = args[0]
+  return legacy !== undefined && !legacy.startsWith('-') ? legacy : null
 }
 
-/**
- * 定位命令行里的 dsh web 调用:返回 dsh 入口之后的参数。
- * 不是 dsh web 调用(不是 dsh 入口 / 非 web profile / 插件管理命令)返回 null。
- */
-export function findDshWebArgs(command: string): string[] | null {
-  const tokens = command.split(/\s+/).filter((token) => token !== '')
-  if (isShellWrapper(tokens)) return null
-  let entryIndex = -1
-  for (let i = 0; i < tokens.length; i += 1) {
-    const token = tokens[i] ?? ''
-    if (isDshEntryToken(token)) {
-      entryIndex = i
-      break
-    }
-    if (isBareDshToken(token, i > 0 ? tokens[i - 1] : undefined)) {
-      entryIndex = i
-      break
-    }
+/** ps 的命令字符串可能不为路径内空格加引号；只合并当前入口路径的片段。 */
+function argsAfterDshEntry(tokens: string[], start: number): string[] | null {
+  let entry = tokens[start] ?? ''
+  if (isDshEntryToken(entry)) return tokens.slice(start + 1)
+  if (!/^(?:\/|[A-Za-z]:[\\/])/.test(entry)) return null
+  for (let end = start + 1; end < tokens.length; end += 1) {
+    const next = tokens[end] ?? ''
+    if (
+      /\.(?:[cm]?js|exe)$/i.test(entry) ||
+      next.startsWith('-') ||
+      /^(?:\/|[A-Za-z]:[\\/])/.test(next)
+    )
+      return null
+    entry += ` ${next}`
+    if (isDshEntryToken(entry)) return tokens.slice(end + 1)
   }
-  if (entryIndex < 0) return null
-  const args = tokens.slice(entryIndex + 1)
-  return isWebProfileArgs(args) ? args : null
+  return null
+}
+
+/** 只把可执行文件或 Node 的入口脚本当 dsh，不匹配其它程序的命令参数。 */
+function findDshArgs(command: string): string[] | null {
+  const tokens = (command.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) ?? []).map((token) =>
+    token.replace(
+      /"([^"]*)"|'([^']*)'/g,
+      (_match, quoted: string | undefined, single: string | undefined) => quoted ?? single ?? ''
+    )
+  )
+  if (isShellWrapper(tokens)) return null
+  const carrierEnd = nodeModeExecutableEnd(tokens)
+  if (carrierEnd === null) return argsAfterDshEntry(tokens, 0)
+  for (let i = carrierEnd + 1; i < tokens.length; i += 1) {
+    const token = tokens[i] ?? ''
+    if (
+      /^-(?:e|p)/.test(token) ||
+      ['--eval', '--print'].includes(token) ||
+      /^(?:--eval|--print)=/.test(token)
+    )
+      return null
+    if (
+      [
+        '-r',
+        '--require',
+        '--import',
+        '--loader',
+        '--experimental-loader',
+        '-C',
+        '--conditions'
+      ].includes(token)
+    ) {
+      i += 1
+      continue
+    }
+    if (token === '--') return argsAfterDshEntry(tokens, i + 1)
+    if (token.startsWith('-')) continue
+    return argsAfterDshEntry(tokens, i)
+  }
+  return null
+}
+
+/** 命令行的 profile 选择只提供可能占用证据，不证明实际 DSH_HOME。 */
+export function dshProfileOf(command: string): string | null {
+  const args = findDshArgs(command)
+  return args === null ? null : profileOfArgs(args)
+}
+
+/** 定位 dsh web 调用；非 web profile、包装行或插件管理命令返回 null。 */
+export function findDshWebArgs(command: string): string[] | null {
+  const args = findDshArgs(command)
+  return args !== null && profileOfArgs(args)?.toLowerCase() === 'web' ? args : null
 }
 
 /** 取 `--patch <v>` / `--patch=<v>` 的值;没有返回 null */

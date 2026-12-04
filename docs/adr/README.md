@@ -32,5 +32,6 @@
 | [0020](./0020-github-actions-release.md) | 发布主路径迁到 GitHub Actions（Windows runner，Draft 停点） | 已采纳 |
 | [0021](./0021-local-instance-auto-restart.md) | 本机实例意外退出按退避自动重启（按实例开关） | 已采纳 |
 | [0022](./0022-vite8-react19-upgrade.md) | Vite 8 / React 19 升级与版本线调整（TS 7 暂缓） | 已采纳 |
-| [0023](./0023-plugin-update-lifecycle.md) | 插件版本策略、受控停止切换与未知操作持久隔离 | 已采纳 |
+| [0023](./0023-plugin-update-lifecycle.md) | 插件版本策略、受控停止切换与未知操作持久隔离 | 默认停机与固定重启回执被 0025 取代 |
 | [0024](./0024-e2e-timeout-budgets.md) | E2E 超时预算统一为活性上限（180s/15s），重试保持关闭 | 已采纳 |
+| [0025](./0025-live-plugin-management-without-instance-stop.md) | 运行中插件操作使用官方生命周期，不强制停止实例 | 已采纳 |

@@ -4,6 +4,7 @@ import type {
   PluginAutoDisabled,
   PluginInfo,
   PluginInstallPlan,
+  PluginMutationResult,
   PluginRegistryOption,
   PluginVersionCatalog,
   PluginVersionLock,
@@ -61,12 +62,12 @@ interface UpgradeTarget {
   registry: PluginRegistryOption
 }
 
-/** 重启提醒目标（改动含 host 半后弹出）。 */
+/** 主进程返回 restart-required 时的重启提醒目标。 */
 interface RestartPrompt {
   name: string
 }
 
-/** 实例详情的插件管理卡：列表 + 手风琴详情 + 检查升级/卸载/安装 + host 半重启提醒。 */
+/** 实例详情的插件管理卡：列表、检查、安装与官方回执对应的生效提醒。 */
 export default function PluginsCard(props: { t: Translator; instanceId: string }): ReactNode {
   const { t, instanceId } = props
   const toast = useAppStore((state) => state.toast)
@@ -483,15 +484,24 @@ export default function PluginsCard(props: { t: Translator; instanceId: string }
   }
 
   /**
-   * 改动后的提示：按 dsh 的生效语义（主进程算出的 application）与实例运行状态决定——
+   * 改动后的提示：按 dsh 官方回执与实例运行状态决定——
    * 未运行 → 已保存，下次启动生效；applied → 已即时生效；restart-required → 提示重启。
-   * 「是否需要重启」只看该 profile 是否可用 HMR，与插件有没有 host 半、是否替换已装包无关。
    */
-  const afterMutation = (name: string, application: 'applied' | 'restart-required'): void => {
+  const afterMutation = (
+    name: string,
+    application: PluginMutationResult['application'],
+    refreshWarning?: string
+  ): void => {
     const notice = pluginApplyNotice({
       running: useAppStore.getState().statuses[instanceId]?.status === 'running',
       application
     })
+    if (refreshWarning) {
+      logActivity(refreshWarning)
+      toast('warn', t('detail.plugin.mutationDone'), refreshWarning)
+      if (notice === 'restart-required') setRestartPrompt({ name })
+      return
+    }
     if (notice === 'restart-required') {
       logActivity(t('detail.plugin.log.restartHint', { name }))
       setRestartPrompt({ name })
@@ -500,6 +510,11 @@ export default function PluginsCard(props: { t: Translator; instanceId: string }
     if (notice === 'saved') {
       logActivity(t('detail.plugin.log.savedHint', { name }))
       toast('ok', t('detail.plugin.mutationDone'), t('detail.plugin.savedHint', { name }))
+      return
+    }
+    if (notice === 'overridden') {
+      logActivity(t('detail.plugin.overriddenHint', { name }))
+      toast('warn', t('detail.plugin.mutationDone'), t('detail.plugin.overriddenHint', { name }))
       return
     }
     logActivity(t('detail.plugin.log.appliedHint', { name }))
@@ -517,7 +532,6 @@ export default function PluginsCard(props: { t: Translator; instanceId: string }
     registry: PluginRegistryOption,
     securityAcknowledged: boolean,
     compatibilityAcknowledged: boolean,
-    allowStopInstance: boolean,
     operationId: string
   ): Promise<UpgradeOutcome> => {
     if (!BRIDGE) return { ok: false }
@@ -536,7 +550,6 @@ export default function PluginsCard(props: { t: Translator; instanceId: string }
         registry,
         securityAcknowledged,
         compatibilityAcknowledged,
-        allowStopInstance,
         operationId
       })
     )
@@ -554,7 +567,7 @@ export default function PluginsCard(props: { t: Translator; instanceId: string }
       return next
     })
     await load({ keepChecks: true })
-    afterMutation(name, result.value.application)
+    afterMutation(name, result.value.application, result.value.refreshWarning)
     return { ok: true }
   }
 
@@ -611,7 +624,7 @@ export default function PluginsCard(props: { t: Translator; instanceId: string }
     policyOverrides.current.delete(name)
     policyRevision.current.set(name, (policyRevision.current.get(name) ?? 0) + 1)
     await load({ keepChecks: true })
-    afterMutation(name, result.value.application)
+    afterMutation(name, result.value.application, result.value.refreshWarning)
   }
 
   /** 安装开始：信息栏留痕（安装由对话框执行，失败错误就地显示在对话框内）。 */
@@ -626,7 +639,11 @@ export default function PluginsCard(props: { t: Translator; instanceId: string }
   ): Promise<void> => {
     logActivity(t('detail.plugin.log.installed', { spec: plan.installSpec }))
     await load({ keepChecks: true })
-    afterMutation(plan.packageName ?? plan.installSpec, confirmation.application)
+    afterMutation(
+      plan.packageName ?? plan.installSpec,
+      confirmation.application,
+      confirmation.refreshWarning
+    )
   }
 
   /** 安装失败：信息栏留痕（错误同时就地显示在对话框内）。 */
@@ -841,20 +858,13 @@ export default function PluginsCard(props: { t: Translator; instanceId: string }
           version={upgradeTarget.version}
           initialRegistry={upgradeTarget.registry}
           onClose={() => setUpgradeTarget(null)}
-          onConfirm={(
-            registry,
-            securityAcknowledged,
-            compatibilityAcknowledged,
-            allowStopInstance,
-            operationId
-          ) =>
+          onConfirm={(registry, securityAcknowledged, compatibilityAcknowledged, operationId) =>
             performUpgrade(
               upgradeTarget.name,
               upgradeTarget.version,
               registry,
               securityAcknowledged,
               compatibilityAcknowledged,
-              allowStopInstance,
               operationId
             )
           }

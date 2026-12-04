@@ -338,8 +338,9 @@ export const ZH_MESSAGES = {
   'detail.connection': '连接方式',
   'detail.instanceManagement': '实例管理',
   'detail.autoStartLabel': '应用启动时自动拉起',
-  'detail.autoRestartLabel': '进程意外退出时自动重启',
-  'detail.autoRestartHint': '按 1s、2s、4s… 退避（上限 30s）；手动停止会取消待执行的重启。',
+  'detail.autoRestartLabel': '意外退出时重启',
+  'detail.autoRestartHint':
+    '进程意外退出后自动重启，按 1s、2s、4s… 退避（上限 30s）；手动停止会取消待执行的重启。',
   'detail.instanceSettingsSaveFailed': '保存实例设置失败',
   'detail.loopback': '本机回环',
   'detail.tunnelEncrypted': '加密隧道',
@@ -430,10 +431,8 @@ export const ZH_MESSAGES = {
   'detail.plugin.prereleaseHidden': '另有预发布版本，开启上方选项可查看。',
   'detail.plugin.versionsOmitted': '目录有界展示，另省略 {count} 个版本。',
   'detail.plugin.catalogStale': '已装版本已变化，请刷新列表后重新检查。',
-  'detail.plugin.stopConsent': '允许 Hub 在安装前停止此实例（如果正在运行）',
-  'detail.plugin.stopConsentHint':
-    '停止的是整个 dsh 实例，不只是此插件。安装完成后需手动启动；若实例不是由 Hub 启动，请先自行停止。',
   'detail.plugin.installConfirmHint': '确认版本与安装选项后，点击安装',
+  'detail.plugin.overriddenHint': '「{name}」的配置被更高优先级设置覆盖，当前未生效。',
   'detail.plugin.operation.preparing': '准备资源与核验',
   'detail.plugin.operation.stopping': '停止实例',
   'detail.plugin.operation.removing': '移除旧版本',
@@ -483,7 +482,7 @@ export const ZH_MESSAGES = {
   'detail.plugin.removeConfirmBody': '确认卸载「{name}」？卸载后该实例将不再加载此插件。',
   'detail.plugin.restartTitle': '需要重启实例',
   'detail.plugin.restartBody':
-    '「{name}」的改动需要重启实例后才能生效（该实例未启用热更新，运行中的实例无法加载插件改动）。是否立即重启？',
+    '「{name}」的改动已保存，但当前实例尚未应用，需要重启后才能生效。是否立即重启？',
   'detail.plugin.restartNow': '立即重启',
   'detail.plugin.restartLater': '稍后手动',
   /** 实例未运行：改动已保存，下次启动自然生效。 */
@@ -953,6 +952,21 @@ export const ZH_MESSAGES = {
   'main.plugin.phase.stopping': '正在停止 Hub 托管实例',
   'main.plugin.phase.removing': '移除旧版本，保留原启用态和恢复来源',
   'main.plugin.phase.installing': '安装已确认的精确版本；缺失的依赖和构建仍可能耗时',
+  'main.plugin.phase.liveInstalling': '由运行中的 dsh 安装插件，不停止实例',
+  'main.plugin.phase.liveUpdating': '由运行中的 dsh 更新目标插件，不停止实例',
+  'main.plugin.phase.liveApplying': '由 dsh 保存并应用插件启用选择',
+  'main.plugin.live.resultUnknown':
+    '运行中插件操作的结果待确认；不会自动重试或停止实例，请先核对 dsh 插件状态',
+  'main.plugin.live.failed': 'dsh 插件操作未完成：{reason}',
+  'main.plugin.live.unavailable':
+    '运行中的 dsh 插件管理接口不可用、授权失败或响应格式不受支持；Hub 不会停止实例或改用离线写入，请在 dsh 插件页操作或核对 dsh 版本',
+  'main.plugin.live.refreshFailed':
+    'dsh 的操作完成回执已收到，但状态刷新失败。请刷新插件列表，不要重复安装或升级。',
+  'main.plugin.live.selectionUnconfirmed':
+    'dsh 已完成包操作，但无法刷新状态，因此未继续修改启用选择。请刷新插件列表后核对启用状态，不要重复安装。',
+  'main.plugin.live.pendingBuilds': '以下安装脚本需要在 dsh 插件管理中明确批准：{names}',
+  'main.plugin.live.restored': '；dsh 已完成原版本的恢复操作',
+  'main.plugin.live.restoreFailed': '；dsh 恢复原版本失败，实际插件状态需人工核对',
   'main.plugin.phase.validating': '核对实际包名、版本、bundle 和兼容性',
   'main.plugin.phase.enableNextStart': '保存启用选择，下次启动加载新版本',
   'main.plugin.phase.keepDisabled': '保持禁用，不启动插件',

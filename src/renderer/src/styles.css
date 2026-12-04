@@ -501,6 +501,17 @@ h3,
   padding-bottom: 0;
   margin-bottom: 0;
 }
+.instance-restart-setting {
+  gap: 4px;
+}
+.instance-restart-setting > label {
+  line-height: 1;
+}
+.instance-restart-setting .info-tip-btn {
+  width: 18px;
+  height: 19px;
+  padding: 0;
+}
 /* 可折叠小节：标题行整体是按钮，箭头靠右；折叠后标题与状态徽标仍可见。 */
 .section-head {
   padding-bottom: 10px;
@@ -1772,6 +1783,10 @@ h3,
   overflow-y: auto;
   padding: 16px 18px;
 }
+.modal-plugin .modal-body {
+  /* 最后一个安装选项滚到末尾时仍位于页脚渐隐区之上。 */
+  padding-bottom: var(--gap-lg);
+}
 .modal-foot {
   --modal-foot-bg: color-mix(in oklch, var(--bg) 45%, var(--surface));
   flex: none;
@@ -2513,7 +2528,14 @@ details.adv[open] {
 }
 .plugin-row {
   border-top: 1px solid var(--border);
-  padding: 8px 0;
+  margin: 0 -8px;
+  padding: 8px;
+  border-radius: 8px;
+  transition: background-color 0.12s ease;
+}
+.plugin-row:hover,
+.plugin-row:has(:focus-visible) {
+  background: var(--info-soft);
 }
 .plugin-row:first-child {
   border-top: none;
@@ -2767,17 +2789,6 @@ details.adv[open] {
   gap: 8px;
   margin: 12px 0;
 }
-.plugin-stop-consent {
-  margin-top: 12px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: color-mix(in oklch, var(--bg) 45%, var(--surface));
-}
-.plugin-stop-consent-hint {
-  margin: 4px 0 0 23px;
-  line-height: 1.6;
-}
 .plugin-operation {
   align-items: flex-start;
   justify-content: space-between;
@@ -2832,13 +2843,15 @@ details.adv[open] {
     white-space: normal;
     max-width: 100%;
   }
-  /* 窄窗操作靠左排列：前部状态与版本入口的气泡改向右展开。 */
-  .plugin-actions .info-tip:has(.plugin-update-status, .plugin-version-btn) .info-tip-bubble {
+  /* 窄窗操作靠左排列：状态、版本与锁定入口的气泡改向右展开。 */
+  .plugin-actions
+    .info-tip:has(.plugin-update-status, .plugin-version-btn, .plugin-version-lock-btn)
+    .info-tip-bubble {
     left: 0;
     right: auto;
   }
   .plugin-actions
-    .info-tip:has(.plugin-update-status, .plugin-version-btn)
+    .info-tip:has(.plugin-update-status, .plugin-version-btn, .plugin-version-lock-btn)
     .info-tip-bubble::before {
     left: 10px;
     right: auto;

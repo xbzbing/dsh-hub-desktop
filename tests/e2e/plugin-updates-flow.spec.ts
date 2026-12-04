@@ -60,7 +60,7 @@ async function viewsFor(name: string): Promise<number> {
     .filter((call) => call.args[0] === name || call.args[0]?.startsWith(`${name}@`)).length
 }
 
-async function selectVersion(version: string, running = false): Promise<void> {
+async function selectVersion(version: string): Promise<void> {
   await win.getByTestId('plugin-check-demo-plugin').click()
   await expect(win.getByTestId('plugin-upgrade-demo-plugin')).toBeVisible({
     timeout: E2E_TIMEOUT.operation
@@ -72,11 +72,84 @@ async function selectVersion(version: string, running = false): Promise<void> {
   await win.getByTestId('plugin-version-continue').click()
   await expect(win.getByTestId('upgrade-confirm-dialog')).toBeVisible()
   await expect(win.getByTestId('install-confirm-version')).toContainText(version)
-  if (!running)
-    await expect(win.getByTestId('upgrade-confirm-submit')).toBeEnabled({
-      timeout: E2E_TIMEOUT.operation
-    })
+  await expect(win.getByTestId('upgrade-confirm-stop-consent')).toHaveCount(0)
+  await expect(win.getByTestId('upgrade-confirm-submit')).toBeEnabled({
+    timeout: E2E_TIMEOUT.operation
+  })
 }
+
+test('plugin rows highlight only the hovered or keyboard-operated row without shifting controls', async () => {
+  const row = win.getByTestId('plugin-row-demo-plugin')
+  const otherRow = win.getByTestId('plugin-row-other-plugin')
+  const expand = win.getByTestId('plugin-expand-demo-plugin')
+  const toggle = win.getByTestId('plugin-toggle-demo-plugin')
+  const lock = win.getByTestId('plugin-version-lock-demo-plugin')
+  const search = win.getByTestId('plugins-filter-input')
+  const lockGeometry = () =>
+    lock.evaluate((element) => {
+      const list = element.closest('.plugin-list')
+      if (!list) throw new Error('Plugin list is required for layout verification')
+      const button = element.getBoundingClientRect()
+      const parent = list.getBoundingClientRect()
+      return {
+        width: button.width,
+        height: button.height,
+        x: button.x - parent.x,
+        y: button.y - parent.y
+      }
+    })
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-checked', 'false')
+  await expect(row).toHaveClass(/plugin-row--disabled/)
+  const mutations = await readMutations(fixture.mutationLog)
+  for (const theme of ['light', 'dark'] as const) {
+    await win.emulateMedia({ colorScheme: theme })
+    const highlight = theme === 'light' ? 'rgb(237, 246, 255)' : 'rgb(23, 58, 93)'
+    for (const width of [760, 1100]) {
+      await win.setViewportSize({ width, height: 900 })
+      await search.focus()
+      await search.hover()
+      await expect(row).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+      const baseline = await lockGeometry()
+      for (const trigger of [expand, toggle, lock, win.getByTestId('plugin-remove-demo-plugin')]) {
+        await trigger.hover()
+        await expect(row).toHaveCSS('background-color', highlight)
+        await expect(otherRow).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+        expect(await lockGeometry()).toEqual(baseline)
+      }
+      await expect(lock.locator('..').getByRole('tooltip')).toHaveCSS('opacity', '0')
+      await win.getByTestId('plugin-toggle-other-plugin').hover()
+      await expect(row).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+      await expect(otherRow).toHaveCSS('background-color', highlight)
+      await search.hover()
+      await expand.focus()
+      await win.keyboard.press('Tab')
+      await expect(toggle).toBeFocused()
+      await expect(row).toHaveCSS('background-color', highlight)
+      await expect(otherRow).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+      await lock.hover()
+      const lockTip = lock.locator('..').getByRole('tooltip')
+      await expect(lockTip).toHaveCSS('opacity', '1')
+      const tipBox = await lockTip.boundingBox()
+      expect(tipBox).not.toBeNull()
+      expect(tipBox!.x).toBeGreaterThanOrEqual(0)
+      expect(tipBox!.x + tipBox!.width).toBeLessThanOrEqual(width)
+      expect(tipBox!.y).toBeGreaterThanOrEqual(0)
+      await win.getByTestId('plugins-card').screenshot({
+        path: test.info().outputPath(`row-hover-${theme}-${width}.png`)
+      })
+      await search.focus()
+      await search.hover()
+      await expect(row).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+    }
+  }
+  await expand.click()
+  await expect(expand).toHaveAttribute('aria-expanded', 'true')
+  await row.hover({ position: { x: 12, y: (await row.boundingBox())!.height - 8 } })
+  await expect(row).toHaveCSS('background-color', 'rgb(23, 58, 93)')
+  expect(await readMutations(fixture.mutationLog)).toEqual(mutations)
+  await expect(toggle).toHaveAttribute('aria-checked', 'false')
+})
 
 test('compact update actions, lock and quiet status work with hover and keyboard in both themes', async () => {
   const testInfo = test.info()
@@ -267,16 +340,11 @@ test('selecting a non-latest version installs it exactly and keeps disabled stat
     'false'
   )
   await selectVersion('1.1.0')
-  const consent = win.getByTestId('upgrade-confirm-stop-consent')
-  await expect(consent).not.toBeChecked()
-  await expect(win.getByTestId('upgrade-confirm-dialog')).toContainText('停止的是整个 dsh 实例')
-  await expect(consent).toHaveAccessibleDescription(/安装完成后需手动启动/)
-  await win
-    .getByTestId('upgrade-confirm-dialog')
-    .locator('.plugin-stop-consent')
-    .scrollIntoViewIfNeeded()
+  await expect(
+    win.getByTestId('upgrade-confirm-dialog').locator('.plugin-stop-consent')
+  ).toHaveCount(0)
   await win.getByTestId('upgrade-confirm-dialog').screenshot({
-    path: test.info().outputPath('upgrade-consent.png')
+    path: test.info().outputPath('upgrade-no-stop-consent.png')
   })
   await win.getByTestId('upgrade-confirm-submit').click()
   const panel = win.getByTestId('upgrade-confirm-dialog').getByTestId('plugin-operation-panel')
@@ -390,7 +458,7 @@ test('failed installation rolls back the original version without enabling a dis
   expect(profile.dsh.profile.bundles).not.toContain('demo-plugin')
 })
 
-test('running managed instance requires explicit stop consent and reports the real stopping phase', async () => {
+async function startFixtureRuntime(): Promise<{ pid: number; port: number }> {
   const beforeStart = await win.evaluate((id) => window.dshHub.instances.get(id), instanceId)
   expect(beforeStart.ok).toBe(true)
   if (!beforeStart.ok || beforeStart.value?.transport !== 'local')
@@ -403,7 +471,13 @@ test('running managed instance requires explicit stop consent and reports the re
         status: string
         runtimeSource: string | undefined
         command: string | undefined
+        detail: string | undefined
       }>((resolve, reject) => {
+        const target = window as unknown as { __hubStatuses: string[] }
+        target.__hubStatuses = []
+        window.dshHub.onInstanceStatus((event) => {
+          if (event.id === id) target.__hubStatuses.push(event.status)
+        })
         const timer = setTimeout(() => {
           unsubscribe()
           reject(new Error('Fixture runtime did not become ready'))
@@ -415,7 +489,8 @@ test('running managed instance requires explicit stop consent and reports the re
           resolve({
             status: event.status,
             runtimeSource: event.runtimeSource,
-            command: event.command
+            command: event.command,
+            detail: event.detail
           })
         })
         void window.dshHub.runtime.start(id).then((result) => {
@@ -428,7 +503,7 @@ test('running managed instance requires explicit stop consent and reports the re
       }),
     instanceId
   )
-  expect(started.status).toBe('running')
+  expect(started.status, started.detail).toBe('running')
   expect(started.runtimeSource).toBe('hub')
   const afterStart = await win.evaluate((id) => window.dshHub.instances.get(id), instanceId)
   expect(afterStart.ok).toBe(true)
@@ -436,64 +511,181 @@ test('running managed instance requires explicit stop consent and reports the re
     throw new Error('Missing started local fixture instance')
   expect(afterStart.value.launcher).toBeNull()
   expect(afterStart.value.runCommand).toBe(started.command)
-  // 记录实时状态：fixture 的 dsh 子进程若在交互期间退出，提交前要先把它拉回来，
-  // 否则测的就不是「运行中实例的停止确认」。
-  await win.evaluate((id) => {
-    const target = window as unknown as { __hubStatus?: Record<string, string> }
-    target.__hubStatus = {}
-    window.dshHub.onInstanceStatus((event) => {
-      if (!target.__hubStatus) return
-      target.__hubStatus[event.id] = event.status
-    })
-    void id
-  }, instanceId)
-  const currentStatus = (): Promise<string | undefined> =>
-    win.evaluate(
-      (id) => (window as unknown as { __hubStatus?: Record<string, string> }).__hubStatus?.[id],
-      instanceId
-    )
-  await selectVersion('1.1.0', true)
-  if ((await currentStatus()) !== 'running') {
-    await win.evaluate((id) => window.dshHub.runtime.start(id), instanceId)
-    await expect.poll(currentStatus, { timeout: E2E_TIMEOUT.operation }).toBe('running')
-  }
-  const submit = win.getByTestId('upgrade-confirm-submit')
-  const consent = win.getByTestId('upgrade-confirm-stop-consent')
-  await expect(consent).not.toBeChecked()
-  await expect(submit).toBeDisabled()
-  await consent.check()
-  await expect(submit).toBeEnabled()
-  await submit.click()
-  const panel = win.getByTestId('upgrade-confirm-dialog').getByTestId('plugin-operation-panel')
-  // POSIX 上 fixture 收到 SIGTERM 后还要 1.5s 收尾，停止阶段稳定可观测；
-  // Windows 的停止是 taskkill 直接结束进程，阶段可能在一次渲染内结束，改由「pid 已消失」判定。
-  if (process.platform !== 'win32') {
-    await expect(panel).toContainText('停止实例', { timeout: E2E_TIMEOUT.operation })
-  }
-  await expect(win.getByTestId('upgrade-confirm-dialog')).toBeHidden({
-    timeout: E2E_TIMEOUT.operation
-  })
-  const events = (await readFile(join(DATA_DIR, 'plugin-runtime.jsonl'), 'utf8'))
+  const events = await runtimeEvents()
+  expect(events).toHaveLength(1)
+  const running = events[0]!
+  expect(running.event).toBe('running')
+  expect(typeof running.pid).toBe('number')
+  expect(typeof running.port).toBe('number')
+  return { pid: running.pid!, port: running.port! }
+}
+
+async function runtimeEvents(): Promise<{ event: string; pid?: number; port?: number }[]> {
+  return (await readFile(join(DATA_DIR, 'plugin-runtime.jsonl'), 'utf8'))
     .split('\n')
     .filter(Boolean)
-    .map((line) => JSON.parse(line) as { event: string; pid?: number })
-  expect(events.map((event) => event.event)).toContain('running')
-  // POSIX 上进程收到 SIGTERM 会先写 stopped 再退出；Windows 的停止是 taskkill 直接结束进程，
-  // 拿不到收尾回执，所以按「真实 pid 已经不在了」判定，两种平台都覆盖进程真的停掉。
-  if (process.platform !== 'win32') expect(events.map((event) => event.event)).toContain('stopped')
-  const runningPid = events.filter((event) => event.event === 'running').at(-1)?.pid
-  expect(typeof runningPid).toBe('number')
-  const stillAlive = await app.evaluate((_electron, pid) => {
+    .map((line) => JSON.parse(line))
+}
+
+async function assertRuntimeUnchanged(before: { pid: number; port: number }): Promise<void> {
+  expect(await runtimeEvents()).toEqual([{ event: 'running', ...before }])
+  const statuses = await win.evaluate(
+    () => (window as unknown as { __hubStatuses: string[] }).__hubStatuses
+  )
+  expect(statuses.at(-1)).toBe('running')
+  expect(statuses.slice(statuses.indexOf('running'))).toEqual(['running'])
+  const reachable = await app.evaluate(async (_electron, { pid, port }) => {
     try {
-      process.kill(pid as number, 0)
-      return true
+      process.kill(pid, 0)
+      const response = await fetch(`http://127.0.0.1:${port}/`)
+      return response.status === 200 && (await response.text()).includes('Isolated fake dsh')
     } catch {
       return false
     }
-  }, runningPid)
-  expect(stillAlive).toBe(false)
+  }, before)
+  expect(reachable).toBe(true)
+  const evidencePath = test.info().outputPath('runtime-continuity.json')
+  await writeFile(
+    evidencePath,
+    JSON.stringify({ before, events: await runtimeEvents(), statuses, reachable }, null, 2),
+    'utf8'
+  )
+  await test
+    .info()
+    .attach('runtime-continuity', { path: evidencePath, contentType: 'application/json' })
+}
+
+async function liveRpcCalls(): Promise<
+  { method: string; args: Record<string, unknown>; result: unknown }[]
+> {
+  return (await readFile(join(DATA_DIR, 'plugin-live-rpc.jsonl'), 'utf8'))
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line))
+}
+
+async function saveLiveRpcEvidence(calls: Awaited<ReturnType<typeof liveRpcCalls>>): Promise<void> {
+  const evidencePath = test.info().outputPath('official-live-rpc.json')
+  await writeFile(evidencePath, JSON.stringify(calls, null, 2), 'utf8')
+  await test
+    .info()
+    .attach('official-live-rpc', { path: evidencePath, contentType: 'application/json' })
+}
+
+test('running managed instance updates through official RPC without stop consent and keeps PID, port and status', async () => {
+  await win.getByTestId('plugin-toggle-demo-plugin').click()
+  await expect(win.getByTestId('plugin-toggle-demo-plugin')).toHaveAttribute(
+    'aria-checked',
+    'false'
+  )
+  const before = await startFixtureRuntime()
+  await selectVersion('1.1.0')
+  await win.getByTestId('upgrade-confirm-submit').click()
+  const panel = win.getByTestId('upgrade-confirm-dialog').getByTestId('plugin-operation-panel')
+  await expect(panel).toContainText('运行中的 dsh', { timeout: E2E_TIMEOUT.operation })
+  await expect(panel.locator('strong')).not.toHaveText('停止实例')
+  await expect(win.getByTestId('upgrade-confirm-dialog')).toBeHidden({
+    timeout: E2E_TIMEOUT.operation
+  })
+  await expect(win.getByTestId('plugin-row-demo-plugin')).toContainText('1.1.0')
+  await expect(win.getByTestId('plugin-toggle-demo-plugin')).toHaveAttribute(
+    'aria-checked',
+    'false'
+  )
+  await expect(win.getByTestId('plugin-restart-prompt')).toHaveCount(0)
+  await assertRuntimeUnchanged(before)
+  const calls = await liveRpcCalls()
+  expect(calls.map((call) => call.method)).toEqual(['listBundles', 'updateBundle', 'listBundles'])
+  const update = calls.find((call) => call.method === 'updateBundle')!
+  expect(update.args).toMatchObject({
+    name: 'demo-plugin',
+    version: '1.1.0',
+    options: { registry: 'https://registry.npmmirror.com', requestId: expect.any(String) }
+  })
+  expect(update.result).toMatchObject({
+    from: '1.0.0',
+    to: '1.1.0',
+    step: 'install',
+    result: { application: 'applied', enabled: false }
+  })
+  await saveLiveRpcEvidence(calls)
+  await win
+    .getByTestId('plugins-card')
+    .screenshot({ path: test.info().outputPath('running-update-applied.png') })
   expect((await readMutations(fixture.mutationLog)).map((mutation) => mutation.cmd)).toEqual([
     'remove',
     'add'
   ])
+  const managed = await readFile(join(DATA_DIR, 'plugin-managed.jsonl'), 'utf8')
+  expect(managed).not.toMatch(/"command":"(?:add|remove)"/)
 })
+
+for (const application of ['applied', 'restart-required'] as const) {
+  test(`running new installation needs no stop consent and ${application} never stops the instance`, async () => {
+    await app.close()
+    const launched = await launchPluginApp(DATA_DIR, {
+      ...ENV,
+      DSH_E2E_PLUGIN_LIVE_APPLICATION: application
+    })
+    app = launched.app
+    win = launched.win
+    win.on('pageerror', (error) => rendererErrors.push(error.message))
+    await openDetail(win)
+    const before = await startFixtureRuntime()
+    await win.getByTestId('plugins-install-btn').click()
+    const dialog = win.getByTestId('install-plugin-dialog')
+    await win.getByTestId('install-plugin-input').fill('new-plugin')
+    await win.getByTestId('install-plugin-submit').click()
+    await expect(win.getByTestId('install-confirm-version')).toContainText('1.1.0', {
+      timeout: E2E_TIMEOUT.operation
+    })
+    await expect(win.getByTestId('install-confirm-stop-consent')).toHaveCount(0)
+    await expect(win.getByTestId('install-confirm-enable-after')).toBeChecked()
+    await expect(win.getByTestId('install-plugin-submit')).toBeEnabled()
+    await dialog.screenshot({
+      path: test.info().outputPath(`running-install-options-${application}.png`)
+    })
+    await win.getByTestId('install-plugin-submit').click()
+    await expect(dialog).toBeHidden({ timeout: E2E_TIMEOUT.operation })
+    await expect(win.getByTestId('plugin-row-new-plugin')).toContainText('1.1.0', {
+      timeout: E2E_TIMEOUT.operation
+    })
+    await expect(win.getByTestId('plugin-toggle-new-plugin')).toHaveAttribute(
+      'aria-checked',
+      'true'
+    )
+    const restart = win.getByTestId('plugin-restart-prompt')
+    if (application === 'restart-required') {
+      await expect(restart).toBeVisible()
+      await expect(restart).toContainText('重启')
+      await restart.screenshot({ path: test.info().outputPath('running-install-restart-hint.png') })
+    } else await expect(restart).toHaveCount(0)
+    await assertRuntimeUnchanged(before)
+    const calls = await liveRpcCalls()
+    expect(calls.map((call) => call.method)).toEqual([
+      'listBundles',
+      'installBundle',
+      'listBundles'
+    ])
+    const install = calls.find((call) => call.method === 'installBundle')!
+    expect(install.args).toMatchObject({
+      spec: 'new-plugin@1.1.0',
+      options: {
+        enabled: true,
+        saveExact: true,
+        expected: { name: 'new-plugin', version: '1.1.0' },
+        registry: 'https://registry.npmmirror.com',
+        requestId: expect.any(String)
+      }
+    })
+    expect(install.result).toMatchObject({
+      changed: true,
+      application,
+      stage: 'install',
+      target: 'new-plugin@1.1.0'
+    })
+    await saveLiveRpcEvidence(calls)
+    const managed = await readFile(join(DATA_DIR, 'plugin-managed.jsonl'), 'utf8')
+    expect(managed).not.toMatch(/"command":"(?:add|remove)"/)
+  })
+}

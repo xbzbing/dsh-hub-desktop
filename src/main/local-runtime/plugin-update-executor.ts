@@ -13,6 +13,8 @@ import type { PluginOperationControl } from './plugin-operations'
 import type { ProfileBundleStore } from './profile-bundles'
 import type { PluginManifest } from './plugin-info'
 import type { CommandResult } from './exec-file'
+import type { PluginProfileLease } from './plugin-live-contracts'
+import { createLivePluginExecutor } from './plugin-live-executor'
 import {
   comparePluginVersions,
   evaluatePluginVersionCompatibility,
@@ -67,6 +69,8 @@ export interface PluginUpdateExecutorDeps {
     allowStop: boolean,
     onStopping: () => Promise<void>
   ): Promise<() => void>
+  acquireProfile?(instance: LocalInstance): Promise<PluginProfileLease>
+  executeLive?: ReturnType<typeof createLivePluginExecutor>
   clearCheck(
     instance: LocalInstance,
     name: string,
@@ -91,7 +95,6 @@ interface UpdateRequest {
   enable: boolean
   securityAcknowledged: boolean
   compatibilityAcknowledged: boolean
-  allowStopInstance: boolean
 }
 
 function object(value: unknown): Record<string, unknown> {
@@ -100,7 +103,7 @@ function object(value: unknown): Record<string, unknown> {
     : {}
 }
 
-/** npm 更新的准备、离线安全切换和恢复；不以文件监听或固定等待时间推断停止。 */
+/** npm 操作的安全准备、运行中官方更新与离线切换；不以文件监听推断激活。 */
 export function createPluginUpdateExecutor(deps: PluginUpdateExecutorDeps) {
   return async function execute(
     request: UpdateRequest,
@@ -131,11 +134,12 @@ export function createPluginUpdateExecutor(deps: PluginUpdateExecutorDeps) {
       ? await deps.installedRegistry(instance, name, entry, registry)
       : registry
     const managed = await deps.supportsManagedProbe(instance, entry)
-    if (!managed)
+    if (!managed && !deps.acquireProfile) {
       throw new InstanceStoreError(
         'invalid-state',
         pluginMessage('main.plugin.update.managedRequired')
       )
+    }
 
     // 精确目标复核属于准备区，任何拒绝都不能卸载旧版本。
     const viewed = await deps.runPlugin(
@@ -232,21 +236,23 @@ export function createPluginUpdateExecutor(deps: PluginUpdateExecutorDeps) {
           pluginMessage('main.plugin.update.artifactMismatch')
         )
       // 包体来自已核验的受控临时资源；仅写 pnpm 缓存，不能在此执行安装脚本。
-      await command(
-        ['store', 'add', `file:${artifact.path}`, '--ignore-scripts'],
-        registry,
-        undefined,
-        true
-      )
-      // pnpm 10 的 registry 索引与 file 索引不同，命名预热使后续安装复用目标缓存。
-      await command(['store', 'add', spec, '--ignore-scripts'], registry, undefined, true)
-      if (previous)
+      if (managed) {
         await command(
-          ['store', 'add', `${name}@${previous.version}`, '--ignore-scripts'],
-          oldRegistry,
+          ['store', 'add', `file:${artifact.path}`, '--ignore-scripts'],
+          registry,
           undefined,
           true
         )
+        // 命名预热只准备可复用缓存，不证明全部传递依赖已经离线就绪。
+        await command(['store', 'add', spec, '--ignore-scripts'], registry, undefined, true)
+        if (previous)
+          await command(
+            ['store', 'add', `${name}@${previous.version}`, '--ignore-scripts'],
+            oldRegistry,
+            undefined,
+            true
+          )
+      }
       control.checkCancelled()
       await deps.assertUnlocked(instance, name)
       await deps.assertContext(instance, entry)
@@ -263,9 +269,52 @@ export function createPluginUpdateExecutor(deps: PluginUpdateExecutorDeps) {
           'invalid-state',
           pluginMessage('main.plugin.update.changedDuringPreparation')
         )
-      // 此处取消窗口关闭；lease 验证进程树排空并阻止同 profile 的启动。
+      if (deps.acquireProfile) {
+        const lease = await deps.acquireProfile(instance)
+        release = lease.release
+        await lease.assertCurrent()
+        if (lease.mode === 'live') {
+          if (lease.version !== entry.version) {
+            throw new InstanceStoreError(
+              'invalid-state',
+              pluginMessage('main.plugin.runtime.unknown')
+            )
+          }
+          const result = await (deps.executeLive ?? createLivePluginExecutor())(
+            {
+              lease,
+              name,
+              version,
+              registry,
+              oldRegistry,
+              previous,
+              enable: request.enable,
+              incompatible: !compatibility,
+              hasHostSide: Boolean(meta.dsh && object(meta.dsh).bundle)
+            },
+            control
+          )
+          try {
+            await deps.clearCheck(instance, name, version, registry)
+          } catch {
+            return {
+              ...result,
+              refreshWarning:
+                result.refreshWarning ?? pluginMessage('main.plugin.live.refreshFailed')
+            }
+          }
+          return result
+        }
+      }
+      if (!managed) {
+        throw new InstanceStoreError(
+          'invalid-state',
+          pluginMessage('main.plugin.update.managedRequired')
+        )
+      }
       await control.closeCancellation()
-      release = await deps.prepareRuntime(instance, request.allowStopInstance, () =>
+      // 旧的注入接口只用于离线适配；不得授予停止运行实例的许可。
+      release ??= await deps.prepareRuntime(instance, false, () =>
         control.setPhase('stopping', pluginMessage('main.plugin.phase.stopping'))
       )
       if (!compatibility)

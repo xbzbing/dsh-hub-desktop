@@ -361,9 +361,9 @@ export const EN_MESSAGES = {
   'detail.connection': 'Transport',
   'detail.instanceManagement': 'Instance management',
   'detail.autoStartLabel': 'Start automatically with the app',
-  'detail.autoRestartLabel': 'Restart automatically after an unexpected exit',
+  'detail.autoRestartLabel': 'Restart on unexpected exit',
   'detail.autoRestartHint':
-    'Retries with 1s, 2s, 4s… backoff (capped at 30s). Stopping the instance manually cancels pending restarts.',
+    'Automatically restarts the process after an unexpected exit with 1s, 2s, 4s… backoff (capped at 30s). Stopping the instance manually cancels pending restarts.',
   'detail.instanceSettingsSaveFailed': 'Failed to save instance settings',
   'detail.loopback': 'local loopback',
   'detail.tunnelEncrypted': 'encrypted tunnel',
@@ -459,11 +459,8 @@ export const EN_MESSAGES = {
     'Prereleases are available; enable the option above to view them.',
   'detail.plugin.versionsOmitted': 'Bounded catalog: {count} more versions omitted.',
   'detail.plugin.catalogStale': 'The installed version changed. Refresh the list and check again.',
-  'detail.plugin.stopConsent':
-    'Allow Hub to stop this instance before installation if it is running',
-  'detail.plugin.stopConsentHint':
-    'This stops the entire dsh instance, not just this plugin. Restart it manually after installation. If the instance was not started by Hub, stop it yourself first.',
   'detail.plugin.installConfirmHint': 'Review the version and options, then click Install',
+  'detail.plugin.overriddenHint': 'Higher-priority settings override "{name}"; it is not active.',
   'detail.plugin.operation.preparing': 'Preparing resources and checking identity',
   'detail.plugin.operation.stopping': 'Stopping instance',
   'detail.plugin.operation.removing': 'Removing old version',
@@ -518,7 +515,7 @@ export const EN_MESSAGES = {
   'detail.plugin.removeConfirmBody': 'Uninstall "{name}"? This instance will no longer load it.',
   'detail.plugin.restartTitle': 'Restart required',
   'detail.plugin.restartBody':
-    'Changes to "{name}" take effect only after a restart: this instance runs without hot reload, so a running instance cannot load plugin changes. Restart now?',
+    'Changes to "{name}" are saved but not yet applied to this instance. They take effect after a restart. Restart now?',
   'detail.plugin.restartNow': 'Restart now',
   'detail.plugin.restartLater': 'Later',
   /** 实例未运行：改动已保存，下次启动自然生效。 */
@@ -1029,6 +1026,25 @@ export const EN_MESSAGES = {
     'Removing the previous version while preserving its enabled state and recovery source',
   'main.plugin.phase.installing':
     'Installing the confirmed exact version; missing dependencies and builds may still take time',
+  'main.plugin.phase.liveInstalling':
+    'The running dsh is installing the plugin without stopping the instance',
+  'main.plugin.phase.liveUpdating':
+    'The running dsh is updating the target plugin without stopping the instance',
+  'main.plugin.phase.liveApplying': 'dsh is saving and applying the enabled selection',
+  'main.plugin.live.resultUnknown':
+    'The running plugin operation has an unknown result. Hub will not retry or stop the instance; check the dsh plugin state first.',
+  'main.plugin.live.failed': 'The dsh plugin operation did not complete: {reason}',
+  'main.plugin.live.unavailable':
+    'The running dsh plugin interface is unavailable, unauthorized, or returned an unsupported response. Hub will not stop the instance or fall back to offline writes; use the dsh plugin page or check the dsh version.',
+  'main.plugin.live.refreshFailed':
+    'dsh confirmed the operation completed, but refreshing the state failed. Refresh the plugin list; do not repeat installation or update.',
+  'main.plugin.live.selectionUnconfirmed':
+    'dsh completed the package operation, but the state could not be refreshed, so Hub did not change the enabled selection. Refresh the list and check the enabled state; do not reinstall.',
+  'main.plugin.live.pendingBuilds':
+    'Approve these installation scripts explicitly in dsh plugin management: {names}',
+  'main.plugin.live.restored': '; dsh completed the previous version restoration',
+  'main.plugin.live.restoreFailed':
+    '; dsh could not restore the previous version; verify the plugin state manually',
   'main.plugin.phase.validating':
     'Verifying the actual package name, version, bundle and compatibility',
   'main.plugin.phase.enableNextStart':

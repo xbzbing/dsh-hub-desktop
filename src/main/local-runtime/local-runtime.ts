@@ -33,6 +33,7 @@ import {
 } from '../transport/spawn'
 import { waitForProcessGroupDrain } from '../transport/process-tree'
 import type { Entry } from './entry'
+import type { PluginProfileLease } from './plugin-live-contracts'
 import { createLauncher, type LaunchOptions } from './launch'
 import { createReadyMonitor } from './local-runtime-ready'
 import { createUpgradeOrchestrator } from './local-runtime-upgrade'
@@ -156,6 +157,8 @@ export interface LocalRuntimeManager {
   managedPorts(): number[]
   start(instance: LocalInstance): Promise<void>
   stop(id: string): Promise<void>
+  /** 绑定已证明的运行中 profile，或占用空闲 profile；不停止任何实例。 */
+  acquirePluginProfile(instance: LocalInstance): Promise<PluginProfileLease>
   /**
    * 排空托管实例并保留插件更新租约；释放前禁止启动、接管与运行时升级。
    * 外部接管、未获停止许可或无法确认进程树退出时拒绝。释放函数可重复调用。
@@ -296,6 +299,14 @@ export function createLocalRuntime(options: LocalRuntimeOptions): LocalRuntimeMa
     identity: string
   ): Promise<void> {
     const current = await currentInstance(instance)
+    assertProfileContext(instance, current, identity)
+  }
+
+  function assertProfileContext(
+    instance: LocalInstance,
+    current: LocalInstance,
+    identity: string
+  ): void {
     // runCommand 是 Hub 回写的展示串（runtime-writeback），不能用来判断是否为自定义来源；
     // 来源身份只看用户配置的 launcher：自定义 launcher 会绕开 Hub 安装的入口，实际 profile
     // 无法证明，不能自动替换插件。
@@ -307,6 +318,69 @@ export function createLocalRuntime(options: LocalRuntimeOptions): LocalRuntimeMa
       current.launcher !== instance.launcher
     ) {
       throw new InstanceStoreError('invalid-state', pluginMessage('main.plugin.runtime.unknown'))
+    }
+  }
+
+  function pluginProfileCandidates(id: string): Set<string> {
+    return new Set([
+      id,
+      ...entries.keys(),
+      ...pendingStartCounts.keys(),
+      ...unconfirmedChildren.keys(),
+      ...upgradingIds,
+      ...upgradingProfilePaths.keys(),
+      ...[...restartStates].filter(([, state]) => state.timer !== null).map(([key]) => key)
+    ])
+  }
+
+  async function assertPluginProfileOccupancy(
+    instance: LocalInstance,
+    identity: string,
+    allowedEntry: Entry | undefined
+  ): Promise<void> {
+    const records = new Map(
+      await Promise.all(
+        [...pluginProfileCandidates(instance.id)].map(
+          async (id) => [id, await options.store.get(id)] as const
+        )
+      )
+    )
+    const current = records.get(instance.id)
+    if (current?.transport !== 'local' || current.id !== instance.id) {
+      throw new InstanceStoreError('invalid-state', pluginMessage('main.plugin.runtime.unknown'))
+    }
+    assertProfileContext(instance, current, identity)
+    for (const id of pluginProfileCandidates(instance.id)) {
+      const record = records.get(id)
+      const paths = [
+        runtimeProfilePaths.get(id),
+        upgradingProfilePaths.get(id),
+        ...(pendingProfilePaths.get(id) ?? []),
+        ...[...(unconfirmedChildren.get(id) ?? [])].map((child) => childProfilePaths.get(child))
+      ].filter((path) => path !== undefined)
+      const unknownChild = [...(unconfirmedChildren.get(id) ?? [])].some(
+        (child) => childProfilePaths.get(child) === undefined
+      )
+      const matches =
+        id === instance.id ||
+        (record?.transport === 'local' && profilePath(record) === identity) ||
+        paths.some((path) => canonicalProfilePath(path) === identity)
+      if (!matches) continue
+      if (
+        !records.has(id) ||
+        unknownChild ||
+        disposed ||
+        upgradingIds.has(id) ||
+        upgradingProfilePaths.has(id) ||
+        pendingStartCounts.has(id) ||
+        restartStates.get(id)?.timer != null ||
+        (id !== instance.id && entries.has(id)) ||
+        [...(unconfirmedChildren.get(id) ?? [])].some(
+          (child) => id !== instance.id || child !== allowedEntry?.child
+        )
+      ) {
+        throw new InstanceStoreError('invalid-state', pluginMessage('main.plugin.runtime.unknown'))
+      }
     }
   }
 
@@ -836,6 +910,79 @@ export function createLocalRuntime(options: LocalRuntimeOptions): LocalRuntimeMa
         )
       }
       return manager.prepareProfileUpdate(record, allowStop, onStopping)
+    },
+
+    async acquirePluginProfile(instance) {
+      const snapshot = { ...instance }
+      const identity = profilePath(snapshot)
+      assertProfileIdle(snapshot)
+      const token = Symbol()
+      profileUpdateLeases.set(identity, token)
+      const entry = entries.get(snapshot.id)
+      const child = entry?.child
+      const accessUrl = entry?.url
+      const port = entry?.port
+      const version = entry?.version
+      let released = false
+      const release = (): void => {
+        if (released) return
+        released = true
+        if (profileUpdateLeases.get(identity) === token) profileUpdateLeases.delete(identity)
+      }
+      const assertCurrent = async (): Promise<void> => {
+        await assertPluginProfileOccupancy(snapshot, identity, entry)
+        if (
+          released ||
+          disposed ||
+          profileUpdateLeases.get(identity) !== token ||
+          entries.get(snapshot.id) !== entry ||
+          canonicalProfilePath(identity) !== identity ||
+          statusOf(snapshot.id)?.runtimeSource === 'external' ||
+          (entry === undefined &&
+            ['starting', 'installing', 'running'].includes(statusOf(snapshot.id)?.status ?? '')) ||
+          (entry !== undefined &&
+            (!entry.ready ||
+              entry.stopping ||
+              entry.runtimeSource === 'external' ||
+              child == null ||
+              !Number.isInteger(child.pid) ||
+              (child.pid ?? 0) <= 0 ||
+              observedChildExits.has(child) ||
+              entry.child !== child ||
+              runtimeProfilePaths.get(snapshot.id) !== identity ||
+              childProfilePaths.get(child) !== identity ||
+              !accessUrl ||
+              !port ||
+              !version ||
+              version === 'custom' ||
+              entry.url !== accessUrl ||
+              entry.port !== port ||
+              entry.version !== version ||
+              statusOf(snapshot.id)?.status !== 'running'))
+        ) {
+          throw new InstanceStoreError(
+            'invalid-state',
+            pluginMessage('main.plugin.runtime.unknown')
+          )
+        }
+      }
+      try {
+        await assertCurrent()
+        return entry === undefined
+          ? { mode: 'offline', profileDir: identity, assertCurrent, release }
+          : {
+              mode: 'live',
+              profileDir: identity,
+              accessUrl: accessUrl!,
+              port: port!,
+              version: version!,
+              assertCurrent,
+              release
+            }
+      } catch (error) {
+        release()
+        throw error
+      }
     },
 
     async prepareProfileUpdate(instance, allowStop, onStopping) {

@@ -1,6 +1,6 @@
 import { app, BrowserWindow } from 'electron'
 import { existsSync, readFileSync } from 'node:fs'
-import { isAbsolute, join, relative } from 'node:path'
+import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { DSH_VERSION_PROGRESS_EVENT, INSTANCE_STATUS_EVENT } from '@shared/contracts'
 import type {
@@ -23,8 +23,8 @@ import type { LocalRuntimeManager } from './local-runtime/local-runtime'
 import { createRuntimeInstaller } from './local-runtime/runtime-installer'
 import type { BundledNpm, RuntimeInstaller } from './local-runtime/runtime-installer'
 import { createPluginManager } from './local-runtime/plugin-manager'
-import { configurePluginMessages, pluginMessage } from './local-runtime/plugin-messages'
-import { canonicalProfilePath } from './local-runtime/profile-path'
+import { configurePluginMessages } from './local-runtime/plugin-messages'
+import { acquirePluginMutationProfile } from './local-runtime/plugin-profile-admission'
 import { createPluginSecurityChecker } from './local-runtime/plugin-security'
 import { createPluginArtifactPreparer } from './local-runtime/plugin-artifacts'
 import { createE2EPluginArtifactFetcher } from './local-runtime/plugin-e2e-artifacts'
@@ -34,7 +34,7 @@ import type { PluginDownloads, PluginReleaseNotes, PluginSecurityReport } from '
 import { createPathProbe } from './local-runtime/runtime-source'
 import type { PathProbe } from './local-runtime/runtime-source'
 import { materializePnpmLauncher } from './shell/bundled-pnpm'
-import { InstanceStoreError, type InstanceStore } from './registry/instance-store'
+import type { InstanceStore } from './registry/instance-store'
 import { isEmptyPatch, runtimeWritebackPatch } from './registry/runtime-writeback'
 import { createPromptBroker } from './ssh/prompt-broker'
 import type { PromptBroker } from './ssh/prompt-broker'
@@ -221,33 +221,12 @@ export function createRuntimeController(deps: RuntimeControllerDeps): RuntimeCon
       const record = await deps.store.get(id)
       return record?.transport === 'local' ? record : null
     },
-    prepareRuntime: async (instance, allowStop, onStopping) => {
-      const home = instance.useDefaultSpace
-        ? join(homedir(), '.dsh')
-        : join(deps.dataRoot, 'homes', instance.id)
-      const dir = canonicalProfilePath(join(home, 'profiles', instance.profile ?? 'web'))
-      const withinShared = relative(canonicalProfilePath(join(homedir(), '.dsh', 'profiles')), dir)
-      if (
-        instance.useDefaultSpace ||
-        (!withinShared.startsWith('..') && !isAbsolute(withinShared))
-      ) {
-        let outside: boolean
-        try {
-          outside = await sharedProfileScanner.hasUnmanagedWeb()
-        } catch {
-          throw new InstanceStoreError(
-            'invalid-state',
-            pluginMessage('main.plugin.runtime.sharedUnknown')
-          )
-        }
-        if (outside)
-          throw new InstanceStoreError(
-            'invalid-state',
-            pluginMessage('main.plugin.runtime.sharedBusy')
-          )
-      }
-      return runtime.prepareProfileUpdate(instance, allowStop, onStopping)
-    }
+    acquireProfile: (instance) =>
+      acquirePluginMutationProfile(instance, {
+        acquire: (target) => runtime.acquirePluginProfile(target),
+        sharedProfilesDir: join(homedir(), '.dsh', 'profiles'),
+        hasUnmanagedProfile: (profile) => sharedProfileScanner.hasUnmanagedProfile(profile)
+      })
   })
   const runtime = createLocalRuntime({
     installer,

@@ -5,6 +5,7 @@
 import type {
   PluginCheckSnapshot,
   PluginInfo,
+  PluginMutationResult,
   PluginUpdateCheck,
   PluginVersion,
   PluginVersionCatalog
@@ -199,19 +200,21 @@ export function classifyCheckOutcome(result: PluginUpdateCheck | null): CheckOut
 /**
  * 插件改动后的提示方案（纯函数，便于测试）。
  *
- * 判据来自 dsh 的 ChangeResult.application（dsh plugin CLI 不返回，由主进程按同一规则推断）：
+ * 判据来自主进程返回的实际生效结果：
  * - 实例未运行 → 改动已保存，下次启动生效（没有运行中的 Host 可重启）；
  * - `applied` → 已热生效，无需重启；
- * - `restart-required` → 需重启实例（profile 无 HMR；替换/升级已装包同样热生效，无特例）。
+ * - `restart-required` → 提示重启，不替用户自动停止或重启；
+ * - `overridden` → 配置被覆盖，不误报生效或重启。
  */
-export type PluginApplyNotice = 'saved' | 'applied' | 'restart-required'
+export type PluginApplyNotice = 'saved' | PluginMutationResult['application']
 
 export function pluginApplyNotice(input: {
   /** 实例当前是否运行中。 */
   running: boolean
-  /** 主进程按 dsh 规则算出的生效结果。 */
-  application: 'applied' | 'restart-required'
+  /** 主进程返回的生效结果。 */
+  application: PluginMutationResult['application']
 }): PluginApplyNotice {
+  if (input.application === 'overridden') return 'overridden'
   if (!input.running) return 'saved'
   return input.application
 }

@@ -287,3 +287,159 @@ describe('createExternalDshScanner(win32 分支)', () => {
     await expect(scanner.scan()).resolves.toEqual([])
   })
 })
+
+describe('hasUnmanagedProfile(target shared profile guard)', () => {
+  it.each(['linux', 'win32'] as const)(
+    'matches the requested profile on %s without requiring a listening socket',
+    async (platform) => {
+      const calls: string[] = []
+      const commandLine = 'node /x/dsh --profile rescue --port 3080'
+      const scanner = createExternalDshScanner({
+        hubPid: 100,
+        platform,
+        run: async (command) => {
+          calls.push(command)
+          return {
+            code: 0,
+            stdout:
+              platform === 'win32'
+                ? windowsProcessLine(200, 1, commandLine)
+                : `200 1 ${commandLine}`
+          }
+        }
+      })
+      await expect(scanner.hasUnmanagedProfile('rescue')).resolves.toBe(true)
+      await expect(scanner.hasUnmanagedProfile('web')).resolves.toBe(false)
+      expect(calls).toEqual(
+        platform === 'win32' ? ['powershell.exe', 'powershell.exe'] : ['ps', 'ps']
+      )
+    }
+  )
+
+  it.each(['linux', 'win32'] as const)(
+    'does not block target web on %s when a legacy command explicitly selects another profile',
+    async (platform) => {
+      const scanner = createExternalDshScanner({
+        hubPid: 100,
+        platform,
+        run: async () => ({
+          code: 0,
+          stdout: windowsProcessLine(200, 1, 'node /x/dsh web --profile=other')
+        })
+      })
+      await expect(scanner.hasUnmanagedProfile('web')).resolves.toBe(false)
+      await expect(scanner.hasUnmanagedProfile('other')).resolves.toBe(true)
+      await expect(scanner.hasUnmanagedWeb()).resolves.toBe(false)
+    }
+  )
+
+  it.each(['linux', 'win32'] as const)(
+    'excludes own child tree, plugin CLI and wrappers from the %s table',
+    async (platform) => {
+      const owned = [
+        windowsProcessLine(100, 1, 'electron app'),
+        windowsProcessLine(200, 100, 'node /x/duush --profile rescue'),
+        windowsProcessLine(300, 200, 'node /x/dsh --profile rescue'),
+        windowsProcessLine(400, 1, 'node /x/dsh plugin --profile rescue add package'),
+        windowsProcessLine(500, 1, '/bin/bash -c "node /x/dsh --profile rescue"'),
+        windowsProcessLine(600, 1, 'powershell.exe -Command "node /x/dsh --profile rescue"')
+      ].join('\n')
+      const scanner = createExternalDshScanner({
+        hubPid: 100,
+        platform,
+        run: async () => ({ code: 0, stdout: owned })
+      })
+      await expect(scanner.hasUnmanagedProfile('rescue')).resolves.toBe(false)
+    }
+  )
+
+  it.each(['linux', 'win32'] as const)(
+    'fails closed for unavailable, nonzero, empty and unparseable %s queries',
+    async (platform) => {
+      for (const result of [
+        { code: 1, stdout: windowsProcessLine(100, 1, 'electron app') },
+        { code: 0, stdout: '' },
+        { code: 0, stdout: 'process query failed' }
+      ]) {
+        const scanner = createExternalDshScanner({ hubPid: 100, platform, run: async () => result })
+        await expect(scanner.hasUnmanagedProfile('web')).rejects.toThrow('exclusive shared profile')
+      }
+      const scanner = createExternalDshScanner({
+        hubPid: 100,
+        platform,
+        run: async () => {
+          throw new Error('process query unavailable')
+        }
+      })
+      await expect(scanner.hasUnmanagedProfile('web')).rejects.toThrow('process query unavailable')
+    }
+  )
+
+  it('keeps profile names exact and ignores unrelated default profiles', async () => {
+    const scanner = createExternalDshScanner({
+      hubPid: 100,
+      run: async () => ({
+        code: 0,
+        stdout: windowsProcessLine(200, 1, 'node /x/dsh --profile=Rescue')
+      })
+    })
+    await expect(scanner.hasUnmanagedProfile('Rescue')).resolves.toBe(true)
+    await expect(scanner.hasUnmanagedProfile('rescue')).resolves.toBe(false)
+    await expect(scanner.hasUnmanagedProfile('web')).resolves.toBe(false)
+  })
+
+  it('detects legacy web and does not use a command port as proof of managed ownership', async () => {
+    const scanner = createExternalDshScanner({
+      hubPid: 100,
+      managedPorts: () => [3080],
+      run: async () => ({
+        code: 0,
+        stdout: windowsProcessLine(200, 1, 'node /x/dsh web --port 3080')
+      })
+    })
+    await expect(scanner.hasUnmanagedProfile('web')).resolves.toBe(true)
+  })
+
+  it('finds an external target profile from a POSIX ps entry whose path contains spaces', async () => {
+    const scanner = createExternalDshScanner({
+      hubPid: 100,
+      platform: 'darwin',
+      run: async () => ({
+        code: 0,
+        stdout: '200 1 node /Users/First Last/.local/bin/dsh --profile rescue'
+      })
+    })
+    await expect(scanner.hasUnmanagedProfile('rescue')).resolves.toBe(true)
+  })
+
+  it.each([
+    ['darwin', '/Applications/Electron.app/Contents/MacOS/Electron'],
+    [
+      'darwin',
+      '/Applications/DSH Hub.app/Contents/Frameworks/DSH Hub Helper.app/Contents/MacOS/DSH Hub Helper'
+    ],
+    ['win32', '"C:\\Program Files\\DSH Hub\\DSH Hub.exe"']
+  ] as const)(
+    'detects orphan or another Hub Node-mode DSH on %s but excludes this Hub descendants',
+    async (platform, carrier) => {
+      const commandLine = `${carrier} --expose-internals /x/dsh --profile rescue`
+      let includeExternal = false
+      const scanner = createExternalDshScanner({
+        hubPid: 100,
+        platform,
+        run: async () => ({
+          code: 0,
+          stdout: [
+            windowsProcessLine(100, 1, 'electron app'),
+            windowsProcessLine(200, 100, commandLine),
+            ...(includeExternal ? [windowsProcessLine(300, 1, commandLine)] : [])
+          ].join('\n')
+        })
+      })
+      await expect(scanner.hasUnmanagedProfile('rescue')).resolves.toBe(false)
+      includeExternal = true
+      await expect(scanner.hasUnmanagedProfile('rescue')).resolves.toBe(true)
+      await expect(scanner.hasUnmanagedProfile('web')).resolves.toBe(false)
+    }
+  )
+})

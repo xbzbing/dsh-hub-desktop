@@ -73,6 +73,11 @@ import type { PackageInfoFetchers } from './plugin-package-info'
 import { classifyPluginSpec, splitNpmSpec } from './plugin-spec'
 import { isRegistryNotFound, publishedTimeMap } from './plugin-view-meta'
 import { defaultApplication, profileHasHmr } from './plugin-hmr'
+import type { PluginProfileLease } from './plugin-live-contracts'
+import {
+  createLivePluginAuxiliaryExecutor,
+  type createLivePluginExecutor
+} from './plugin-live-executor'
 import {
   defaultReadIcon,
   defaultReadLocale,
@@ -116,6 +121,9 @@ export interface PluginManagerOptions {
     allowStop: boolean,
     onStopping: () => Promise<void>
   ) => Promise<() => void>
+  acquireProfile?: (instance: LocalInstance) => Promise<PluginProfileLease>
+  executeLive?: ReturnType<typeof createLivePluginExecutor>
+  executeLiveAuxiliary?: ReturnType<typeof createLivePluginAuxiliaryExecutor>
   pathProbe?: PathProbe
   /** 随包分发 pnpm 启动器所在目录；提供时前置到插件命令 PATH，令 dsh 用自带 pnpm。 */
   pnpmBinDir?: string
@@ -318,6 +326,8 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
     (async () => {
       throw new InstanceStoreError('invalid-state', pluginMessage('main.plugin.runtime.unknown'))
     })
+  const acquireProfile = options.acquireProfile
+  const executeLiveAuxiliary = options.executeLiveAuxiliary ?? createLivePluginAuxiliaryExecutor()
   const updateExecutor = createPluginUpdateExecutor({
     profileDir: profileKey,
     bundleStore,
@@ -331,6 +341,8 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
     assertUnlocked,
     assertContext: assertRequestContext,
     prepareRuntime,
+    acquireProfile,
+    executeLive: options.executeLive,
     clearCheck: async (instance, name, _version, registry) => {
       const resolved = await resolveDshEntry(instance)
       const published = await resolveInstalledPublished(instance, name, resolved, registry).catch(
@@ -1014,8 +1026,7 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
             cwd: kind === 'file' ? process.cwd() : null,
             enable: options.enable ?? 'preserve',
             securityAcknowledged: options.securityAcknowledged === true,
-            compatibilityAcknowledged: options.compatibilityAcknowledged === true,
-            allowStopInstance: options.allowStopInstance === true
+            compatibilityAcknowledged: options.compatibilityAcknowledged === true
           })
         },
         async (control) => {
@@ -1039,8 +1050,7 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
                 previous,
                 enable: options.enable ?? previous?.enabled ?? true,
                 securityAcknowledged: options.securityAcknowledged === true,
-                compatibilityAcknowledged: options.compatibilityAcknowledged === true,
-                allowStopInstance: options.allowStopInstance === true
+                compatibilityAcknowledged: options.compatibilityAcknowledged === true
               },
               control
             )
@@ -1049,17 +1059,49 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
           const beforeIdentities = await packageIdentities(instance, entry)
           await assertRequestContext(instance, entry)
           await guardSecurity(instance, spec, registry, options.securityAcknowledged === true)
-          if (!(await supportsManagedProbe(instance, entry)))
+          const managed = await supportsManagedProbe(instance, entry)
+          if (!managed && !acquireProfile)
             throw new InstanceStoreError(
               'invalid-state',
               pluginMessage('main.plugin.update.sourceManagedRequired')
             )
           control.checkCancelled()
-          await control.closeCancellation()
-          const release = await prepareRuntime(instance, options.allowStopInstance === true, () =>
-            control.setPhase('stopping', pluginMessage('main.plugin.phase.stopping'))
-          )
+          const lease = await acquireProfile?.(instance)
+          const release =
+            lease?.release ??
+            (await prepareRuntime(instance, false, () =>
+              control.setPhase('stopping', pluginMessage('main.plugin.phase.stopping'))
+            ))
           try {
+            if (lease?.mode === 'live') {
+              if (lease.version !== entry.version) {
+                throw new InstanceStoreError(
+                  'invalid-state',
+                  pluginMessage('main.plugin.runtime.unknown')
+                )
+              }
+              const sourceVersion = sourceManifest?.version
+              return await executeLiveAuxiliary(
+                {
+                  kind: 'source-install',
+                  lease,
+                  spec,
+                  registry,
+                  enable: options.enable,
+                  ...(sourceName && sourceVersion && pluginSemver(sourceVersion)
+                    ? { expected: { name: sourceName, version: sourceVersion } }
+                    : {})
+                },
+                control
+              )
+            }
+            if (!managed) {
+              throw new InstanceStoreError(
+                'invalid-state',
+                pluginMessage('main.plugin.update.sourceManagedRequired')
+              )
+            }
+            await control.closeCancellation()
             const oldSource = sourceName
               ? before.find((item) => item.name === sourceName)
               : undefined
@@ -1168,8 +1210,7 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
             spec: `${name}@${version}`,
             registry,
             securityAcknowledged: options.securityAcknowledged === true,
-            compatibilityAcknowledged: options.compatibilityAcknowledged === true,
-            allowStopInstance: options.allowStopInstance === true
+            compatibilityAcknowledged: options.compatibilityAcknowledged === true
           })
         },
         async (control) => {
@@ -1197,8 +1238,7 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
               previous,
               enable: previous.enabled !== false,
               securityAcknowledged: options.securityAcknowledged === true,
-              compatibilityAcknowledged: options.compatibilityAcknowledged === true,
-              allowStopInstance: options.allowStopInstance === true
+              compatibilityAcknowledged: options.compatibilityAcknowledged === true
             },
             control
           )
@@ -1214,16 +1254,46 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
         async (control) => {
           const resolved = await resolveDshEntry(instance)
           const hasHostSide = await hostSideOf(instance, name, resolved)
-          if (!(await supportsManagedProbe(instance, resolved)))
+          const managed = await supportsManagedProbe(instance, resolved)
+          if (!managed && !acquireProfile)
             throw new InstanceStoreError(
               'invalid-state',
               pluginMessage('main.plugin.update.sourceManagedRequired')
             )
-          await control.closeCancellation()
-          const release = await prepareRuntime(instance, false, () =>
-            control.setPhase('stopping', pluginMessage('main.plugin.phase.stopping'))
-          )
+          const lease = await acquireProfile?.(instance)
+          const release =
+            lease?.release ??
+            (await prepareRuntime(instance, false, () =>
+              control.setPhase('stopping', pluginMessage('main.plugin.phase.stopping'))
+            ))
           try {
+            if (lease?.mode === 'live') {
+              if (lease.version !== resolved.version) {
+                throw new InstanceStoreError(
+                  'invalid-state',
+                  pluginMessage('main.plugin.runtime.unknown')
+                )
+              }
+              const result = await executeLiveAuxiliary(
+                {
+                  kind: 'remove',
+                  lease,
+                  name,
+                  hasHostSide
+                },
+                control
+              )
+              await checkStateWriter.dropCheck(instance.id, name)
+              await updatePolicy.setLocked(instance.id, name, null)
+              return result
+            }
+            if (!managed) {
+              throw new InstanceStoreError(
+                'invalid-state',
+                pluginMessage('main.plugin.update.sourceManagedRequired')
+              )
+            }
+            await control.closeCancellation()
             const before = await listPlugins(instance, 'zh', resolved)
             const beforeIdentities = await packageIdentities(instance, resolved)
             const previous = before.find((item) => item.name === name) ?? null

@@ -451,7 +451,7 @@ export function RemovePluginModal(props: {
   )
 }
 
-/** host 半改动后的重启提醒弹窗。 */
+/** 仅在改动结果明确要求重启时显示，由用户选择执行时机。 */
 export function RestartPromptModal(props: {
   t: Translator
   name: string

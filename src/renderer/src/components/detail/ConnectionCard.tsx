@@ -5,6 +5,7 @@ import type { AuthPhase, InstanceRecord } from '@shared/contracts'
 import type { Translator } from '@shared/i18n'
 import { Icon } from '../../lib/icons'
 import { showAuthActions } from '../../lib/auth-actions'
+import { InfoTip } from '../InfoTip'
 import Switch from '../Switch'
 
 /** 本机实例的即时开关：自动拉起与意外退出自动重启。 */
@@ -198,17 +199,23 @@ export default function ConnectionCard(props: ConnectionCardProps): ReactNode {
               />
               <span>{t('detail.autoStartLabel')}</span>
             </label>
-            <label className="row" style={{ cursor: 'pointer' }}>
-              <Switch
-                checked={localSettings.autoRestart}
-                onChange={localSettings.onToggleAutoRestart}
-                disabled={localSettings.saving}
-                ariaLabel={t('detail.autoRestartLabel')}
-                testId="detail-autorestart"
+            <div className="row instance-restart-setting">
+              <label className="row" style={{ cursor: 'pointer' }}>
+                <Switch
+                  checked={localSettings.autoRestart}
+                  onChange={localSettings.onToggleAutoRestart}
+                  disabled={localSettings.saving}
+                  ariaLabel={t('detail.autoRestartLabel')}
+                  testId="detail-autorestart"
+                />
+                <span>{t('detail.autoRestartLabel')}</span>
+              </label>
+              <InfoTip
+                label={t('detail.autoRestartLabel')}
+                text={t('detail.autoRestartHint')}
+                placement="above-start"
               />
-              <span>{t('detail.autoRestartLabel')}</span>
-            </label>
-            <span className="hint">{t('detail.autoRestartHint')}</span>
+            </div>
           </div>
         </div>
       )}

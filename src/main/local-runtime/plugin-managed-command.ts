@@ -183,6 +183,64 @@ export function waitManagedProfileSettled(profileDir: string): Promise<void> {
   return pending
 }
 
+/** 运行中 Host 的写请求同样先登记；断连不代表远端包操作已结束。 */
+export function beginLivePluginMutation(profileDir: string): {
+  settle(): void
+  unknown(): void
+} {
+  const key = profileKey(profileDir)
+  if (activeProfiles.has(key) || markerExists(key)) {
+    throw new ManagedPluginCommandError(
+      'managed-protocol',
+      pluginMessage('main.plugin.managed.previousUnknown')
+    )
+  }
+  let finish!: () => void
+  const settled = new Promise<void>((resolveSettled) => {
+    finish = resolveSettled
+  })
+  const active: ActiveManagedProfile = { quarantined: false, settled, finish }
+  activeProfiles.set(key, active)
+  try {
+    mkdirSync(key, { recursive: true, mode: 0o700 })
+    const path = join(key, QUARANTINE_FILE)
+    const fd = openSync(path, constants.O_RDWR | constants.O_CREAT | constants.O_EXCL, 0o600)
+    const stat = fstatSync(fd)
+    active.marker = { path, fd, dev: stat.dev, ino: stat.ino, nonce: randomUUID() }
+    saveMarker(active, 'live-request-running', null)
+  } catch (error) {
+    closeMarker(active)
+    removeOwnMarker(active)
+    activeProfiles.delete(key)
+    active.finish()
+    throw error
+  }
+  let complete = false
+  return {
+    settle() {
+      if (complete) return
+      complete = true
+      if (!removeOwnMarker(active)) {
+        closeMarker(active)
+        markUnknown(active, 'live-marker-identity-changed', null)
+        throw new ManagedPluginCommandError(
+          'managed-protocol',
+          pluginMessage('main.plugin.managed.previousUnknown')
+        )
+      }
+      closeMarker(active)
+      activeProfiles.delete(key)
+      active.finish()
+    },
+    unknown() {
+      if (complete) return
+      complete = true
+      markUnknown(active, 'live-response-unknown', null)
+      closeMarker(active)
+    }
+  }
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
