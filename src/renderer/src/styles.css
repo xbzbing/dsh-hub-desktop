@@ -2598,6 +2598,7 @@ details.adv[open] {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  flex-wrap: wrap;
 }
 .plugin-expand {
   display: flex;
@@ -2684,6 +2685,83 @@ details.adv[open] {
 }
 .plugin-actions {
   flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.plugin-actions .btn-sm {
+  padding: 5px 10px;
+  font-size: 12px;
+  height: 29px;
+  line-height: 17px;
+}
+.plugin-source-state {
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-sm);
+  padding: 5px 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.plugin-version-prerelease {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0;
+}
+.plugin-operation {
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.plugin-operation-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.plugin-version-list {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 8px 12px;
+  max-height: 360px;
+  overflow: auto;
+}
+.plugin-version-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 0;
+}
+.plugin-version-option + .plugin-version-option {
+  border-top: 1px solid var(--border);
+}
+.plugin-version-content {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.plugin-version-content .row {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+@media (max-width: 768px) {
+  .plugins-card .card-head {
+    flex-wrap: wrap;
+  }
+  .plugins-card .card-head > .row {
+    flex-wrap: wrap;
+  }
+  .plugin-actions {
+    flex: 1 1 100%;
+    justify-content: flex-start;
+  }
+  .plugin-status-inline {
+    white-space: normal;
+    max-width: 100%;
+  }
 }
 /* 检查结果内联在操作行最左：不换行、单行超长时省略号截断（完整文案见 title）。 */
 .plugin-status-inline {
