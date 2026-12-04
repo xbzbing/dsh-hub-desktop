@@ -190,7 +190,8 @@ describe('托管插件命令', () => {
     expect(request).toMatchObject({
       expected,
       profile: 'web',
-      dir: '/owned/home/profiles/web',
+      // 实现按平台拼路径：Windows 上分隔符是反斜杠，目标 dsh 也是同平台进程。
+      dir: join('/owned/home', 'profiles', 'web'),
       outputBytes: 16384
     })
     expect(options?.env).toMatchObject({ DSH_HOME: '/owned/home', PNPM_SHIM_BYPASS: '1' })
@@ -376,8 +377,10 @@ describe('真实Node与隔离operations模块', () => {
             )
             expect(record).toMatchObject({
               schemaVersion: 1,
+              // Windows 终止进程没有信号语义（signal 恒为 null），两种死法都只能记为
+              // 「没有可信回执」；POSIX 上强杀能区分出 controller-signal-exit。
               reason:
-                failureMode === 'SIGKILL'
+                failureMode === 'SIGKILL' && process.platform !== 'win32'
                   ? 'controller-signal-exit'
                   : 'completion-missing-or-invalid',
               controllerPid,
@@ -517,9 +520,12 @@ describe('真实Node与隔离operations模块', () => {
         expect(output).toMatchObject({
           execution: 'service',
           activateNewBundles: false,
-          expected: { name: 'demo', version: '1.2.3' },
-          ignores: ['true', 'true']
+          expected: { name: 'demo', version: '1.2.3' }
         })
+        // 两个大小写变体都要下发；Windows 的进程环境大小写不敏感，spawn 后只剩一个键。
+        const ignores = (output.ignores as Array<string | null>).filter((value) => value !== null)
+        expect(ignores).toHaveLength(process.platform === 'win32' ? 1 : 2)
+        expect(ignores.every((value) => value === 'true')).toBe(true)
       }
     )
   })
