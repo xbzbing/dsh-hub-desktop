@@ -507,6 +507,14 @@ describe('canonical profile 运行时租约', () => {
     expect(h.children[0]?.killCall).toEqual([])
     expect(h.manager.statusOf(peer.id)?.status).toBe('running')
     await h.manager.stop(peer.id)
+    if (process.platform === 'win32') {
+      // Windows 只能靠活着的 PID 做 taskkill 追溯；实例停掉之后子树无法证明已排空，
+      // 所以这里继续保守拒绝，而不是把「父进程已退出」当成整棵树已停。
+      await expect(h.manager.prepareProfileUpdate(h.instance, false)).rejects.toMatchObject({
+        code: 'invalid-state'
+      })
+      return
+    }
     const release = await h.manager.prepareProfileUpdate(h.instance, false)
     release()
   })

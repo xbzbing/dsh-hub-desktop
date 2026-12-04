@@ -111,8 +111,11 @@ describe('createPluginArtifactPreparer', () => {
     expect(basename(artifact.path)).toBe('package.tgz')
     expect(await readFile(artifact.path)).toEqual(bytes)
     expect(artifact.integrity).toBe(proof(bytes))
-    expect((await lstat(artifact.path)).mode & 0o777).toBe(0o600)
-    expect((await lstat(dirname(artifact.path))).mode & 0o777).toBe(0o700)
+    // Windows 没有 POSIX 权限位，写出的 0o600/0o700 读回来是 0o666/0o777。
+    if (process.platform !== 'win32') {
+      expect((await lstat(artifact.path)).mode & 0o777).toBe(0o600)
+      expect((await lstat(dirname(artifact.path))).mode & 0o777).toBe(0o700)
+    }
     expect(await readdir(dataRoot)).toEqual(['plugin-artifacts'])
     await Promise.all([artifact.dispose(), artifact.dispose()])
     await artifact.dispose()
