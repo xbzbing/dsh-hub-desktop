@@ -111,6 +111,10 @@ export interface InstallerFake {
 export interface PluginManagerFake {
   list: MockFn
   check: MockFn
+  listVersions: MockFn
+  setVersionLocked: MockFn
+  operations: MockFn
+  cancelOperation: MockFn
   checkState: MockFn
   install: MockFn
   resolveInstall: MockFn
@@ -317,6 +321,19 @@ export async function setupRegister(
   const copyTokenToClipboard = vi.fn()
   const pluginManagerFake: PluginManagerFake = {
     list: vi.fn(async () => []),
+    listVersions: vi.fn(async () => ({
+      name: 'p',
+      current: '1.0.0',
+      registry: 'npm',
+      dshVersion: '0.2.3',
+      versions: [],
+      omitted: 0,
+      recommended: null,
+      publishedAt: null
+    })),
+    setVersionLocked: vi.fn(async () => null),
+    operations: vi.fn(async () => []),
+    cancelOperation: vi.fn(async () => ({ cancelled: false })),
     check: vi.fn(async () => ({
       name: 'p',
       current: '1.0.0',

@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { createPluginManager } from './plugin-manager'
-import { baseOptions, fakeBundles, fakeRun, localInstance } from './plugin-manager.testkit'
+import {
+  baseOptions,
+  fakeBundles,
+  fakeMetadata,
+  fakeRun,
+  localInstance,
+  okResult
+} from './plugin-manager.testkit'
 
 describe('createPluginManager.resolveInstall', () => {
   /** view 命令的目标（args: [entry, plugin, --profile, <profile>, view, <spec>, …]）。 */
@@ -15,7 +22,9 @@ describe('createPluginManager.resolveInstall', () => {
 
   /** 假 registry：dist-tags.latest 滞后（1.0.0），versions 不按版本序且含更新的 1.1.0。 */
   const NAME_META = {
+    name: 'demo-plugin',
     version: '1.0.0',
+    dsh: { bundle: { patch: 'cordis.patch.yml' } },
     'dist-tags': { latest: '1.0.0', beta: '2.0.0-beta.1' },
     versions: ['0.1.10', '0.1.2', '0.1.20', '1.0.0', '1.1.0'],
     peerDependencies: { '@deepseek-ai/dsh': '>=0.2.0' },
@@ -28,6 +37,9 @@ describe('createPluginManager.resolveInstall', () => {
 
   /** 目标版本单独的 view 应答：peer 与发布时间是 1.1.0 口径（与 NAME_META 故意不同）。 */
   const TARGET_META = {
+    name: 'demo-plugin',
+    version: '1.1.0',
+    dsh: { bundle: { patch: 'cordis.patch.yml' } },
     peerDependencies: { '@deepseek-ai/dsh': '>=0.1.7-rc.2' },
     time: { '1.1.0': '2026-09-20T00:00:00.000Z' }
   }
@@ -71,13 +83,17 @@ describe('createPluginManager.resolveInstall', () => {
 
   it('裸名：全是预发布时取最大预发布（数字感知，beta.10 > beta.2）', async () => {
     const preMeta = {
+      name: 'demo-plugin',
       version: '2.0.0-beta.1',
+      dsh: { bundle: { patch: 'cordis.patch.yml' } },
       'dist-tags': { latest: '2.0.0-beta.1' },
       versions: ['2.0.0-beta.2', '2.0.0-beta.10', '2.0.0-beta.1'],
       peerDependencies: { '@deepseek-ai/dsh': '>=0.1.7-rc.2' },
       time: { '2.0.0-beta.10': '2026-09-25T00:00:00.000Z' }
     }
-    const run = stubRun(() => preMeta)
+    const run = stubRun((spec) =>
+      spec === 'demo-plugin' ? preMeta : { ...preMeta, version: '2.0.0-beta.10' }
+    )
     const manager = createPluginManager(baseOptions(run))
     const plan = await manager.resolveInstall(localInstance(), 'demo-plugin')
 
@@ -106,7 +122,10 @@ describe('createPluginManager.resolveInstall', () => {
     ])
     // 假 registry：dist-tag latest 已是 1.1.0，但用户显式要 1.0.0。
     const versionMeta = {
-      version: '1.1.0',
+      name: 'demo-plugin',
+      version: '1.0.0',
+      dsh: { bundle: { patch: 'cordis.patch.yml' } },
+      'dist-tags': { latest: '1.1.0' },
       peerDependencies: { '@deepseek-ai/dsh': '>=0.1.7-rc.2' },
       time: { '1.0.0': '2026-08-01T00:00:00.000Z', '1.1.0': '2026-09-20T00:00:00.000Z' }
     }
@@ -131,7 +150,11 @@ describe('createPluginManager.resolveInstall', () => {
   })
 
   it('scoped 包名的 @ 属于包名：name@版本 拆出正确包名与版本', async () => {
-    const run = stubRun(() => TARGET_META)
+    const run = stubRun(() => ({
+      ...TARGET_META,
+      name: '@xbzbing/dsh-git-panel',
+      version: '1.2.0'
+    }))
     const manager = createPluginManager(baseOptions(run))
     const plan = await manager.resolveInstall(localInstance(), '@xbzbing/dsh-git-panel@1.2.0')
 
@@ -142,7 +165,10 @@ describe('createPluginManager.resolveInstall', () => {
   })
 
   it('已装同名插件：给出 installedVersion（渲染层显示「将替换」）', async () => {
-    const run = stubRun((spec) => (spec === '@xbzbing/dsh-git-panel' ? NAME_META : TARGET_META))
+    const run = stubRun((spec) => ({
+      ...(spec === '@xbzbing/dsh-git-panel' ? NAME_META : TARGET_META),
+      name: '@xbzbing/dsh-git-panel'
+    }))
     const manager = createPluginManager(baseOptions(run))
     const plan = await manager.resolveInstall(localInstance(), '@xbzbing/dsh-git-panel')
 
@@ -167,7 +193,9 @@ describe('createPluginManager.resolveInstall', () => {
   })
 
   it('dist-tag：非 latest 渠道按标签取版本，并补查该版本的 peer 与发布时间', async () => {
-    const run = stubRun((spec) => (spec === 'demo-plugin' ? NAME_META : TARGET_META))
+    const run = stubRun((spec) =>
+      spec === 'demo-plugin' ? NAME_META : { ...TARGET_META, version: '2.0.0-beta.1' }
+    )
     const manager = createPluginManager(baseOptions(run))
     const plan = await manager.resolveInstall(localInstance(), 'demo-plugin@beta')
 
@@ -259,6 +287,29 @@ describe('createPluginManager.resolveInstall', () => {
       code: 'internal'
     })
   })
+
+  it('确认计划按 engines.dsh 优先显示不兼容，而非被宽松 peers 放行', async () => {
+    const run = stubRun(() => ({
+      ...TARGET_META,
+      engines: { dsh: '>=0.2.0' },
+      peerDependencies: { '@deepseek-ai/dsh': '*' }
+    }))
+    const plan = await createPluginManager(baseOptions(run)).resolveInstall(
+      localInstance(),
+      'demo-plugin@1.1.0'
+    )
+    expect(plan).toMatchObject({ compatible: false, dshPeer: '>=0.2.0', dshVersion: '0.1.7-rc.2' })
+  })
+
+  it('确认计划保留畸形 peer 的 unknown，不能转成无约束兼容', async () => {
+    const run = stubRun(() => ({ ...TARGET_META, peerDependencies: [] }))
+    expect(
+      await createPluginManager(baseOptions(run)).resolveInstall(
+        localInstance(),
+        'demo-plugin@1.1.0'
+      )
+    ).toMatchObject({ compatible: null })
+  })
 })
 
 describe('createPluginManager registry 口径', () => {
@@ -270,9 +321,12 @@ describe('createPluginManager registry 口径', () => {
     time: { '1.1.0': '2026-09-20T02:30:00.000Z', '1.2.0': '2026-09-28T11:16:59.586Z' }
   }
 
-  /** 假 dsh：list / view 都按固定应答返回；add 等改动命令返回空输出。 */
+  /** 目录回答与精确 manifest 分开；store add 不改变已装状态。 */
   function registryRun() {
-    return fakeRun(JSON.stringify(VIEW_META))
+    return fakeRun((args) => {
+      if (!args.includes('view')) return okResult()
+      return JSON.stringify({ ...JSON.parse(fakeMetadata(args)), ...VIEW_META })
+    })
   }
 
   it('resolveInstall：view 带所选 --registry（缺省 npmmirror，可切 npmjs）', async () => {
@@ -295,7 +349,9 @@ describe('createPluginManager registry 口径', () => {
       ...baseOptions(byDefault),
       bundleStore: fakeBundles({ bundles: ['@deepseek-ai/dsh-base'], dependencies: [] }).store
     }).install(localInstance(), 'demo-plugin@1.2.0')
-    const defaultAdd = byDefault.mock.calls.find(([, args]) => args.includes('add'))!
+    const defaultAdd = byDefault.mock.calls.find(
+      ([, args]) => args.includes('add') && !args.includes('store')
+    )!
     expect(defaultAdd[1]).toContain('demo-plugin@1.2.0')
     expect(defaultAdd[1].slice(-2)).toEqual(['--registry', 'https://registry.npmmirror.com'])
 
@@ -304,7 +360,9 @@ describe('createPluginManager registry 口径', () => {
       ...baseOptions(byNpmjs),
       bundleStore: fakeBundles({ bundles: ['@deepseek-ai/dsh-base'], dependencies: [] }).store
     }).install(localInstance(), 'demo-plugin@1.2.0', { registry: 'npmjs' })
-    const npmjsAdd = byNpmjs.mock.calls.find(([, args]) => args.includes('add'))!
+    const npmjsAdd = byNpmjs.mock.calls.find(
+      ([, args]) => args.includes('add') && !args.includes('store')
+    )!
     expect(npmjsAdd[1].slice(-2)).toEqual(['--registry', 'https://registry.npmjs.org'])
   })
 
@@ -317,9 +375,13 @@ describe('createPluginManager registry 口径', () => {
     const views = run.mock.calls.filter(([, args]) => args.includes('view'))
     expect(views.length).toBeGreaterThan(0)
     for (const [, args] of views) {
-      expect(args.slice(-2)).toEqual(['--registry', 'https://registry.npmmirror.com'])
+      const index = args.indexOf('--registry')
+      expect(args.slice(index, index + 2)).toEqual(['--registry', 'https://registry.npmmirror.com'])
+      expect(args).toContain('--config.@xbzbing:registry=https://registry.npmmirror.com')
     }
-    const addCall = run.mock.calls.find(([, args]) => args.includes('add'))!
+    const addCall = run.mock.calls.find(
+      ([, args]) => args.includes('add') && !args.includes('store')
+    )!
     expect(addCall[1].slice(-2)).toEqual(['--registry', 'https://registry.npmmirror.com'])
   })
 
@@ -334,9 +396,14 @@ describe('createPluginManager registry 口径', () => {
     await manager.upgrade(localInstance(), '@xbzbing/dsh-git-panel', '1.2.0')
 
     for (const [, args] of run.mock.calls.filter(([, callArgs]) => callArgs.includes('view'))) {
-      expect(args.slice(-2)).toEqual(['--registry', 'https://registry.npmjs.org'])
+      const index = args.indexOf('--registry')
+      expect(args.slice(index, index + 2)).toEqual(['--registry', 'https://registry.npmjs.org'])
+      if (args.some((arg) => arg.startsWith('@xbzbing/')))
+        expect(args).toContain('--config.@xbzbing:registry=https://registry.npmjs.org')
     }
-    const addCall = run.mock.calls.find(([, args]) => args.includes('add'))!
+    const addCall = run.mock.calls.find(
+      ([, args]) => args.includes('add') && !args.includes('store')
+    )!
     expect(addCall[1].slice(-2)).toEqual(['--registry', 'https://registry.npmjs.org'])
 
     // 显式档位压过注入的默认档：本次操作用户改选了 npmmirror 就按 npmmirror。
@@ -345,7 +412,9 @@ describe('createPluginManager registry 口径', () => {
       ...baseOptions(explicit),
       defaultRegistry: () => 'npmjs'
     }).upgrade(localInstance(), '@xbzbing/dsh-git-panel', '1.2.0', { registry: 'npmmirror' })
-    const explicitAdd = explicit.mock.calls.find(([, args]) => args.includes('add'))!
+    const explicitAdd = explicit.mock.calls.find(
+      ([, args]) => args.includes('add') && !args.includes('store')
+    )!
     expect(explicitAdd[1].slice(-2)).toEqual(['--registry', 'https://registry.npmmirror.com'])
   })
 
@@ -357,7 +426,9 @@ describe('createPluginManager registry 口径', () => {
       '1.2.0',
       { registry: 'npmjs' }
     )
-    const npmjsAdd = byNpmjs.mock.calls.find(([, args]) => args.includes('add'))!
+    const npmjsAdd = byNpmjs.mock.calls.find(
+      ([, args]) => args.includes('add') && !args.includes('store')
+    )!
     expect(npmjsAdd[1]).toContain('@xbzbing/dsh-git-panel@1.2.0')
     expect(npmjsAdd[1].slice(-2)).toEqual(['--registry', 'https://registry.npmjs.org'])
 
@@ -375,8 +446,12 @@ describe('createPluginManager registry 口径', () => {
       '@xbzbing/dsh-git-panel',
       '1.2.0'
     )
-    const explicitAdd = explicit.mock.calls.find(([, args]) => args.includes('add'))!
-    const omittedAdd = omitted.mock.calls.find(([, args]) => args.includes('add'))!
+    const explicitAdd = explicit.mock.calls.find(
+      ([, args]) => args.includes('add') && !args.includes('store')
+    )!
+    const omittedAdd = omitted.mock.calls.find(
+      ([, args]) => args.includes('add') && !args.includes('store')
+    )!
     expect(explicitAdd[1].slice(-2)).toEqual(['--registry', 'https://registry.npmmirror.com'])
     expect(omittedAdd[1]).toEqual(explicitAdd[1])
   })

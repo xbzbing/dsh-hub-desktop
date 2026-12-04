@@ -544,6 +544,134 @@ describe('createPluginSecurityChecker', () => {
     expect(fetches.bytes).toBe(2)
   })
 
+  it('已验证包体与报告 fingerprint 一致，返回副本且按 registry 隔离', async () => {
+    const tarball = tarballBuffer()
+    const original = Buffer.from(tarball)
+    const integrity = `sha512-${createHash('sha512').update(tarball).digest('base64')}`
+    const checker = createPluginSecurityChecker({ fetcher: fakeFetcher({ tarball, integrity }) })
+    const report = await checker.check({
+      spec: 'demo-plugin@1.0.0',
+      registry: 'npmmirror',
+      installed: []
+    })
+    const hit = checker.peekArtifact?.('demo-plugin@1.0.0', 'npmmirror')
+    expect(hit?.integrity).toBe(report.fingerprint)
+    expect(hit?.bytes).toEqual(original)
+    hit?.bytes.fill(0)
+    tarball.fill(0)
+    expect(checker.peekArtifact?.('demo-plugin@1.0.0', 'npmmirror')?.bytes).toEqual(original)
+    expect(checker.peekArtifact?.('demo-plugin@1.0.0', 'npmjs')).toBeNull()
+  })
+
+  it('包体 TTL 为 10 分钟，refresh 开始立即失效并且失败不恢复旧包体', async () => {
+    const tarball = tarballBuffer()
+    const integrity = `sha512-${createHash('sha512').update(tarball).digest('base64')}`
+    const fetcher = fakeFetcher({ tarball, integrity })
+    let now = 0
+    const checker = createPluginSecurityChecker({ fetcher, now: () => now })
+    const input = { spec: 'demo-plugin@1.0.0', registry: 'npmmirror' as const, installed: [] }
+    await checker.check(input)
+    now = 10 * 60_000 - 1
+    expect(checker.peekArtifact?.(input.spec, input.registry)).not.toBeNull()
+    now += 1
+    expect(checker.peekArtifact?.(input.spec, input.registry)).toBeNull()
+    await checker.check(input)
+    fetcher.fetchBytes = async () => {
+      throw new Error('network unavailable')
+    }
+    const refresh = checker.check({ ...input, refresh: true })
+    expect(checker.peekArtifact?.(input.spec, input.registry)).toBeNull()
+    await refresh
+    expect(checker.peekArtifact?.(input.spec, input.registry)).toBeNull()
+  })
+
+  it.each(['', 'sha256-bad', `sha512-${Buffer.alloc(64).toString('base64')}`])(
+    '缺失、非法或不匹配证明 %s 不缓存包体',
+    async (integrity) => {
+      const checker = createPluginSecurityChecker({
+        fetcher: fakeFetcher({ tarball: tarballBuffer(), integrity })
+      })
+      await checker.check({ spec: 'demo-plugin@1.0.0', registry: 'npmmirror', installed: [] })
+      expect(checker.peekArtifact?.('demo-plugin@1.0.0', 'npmmirror')).toBeNull()
+    }
+  )
+
+  it('结构性 blocked 包体不缓存', async () => {
+    const tarball = gzipSync(
+      makeTar([
+        {
+          path: 'package/package.json',
+          data: JSON.stringify({ name: 'demo-plugin', version: '1.0.0' })
+        },
+        { path: 'package/../../escape.js', data: 'x' }
+      ])
+    )
+    const integrity = `sha512-${createHash('sha512').update(tarball).digest('base64')}`
+    const checker = createPluginSecurityChecker({ fetcher: fakeFetcher({ tarball, integrity }) })
+    const report = await checker.check({
+      spec: 'demo-plugin@1.0.0',
+      registry: 'npmmirror',
+      installed: []
+    })
+    expect(report.verdict).toBe('blocked')
+    expect(checker.peekArtifact?.('demo-plugin@1.0.0', 'npmmirror')).toBeNull()
+  })
+
+  it('总包体缓存不超过 60 MiB，超限淘汰最旧条目', async () => {
+    let bytes: Buffer = Buffer.alloc(0)
+    const fetcher: SecurityFetcher = {
+      fetchJson: async (url) => {
+        if (url.includes('api.npmjs.org')) return { downloads: 5000 }
+        const match = /\/(demo-[123])\/1\.0\.0$/.exec(url)
+        if (match === null) return {}
+        const name = match[1]!
+        // gzip 允许零填充；压缩体积计入缓存预算，而解压体积仍保持很小。
+        bytes = Buffer.concat([
+          gzipSync(
+            makeTar([
+              { path: 'package/package.json', data: JSON.stringify({ name, version: '1.0.0' }) }
+            ])
+          ),
+          Buffer.alloc(21 * 1024 * 1024)
+        ])
+        return {
+          name,
+          version: '1.0.0',
+          dist: {
+            tarball: `https://registry.npmmirror.com/${name}.tgz`,
+            integrity: `sha512-${createHash('sha512').update(bytes).digest('base64')}`
+          }
+        }
+      },
+      fetchBytes: async () => bytes,
+      postJson: async () => ({ vulns: [] })
+    }
+    const checker = createPluginSecurityChecker({ fetcher })
+    for (const name of ['demo-1', 'demo-2', 'demo-3']) {
+      await checker.check({ spec: `${name}@1.0.0`, registry: 'npmmirror', installed: [] })
+    }
+    expect(checker.peekArtifact?.('demo-1@1.0.0', 'npmmirror')).toBeNull()
+    expect(checker.peekArtifact?.('demo-2@1.0.0', 'npmmirror')).not.toBeNull()
+    expect(checker.peekArtifact?.('demo-3@1.0.0', 'npmmirror')).not.toBeNull()
+  })
+
+  it('总预算超时后的晚到检查不能恢复包体或覆盖 unavailable 报告', async () => {
+    const tarball = tarballBuffer()
+    const integrity = `sha512-${createHash('sha512').update(tarball).digest('base64')}`
+    const fetcher = fakeFetcher({ tarball, integrity })
+    let release!: (bytes: Buffer) => void
+    fetcher.fetchBytes = () =>
+      new Promise((resolve) => {
+        release = resolve
+      })
+    const checker = createPluginSecurityChecker({ fetcher, totalTimeoutMs: 10 })
+    const input = { spec: 'demo-plugin@1.0.0', registry: 'npmmirror' as const, installed: [] }
+    expect((await checker.check(input)).verdict).toBe('unavailable')
+    release(tarball)
+    await vi.waitFor(() => expect(checker.peekArtifact?.(input.spec, input.registry)).toBeNull())
+    expect((await checker.check(input)).verdict).toBe('unavailable')
+  })
+
   it('本地 file: 目录扫描无需网络', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'dsh-security-'))
     try {
