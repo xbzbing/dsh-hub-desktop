@@ -4,7 +4,7 @@ import type { Translator } from '@shared/i18n'
 import { Icon } from '../../lib/icons'
 import { fmtLogTime } from '../../lib/format'
 import { CopyableValue } from '../CopyableValue'
-import { HoverTip } from '../InfoTip'
+import { ButtonTip, HoverTip } from '../InfoTip'
 import { Modal } from '../Modal'
 import Switch from '../Switch'
 import {
@@ -68,6 +68,12 @@ export function PluginRow(props: {
   const hasCandidates =
     check.status === 'done' &&
     Boolean(check.result?.catalog?.versions.length || check.result?.hasUpdate)
+  const candidateCount = Math.max(1, check.result?.catalog?.versions.length ?? 1)
+  const actionBlockedHint = profileBusy
+    ? t('detail.plugin.profileBusy')
+    : policyBusy
+      ? t('detail.plugin.lockSaving')
+      : null
   // 图标解码失败（data-uri 的 MIME 与内容不符等）时回落到默认图标，不留破图占位。
   const iconSrc = plugin.iconDataUri
   const [failedIconSrc, setFailedIconSrc] = useState<string | null>(null)
@@ -128,7 +134,7 @@ export function PluginRow(props: {
             </span>
           )}
         </button>
-        <div className="row plugin-actions" style={{ gap: 8 }}>
+        <div className="row plugin-actions">
           {/* 检查结果内联在操作行最左，不换行占整行：已最新 / 不兼容警告 / 检查失败。
               只对参与 npm 检查的插件展示；本地/GitHub 安装的插件没有「新版本」概念。 */}
           {plugin.updateCheckable && !versionLocked && check.status === 'idle' && (
@@ -136,27 +142,19 @@ export function PluginRow(props: {
           )}
           {versionLocked && (
             <span className="meta plugin-status-inline">
-              <Icon name="lock" />{' '}
               {t('detail.plugin.versionLocked', { version: plugin.versionLock!.version })}
               {plugin.versionLock!.version !== plugin.version && (
                 <span className="err-text"> · {t('detail.plugin.versionChangedExternally')}</span>
               )}
             </span>
           )}
-          {plugin.updateCheckable && !versionLocked && hasCandidates && (
-            <span className="badge">
-              {t('detail.plugin.availableVersions', {
-                count: check.result?.catalog?.versions.length ?? 1
-              })}
-            </span>
-          )}
           {plugin.updateCheckable && !versionLocked && showsUpToDate(check) && (
-            <span
-              className="meta plugin-status-inline"
-              data-testid={`plugin-uptodate-${plugin.name}`}
-            >
-              <Icon name="check" /> {t('detail.plugin.noStableUpdate')}
-            </span>
+            <HoverTip text={t('detail.plugin.noUpdateHint')}>
+              <span className="plugin-update-status" data-testid={`plugin-uptodate-${plugin.name}`}>
+                <span className="plugin-update-dot" aria-hidden="true" />
+                <span>{t('detail.plugin.noUpdate')}</span>
+              </span>
+            </HoverTip>
           )}
           {plugin.updateCheckable &&
             !versionLocked &&
@@ -245,27 +243,45 @@ export function PluginRow(props: {
             </span>
           ) : null}
           {hasCandidates && !versionLocked && (
-            <button
-              className="btn btn-primary btn-sm"
+            <ButtonTip
+              className="btn btn-secondary btn-sm plugin-version-btn"
               onClick={onSelectVersion}
               disabled={profileBusy || policyBusy}
+              aria-label={t('detail.plugin.selectVersionLabel', { count: candidateCount })}
+              text={
+                actionBlockedHint ?? t('detail.plugin.selectVersionHint', { count: candidateCount })
+              }
               data-testid={`plugin-upgrade-${plugin.name}`}
             >
-              <Icon name="refresh" />
-              {t('detail.plugin.selectVersion')}
-            </button>
+              <span>{t('detail.plugin.selectVersion')}</span>
+              <span className="plugin-version-count" aria-hidden="true">
+                {candidateCount}
+              </span>
+              <Icon name="chevron-down" />
+            </ButtonTip>
           )}
           {plugin.updateCheckable && (
-            <button
-              className="btn btn-secondary btn-sm"
+            <ButtonTip
+              className="btn btn-secondary btn-sm btn-icon plugin-version-lock-btn"
               aria-pressed={versionLocked}
+              aria-label={t(
+                versionLocked ? 'detail.plugin.unlockVersion' : 'detail.plugin.lockVersion'
+              )}
               disabled={profileBusy || policyBusy}
               onClick={onVersionLock}
+              text={
+                actionBlockedHint ??
+                t(
+                  versionLocked
+                    ? 'detail.plugin.unlockVersionHint'
+                    : 'detail.plugin.lockVersionHint',
+                  { version: plugin.versionLock?.version ?? plugin.version }
+                )
+              }
               data-testid={`plugin-version-lock-${plugin.name}`}
             >
               <Icon name="lock" />
-              {t(versionLocked ? 'detail.plugin.unlockVersion' : 'detail.plugin.lockVersion')}
-            </button>
+            </ButtonTip>
           )}
           {profileBusy && (
             <span className="meta plugin-status-inline">{t('detail.plugin.profileBusy')}</span>

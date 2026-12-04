@@ -16,6 +16,7 @@ import { usePluginPlanSecurity } from '../../lib/use-plugin-security-check'
 import { trackPluginInstall } from '../../lib/plugin-install-tracker'
 import { usePluginOperations } from '../../lib/use-plugin-operations'
 import PluginOperationPanel from './PluginOperationPanel'
+import PluginStopConsent from './PluginStopConsent'
 
 const BRIDGE = window.dshHub
 
@@ -243,9 +244,11 @@ export default function InstallPluginDialog(props: {
           <span className="meta">
             {installing
               ? t('detail.plugin.installRunningNote')
-              : plan !== null || reconfirmNeeded
+              : reconfirmNeeded
                 ? t('detail.plugin.confirmInputChanged')
-                : t('detail.plugin.installResolveHint')}
+                : plan !== null
+                  ? t('detail.plugin.installConfirmHint')
+                  : t('detail.plugin.installResolveHint')}
           </span>
           <span className="right">
             {installing ? (
@@ -375,16 +378,13 @@ export default function InstallPluginDialog(props: {
               placement="above-start"
             />
           </div>
-          <label className="plugin-version-prerelease">
-            <input
-              type="checkbox"
-              checked={allowStopInstance}
-              disabled={installing}
-              onChange={(event) => setAllowStopInstance(event.target.checked)}
-              data-testid="install-confirm-stop-consent"
-            />
-            {t('detail.plugin.stopConsent')}
-          </label>
+          <PluginStopConsent
+            t={t}
+            checked={allowStopInstance}
+            disabled={installing}
+            onChange={setAllowStopInstance}
+            testId="install-confirm-stop-consent"
+          />
           {installError !== null && (
             <p className="meta err-text mt8" data-testid="install-plugin-error">
               {t('detail.plugin.installFailed', { msg: installError })}

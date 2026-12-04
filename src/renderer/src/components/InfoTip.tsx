@@ -1,5 +1,5 @@
 import { useId } from 'react'
-import type { ReactNode } from 'react'
+import type { ButtonHTMLAttributes, ReactNode } from 'react'
 import { Icon } from '../lib/icons'
 
 /**
@@ -59,6 +59,30 @@ export function HoverTip(props: { text: string; children: ReactNode }): ReactNod
       {props.children}
       <span className="info-tip-bubble" id={bubbleId} role="tooltip">
         {props.text}
+      </span>
+    </span>
+  )
+}
+
+/** 按钮型说明气泡：仅按钮进入 Tab 顺序，禁用时仍可悬停查看原因。 */
+export function ButtonTip({
+  text,
+  placement = 'above',
+  children,
+  ...buttonProps
+}: ButtonHTMLAttributes<HTMLButtonElement> & {
+  text: string
+  placement?: TipPlacement
+}): ReactNode {
+  const bubbleId = useId()
+  const describedBy = [buttonProps['aria-describedby'], bubbleId].filter(Boolean).join(' ')
+  return (
+    <span className={`info-tip${PLACEMENT_CLASS[placement]}`}>
+      <button {...buttonProps} aria-describedby={describedBy}>
+        {children}
+      </button>
+      <span className="info-tip-bubble" id={bubbleId} role="tooltip">
+        {text}
       </span>
     </span>
   )

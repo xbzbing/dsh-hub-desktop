@@ -425,14 +425,22 @@ export const EN_MESSAGES = {
   'detail.plugin.profileBusy': 'A plugin operation is running on this profile',
   'detail.plugin.lockVersion': 'Lock version',
   'detail.plugin.unlockVersion': 'Unlock version',
+  'detail.plugin.lockVersionHint':
+    'Lock the current version {version}: Hub will skip checks and updates for this plugin. Enabling and disabling are unaffected. Click again to unlock.',
+  'detail.plugin.unlockVersionHint':
+    'Locked at {version}. Hub will not check or update this plugin. Click to unlock, then check again manually.',
   'detail.plugin.versionLocked': 'Locked at {version}',
   'detail.plugin.versionChangedExternally': 'Version changed externally',
   'detail.plugin.lockFailed': 'Failed to save version lock',
+  'detail.plugin.lockSaving': 'Saving the version lock. Please wait.',
   'detail.plugin.sourceState.file': 'Locally maintained',
   'detail.plugin.sourceState.github': 'Git source',
   'detail.plugin.sourceState.bundled': 'Updated with dsh',
   'detail.plugin.availableVersions': '{count} newer versions',
   'detail.plugin.selectVersion': 'Select version',
+  'detail.plugin.selectVersionLabel': 'Select version · newer versions: {count}',
+  'detail.plugin.selectVersionHint':
+    'Newer versions found: {count}. Review versions and compatibility before confirming installation; nothing installs immediately. Prereleases are hidden by default.',
   'detail.plugin.currentVersion': 'Current {version}',
   'detail.plugin.versionContinue': 'Continue to confirmation',
   'detail.plugin.versionDefaultNote':
@@ -440,6 +448,9 @@ export const EN_MESSAGES = {
   'detail.plugin.showPrerelease': 'Show prereleases',
   'detail.plugin.newerVersions': 'Newer versions',
   'detail.plugin.noStableUpdate': 'No stable update',
+  'detail.plugin.noUpdate': 'No updates',
+  'detail.plugin.noUpdateHint':
+    'No newer version was found in this check. Check again for the latest results.',
   'detail.plugin.versionRecommended': 'Recommended',
   'detail.plugin.versionPrerelease': 'Prerelease',
   'detail.plugin.versionNotBundle': 'No valid bundle declaration; cannot install',
@@ -449,7 +460,10 @@ export const EN_MESSAGES = {
   'detail.plugin.versionsOmitted': 'Bounded catalog: {count} more versions omitted.',
   'detail.plugin.catalogStale': 'The installed version changed. Refresh the list and check again.',
   'detail.plugin.stopConsent':
-    'If running, I agree to stop this Hub-managed instance before replacing plugins; I will restart it manually afterward. Externally managed instances must be stopped manually first.',
+    'Allow Hub to stop this instance before installation if it is running',
+  'detail.plugin.stopConsentHint':
+    'This stops the entire dsh instance, not just this plugin. Restart it manually after installation. If the instance was not started by Hub, stop it yourself first.',
+  'detail.plugin.installConfirmHint': 'Review the version and options, then click Install',
   'detail.plugin.operation.preparing': 'Preparing resources and checking identity',
   'detail.plugin.operation.stopping': 'Stopping instance',
   'detail.plugin.operation.removing': 'Removing old version',

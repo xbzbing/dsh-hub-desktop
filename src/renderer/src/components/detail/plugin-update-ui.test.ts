@@ -1,11 +1,17 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
-import type { PluginInfo, PluginOperationSnapshot, PluginVersionCatalog } from '@shared/contracts'
+import type {
+  PluginInfo,
+  PluginOperationSnapshot,
+  PluginUpdateCheck,
+  PluginVersionCatalog
+} from '@shared/contracts'
 import { createTranslator } from '@shared/i18n'
 import { initialCheckState, type PluginCheckState } from '../../lib/plugins-card-state'
 import { PluginRow } from './plugins-card-parts'
 import PluginOperationPanel from './PluginOperationPanel'
+import PluginStopConsent from './PluginStopConsent'
 
 vi.mock('../../store', () => ({
   useAppStore: (selector: (state: { settings: { npmRegistry: string } }) => unknown) =>
@@ -35,9 +41,20 @@ const plugin: PluginInfo = {
   publishedAt: null
 }
 const noop = (): void => {}
+const update: PluginUpdateCheck = {
+  name: plugin.name,
+  current: '1.0.0',
+  latest: '2.0.0',
+  hasUpdate: true,
+  compatible: true,
+  dshPeer: null,
+  dshVersion: '0.2.0',
+  publishedAt: null
+}
 function row(
   overrides: Partial<PluginInfo> = {},
-  check: PluginCheckState = initialCheckState
+  check: PluginCheckState = initialCheckState,
+  busy: { profileBusy?: boolean; policyBusy?: boolean } = {}
 ): string {
   return renderToStaticMarkup(
     createElement(PluginRow, {
@@ -48,8 +65,8 @@ function row(
       check,
       busy: { upgrading: false, removing: false, toggling: false },
       batchChecking: false,
-      policyBusy: false,
-      profileBusy: false,
+      policyBusy: busy.policyBusy ?? false,
+      profileBusy: busy.profileBusy ?? false,
       onVersionLock: noop,
       onCheck: noop,
       onSelectVersion: noop,
@@ -61,6 +78,44 @@ function row(
 }
 
 describe('plugin update row', () => {
+  it('combines the newer-version count with a single accessible selection action', () => {
+    const html = row({}, { status: 'done', error: null, result: update })
+    expect(html).toContain('plugin-version-count')
+    expect(html).toContain('aria-label="选择版本 · 1 个较新版本"')
+    expect(html).toContain('不会立即安装')
+    expect(html).not.toContain('plugin-uptodate-example-plugin')
+    expect(html).not.toMatch(/class="badge">1 个较新版本/)
+    expect(html).toMatch(/data-testid="plugin-upgrade-example-plugin"[^>]*aria-describedby=/)
+  })
+  it('keeps a compact icon-only version lock with a full explanation', () => {
+    const html = row()
+    expect(html).toMatch(/class="[^"]*plugin-version-lock-btn/)
+    expect(html).toContain('aria-label="锁定版本"')
+    expect(html).toContain('Hub 将跳过此插件的检查与更新')
+    expect(html).toMatch(/data-testid="plugin-version-lock-example-plugin"[^>]*><svg/)
+    expect(html).not.toMatch(/tabindex="0"[^>]*><button/)
+  })
+  it('shows no updates as a quiet single-line state rather than a separate checkmark', () => {
+    const html = row(
+      {},
+      {
+        status: 'done',
+        error: null,
+        result: { ...update, hasUpdate: false, latest: '1.0.0' }
+      }
+    )
+    expect(html).toContain('plugin-update-status')
+    expect(html).toContain('>无更新</span>')
+    expect(html).toContain('本次检查未发现较新版本')
+    expect(html).not.toContain('暂无稳定更新')
+    expect(html).not.toContain('plugin-upgrade-example-plugin')
+  })
+  it('explains why selection and locking are disabled during profile writes', () => {
+    const html = row({}, { status: 'done', error: null, result: update }, { profileBusy: true })
+    expect(html).toMatch(/disabled=""[^>]*data-testid="plugin-upgrade-example-plugin"/)
+    expect(html).toMatch(/disabled=""[^>]*data-testid="plugin-version-lock-example-plugin"/)
+    expect(html.match(/此 profile 正在执行插件操作/g)?.length).toBeGreaterThanOrEqual(3)
+  })
   it('disabled plugins keep a real check button; buttons share btn-sm sizing', () => {
     const html = row({ enabled: false })
     expect(html).toContain('plugin-row--disabled')
@@ -106,6 +161,28 @@ describe('plugin update row', () => {
     const error = row({}, { status: 'error', error: 'registry offline', result: null })
     expect(error).toContain('registry offline')
     expect(error).toContain('重试检查')
+  })
+})
+
+describe('plugin stop consent', () => {
+  it('uses the standard checkbox style, visible explanation and accessible association', () => {
+    const html = renderToStaticMarkup(
+      createElement(PluginStopConsent, {
+        t,
+        checked: false,
+        disabled: false,
+        onChange: noop,
+        testId: 'stop-consent'
+      })
+    )
+    expect(html).toContain('class="check"')
+    expect(html).toContain('允许 Hub 在安装前停止此实例')
+    expect(html).toContain('停止的是整个 dsh 实例，不只是此插件')
+    expect(html).toContain('安装完成后需手动启动')
+    expect(html).toContain('请先自行停止')
+    expect(html).toContain('aria-describedby=')
+    expect(html).not.toContain('checked=""')
+    expect(html).not.toContain('plugin-version-prerelease')
   })
 })
 

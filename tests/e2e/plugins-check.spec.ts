@@ -57,7 +57,9 @@ test('检查升级（不兼容）：明确警告，查看版本不直接安装',
   // 不兼容仍可查看目录，选择必须另行确认精确版本风险。
   const status = win.getByTestId('plugin-incompatible-demo-plugin')
   await expect(status).toBeVisible({ timeout: E2E_TIMEOUT.operation })
-  await expect(win.getByTestId('plugin-upgrade-demo-plugin')).toHaveText('选择版本')
+  await expect(win.getByTestId('plugin-upgrade-demo-plugin')).toHaveAccessibleName(
+    '选择版本 · 3 个较新版本'
+  )
 
   // 行内说明按宽度截断：hover 展开气泡给出完整文案（与截断前同文）。
   const tip = win.locator('.info-tip').filter({ has: status })
