@@ -1072,6 +1072,8 @@ export const EN_MESSAGES = {
   'main.plugin.phase.validatingSource': 'Verifying the installed source and bundle',
   'main.plugin.update.sourceResultUnknown':
     'The source installation result cannot be uniquely identified; verify the actual profile state',
+  'main.plugin.update.enableRestoreManual':
+    'The previous package is still installed but disabled; review its contents before enabling it again.',
   'main.plugin.update.sourceNoBundle':
     'The installed source package does not declare a bundle; enabling was refused',
   'main.plugin.phase.sourceKeepDisabled': 'Keeping the plugin disabled',

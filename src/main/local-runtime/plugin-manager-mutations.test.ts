@@ -1,7 +1,8 @@
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { ManagedPluginCommandError } from './plugin-managed-command'
 import { createPluginManager, profileHasHmr } from './plugin-manager'
 import type { ProfileBundleStore } from './profile-bundles'
 import {
@@ -13,6 +14,8 @@ import {
   okResult,
   tempRoots
 } from './plugin-manager.testkit'
+
+const NAME = '@xbzbing/dsh-git-panel'
 
 describe('createPluginManager mutations', () => {
   it('upgrade：缓存准备完成后移除旧版本，再 add 精确版本，返回 host 半', async () => {
@@ -123,6 +126,29 @@ describe('createPluginManager mutations', () => {
       ([, args]) => args.includes('add') && !args.includes('store')
     )!
     expect(addCall[1]).toContain('@xbzbing/dsh-git-panel@1.2.0')
+  })
+
+  it('remove 确定失败且原包未变：恢复原启用态', async () => {
+    const run = fakeRun()
+    const bundles = fakeBundles({
+      bundles: ['base', NAME],
+      dependencies: [NAME, 'dsh-free-search']
+    })
+    const manager = createPluginManager({
+      ...baseOptions(run),
+      bundleStore: bundles.store,
+      runManagedPlugin: vi.fn(async () => {
+        throw new ManagedPluginCommandError('managed-failed', 'package manager refused')
+      })
+    })
+    await expect(
+      manager.remove(localInstance({ id: 'remove-failure' }), NAME)
+    ).rejects.toMatchObject({ reason: 'managed-failed' })
+    expect(bundles.calls).toEqual([
+      { name: NAME, enabled: false },
+      { name: NAME, enabled: true }
+    ])
+    expect(bundles.current.bundles).toEqual(['base', NAME])
   })
 
   it('remove：卸载前判 host 半', async () => {

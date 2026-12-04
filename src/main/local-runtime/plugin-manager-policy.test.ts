@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { ManagedPluginCommandError } from './plugin-managed-command'
 import { createPluginManager } from './plugin-manager'
 import {
+  FREE_SEARCH_MANIFEST,
   baseOptions,
   fakeBundles,
   fakeRun,
@@ -170,6 +172,71 @@ describe('plugin manager policy mutation boundaries', () => {
         '1.2.0'
       )
     }
+  })
+
+  it('file 来源安装确定失败且原包未变：恢复原启用态', async () => {
+    // 替换场景：来源包已在加载清单里，Hub 先停用它再 add；add 确定失败后必须放回去。
+    const run = fakeRun(
+      undefined,
+      JSON.stringify([
+        {
+          name: 'dsh-profile-web',
+          dependencies: {
+            'source-plugin': {
+              from: 'file:/old/source-plugin',
+              version: '1.1.0',
+              path: '/node_modules/source-plugin'
+            }
+          }
+        }
+      ])
+    )
+    const bundles = fakeBundles({
+      bundles: ['base', 'source-plugin'],
+      dependencies: ['source-plugin']
+    })
+    const manager = createPluginManager({
+      ...baseOptions(run),
+      bundleStore: bundles.store,
+      readManifest: (dir) =>
+        dir.includes('free-search') || dir.includes('source-plugin')
+          ? { ...FREE_SEARCH_MANIFEST, name: 'source-plugin', version: '1.2.0' }
+          : null,
+      runManagedPlugin: vi.fn(async () => {
+        throw new ManagedPluginCommandError('managed-failed', 'package manager refused')
+      })
+    })
+    await expect(
+      manager.install(
+        localInstance({ id: 'source-failure-restore' }),
+        'file:/test-artifacts/dsh-free-search'
+      )
+    ).rejects.toMatchObject({ reason: 'managed-failed' })
+    // 旧来源插件先被移出加载清单，失败后按原样放回。
+    expect(bundles.calls).toEqual([
+      { name: 'source-plugin', enabled: false },
+      { name: 'source-plugin', enabled: true }
+    ])
+    expect(bundles.current.bundles).toEqual(['base', 'source-plugin'])
+  })
+
+  it('上下文复核不看运行信息回写：runCommand 变更放行，launcher 变更拒绝', async () => {
+    const run = fakeRun()
+    let current = localInstance({ id: 'context-identity', runCommand: 'dsh web --port 3081' })
+    const manager = createPluginManager({
+      ...baseOptions(run),
+      bundleStore: fakeBundles({ bundles: ['base'], dependencies: [NAME, 'dsh-free-search'] })
+        .store,
+      getCurrentInstance: async () => current
+    })
+    const instance = localInstance({ id: 'context-identity' })
+    await expect(
+      manager.install(instance, 'file:/test-artifacts/dsh-free-search')
+    ).resolves.toMatchObject({ application: 'restart-required' })
+    current = localInstance({ id: 'context-identity', launcher: 'dush' })
+    await expect(
+      manager.install(instance, 'file:/test-artifacts/dsh-free-search')
+    ).rejects.toMatchObject({ code: 'invalid-state' })
   })
 
   it('file 来源路径末尾像旧插件包名，仍只能启用实际新加入的来源包', async () => {

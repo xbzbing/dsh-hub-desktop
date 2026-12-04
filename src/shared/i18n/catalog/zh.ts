@@ -978,6 +978,8 @@ export const ZH_MESSAGES = {
   'main.plugin.update.sourceManagedRequired': '目标 dsh 缺少安全包操作接口，请先更新 dsh',
   'main.plugin.phase.validatingSource': '核对已安装来源和 bundle',
   'main.plugin.update.sourceResultUnknown': '无法唯一确认来源安装结果，请核对 profile 实际状态',
+  'main.plugin.update.enableRestoreManual':
+    '原插件仍已安装但处于停用状态，确认包内容后请手动重新启用',
   'main.plugin.update.sourceNoBundle': '实际安装的来源包未声明 bundle，已拒绝启用',
   'main.plugin.phase.sourceKeepDisabled': '保持禁用',
   'main.plugin.phase.sourceEnableNextStart': '保存启用选择，下次启动生效',

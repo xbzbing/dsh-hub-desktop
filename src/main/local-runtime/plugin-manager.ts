@@ -398,11 +398,13 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
   }
 
   function contextIdentity(instance: LocalInstance): string {
+    // `runCommand` 是 Hub 自己回写的启动命令展示串（见 runtime-writeback），运行状态写入
+    // 会改它；把它算进身份会让「实例刚跑起来」被误判成配置变更。真正的入口变更由
+    // resolveDshEntry 的 entry/version 复核覆盖。
     return JSON.stringify({
       profile: profileKey(instance),
       useDefaultSpace: instance.useDefaultSpace,
-      launcher: instance.launcher,
-      runCommand: instance.runCommand
+      launcher: instance.launcher
     })
   }
 
@@ -451,6 +453,33 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
       })
     )
     return new Map(rows)
+  }
+
+  /**
+   * 已确认失败后把 Hub 预先去掉的启用项放回去。
+   *
+   * 只有原包身份与运行前完全一致、且 profile 未被隔离时才恢复：包内容已变或结果未知时
+   * 保持停用（宁可不加载，也不把不确定的内容写回加载清单），并在错误里说明需要人工恢复。
+   */
+  async function restoreEnabledAfterFailure(
+    instance: LocalInstance,
+    entry: { entry: string; version: string },
+    plugin: PluginInfo,
+    previousIdentity: string | undefined,
+    error: unknown
+  ): Promise<void> {
+    if (plugin.enabled !== true) return
+    const profile = profileKey(instance)
+    if (isManagedProfileQuarantined(profile)) return
+    const unchanged =
+      previousIdentity !== undefined &&
+      (await packageIdentities(instance, entry)).get(plugin.name) === previousIdentity
+    if (unchanged) {
+      await bundleStore.setEnabled(profile, plugin.name, true)
+      return
+    }
+    if (error instanceof Error)
+      error.message = `${error.message} ${pluginMessage('main.plugin.update.enableRestoreManual')}`
   }
 
   async function profileFingerprint(instance: LocalInstance): Promise<string> {
@@ -1034,72 +1063,87 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
             const oldSource = sourceName
               ? before.find((item) => item.name === sourceName)
               : undefined
+            const oldSourceIdentity = sourceName ? beforeIdentities.get(sourceName) : undefined
             if (oldSource) await bundleStore.setEnabled(profileKey(instance), oldSource.name, false)
-            await control.setPhase(
-              'installing',
-              pluginMessage('main.plugin.phase.installingSource')
-            )
-            const sourceVersion = sourceManifest?.version
-            await runManagedPlugin(
-              instance,
-              ['add', spec],
-              entry,
-              registry,
-              sourceName && sourceVersion && pluginSemver(sourceVersion)
-                ? { expected: { name: sourceName, version: sourceVersion } }
-                : undefined
-            )
-            await control.setPhase(
-              'validating',
-              pluginMessage('main.plugin.phase.validatingSource')
-            )
-            const plugins = await listPlugins(instance, 'zh', entry)
-            const afterIdentities = await packageIdentities(instance, entry)
-            const changed = plugins.filter(
-              (item) => beforeIdentities.get(item.name) !== afterIdentities.get(item.name)
-            )
-            const installed =
-              changed.length === 1
-                ? changed[0]
-                : changed.length === 0 && sourceName
-                  ? plugins.find((item) => item.name === sourceName)
+            try {
+              await control.setPhase(
+                'installing',
+                pluginMessage('main.plugin.phase.installingSource')
+              )
+              const sourceVersion = sourceManifest?.version
+              await runManagedPlugin(
+                instance,
+                ['add', spec],
+                entry,
+                registry,
+                sourceName && sourceVersion && pluginSemver(sourceVersion)
+                  ? { expected: { name: sourceName, version: sourceVersion } }
                   : undefined
-            if (!installed)
-              throw new InstanceStoreError(
-                'invalid-state',
-                pluginMessage('main.plugin.update.sourceResultUnknown')
               )
-            if (sourceName && installed.name !== sourceName)
-              throw new InstanceStoreError(
-                'invalid-state',
-                pluginMessage('main.plugin.update.sourceResultUnknown')
+              await control.setPhase(
+                'validating',
+                pluginMessage('main.plugin.phase.validatingSource')
               )
-            await bundleStore.setEnabled(profileKey(instance), installed.name, false)
-            const manifest = readManifest(
-              join(profileKey(instance), 'node_modules', ...installed.name.split('/'))
-            )
-            if (
-              manifest?.name !== installed.name ||
-              (manifest.version ?? '—') !== installed.version ||
-              !manifest.dsh?.bundle?.patch
-            )
-              throw new InstanceStoreError(
-                'invalid-state',
-                pluginMessage('main.plugin.update.sourceNoBundle')
+              const plugins = await listPlugins(instance, 'zh', entry)
+              const afterIdentities = await packageIdentities(instance, entry)
+              const changed = plugins.filter(
+                (item) => beforeIdentities.get(item.name) !== afterIdentities.get(item.name)
               )
-            await assertRequestContext(instance, entry)
-            const desiredEnabled =
-              options.enable ?? before.find((item) => item.name === installed.name)?.enabled ?? true
-            await control.setPhase(
-              'applying',
-              pluginMessage(
-                !desiredEnabled
-                  ? 'main.plugin.phase.sourceKeepDisabled'
-                  : 'main.plugin.phase.sourceEnableNextStart'
+              const installed =
+                changed.length === 1
+                  ? changed[0]
+                  : changed.length === 0 && sourceName
+                    ? plugins.find((item) => item.name === sourceName)
+                    : undefined
+              if (!installed)
+                throw new InstanceStoreError(
+                  'invalid-state',
+                  pluginMessage('main.plugin.update.sourceResultUnknown')
+                )
+              if (sourceName && installed.name !== sourceName)
+                throw new InstanceStoreError(
+                  'invalid-state',
+                  pluginMessage('main.plugin.update.sourceResultUnknown')
+                )
+              await bundleStore.setEnabled(profileKey(instance), installed.name, false)
+              const manifest = readManifest(
+                join(profileKey(instance), 'node_modules', ...installed.name.split('/'))
               )
-            )
-            await bundleStore.setEnabled(profileKey(instance), installed.name, desiredEnabled)
-            return { hasHostSide: installed.hasHostSide, application: 'restart-required' }
+              if (
+                manifest?.name !== installed.name ||
+                (manifest.version ?? '—') !== installed.version ||
+                !manifest.dsh?.bundle?.patch
+              )
+                throw new InstanceStoreError(
+                  'invalid-state',
+                  pluginMessage('main.plugin.update.sourceNoBundle')
+                )
+              await assertRequestContext(instance, entry)
+              const desiredEnabled =
+                options.enable ??
+                before.find((item) => item.name === installed.name)?.enabled ??
+                true
+              await control.setPhase(
+                'applying',
+                pluginMessage(
+                  !desiredEnabled
+                    ? 'main.plugin.phase.sourceKeepDisabled'
+                    : 'main.plugin.phase.sourceEnableNextStart'
+                )
+              )
+              await bundleStore.setEnabled(profileKey(instance), installed.name, desiredEnabled)
+              return { hasHostSide: installed.hasHostSide, application: 'restart-required' }
+            } catch (error) {
+              if (oldSource)
+                await restoreEnabledAfterFailure(
+                  instance,
+                  entry,
+                  oldSource,
+                  oldSourceIdentity,
+                  error
+                )
+              throw error
+            }
           } finally {
             if (isManagedProfileQuarantined(profileKey(instance)))
               void waitManagedProfileSettled(profileKey(instance)).then(release)
@@ -1180,17 +1224,32 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
             control.setPhase('stopping', pluginMessage('main.plugin.phase.stopping'))
           )
           try {
+            const before = await listPlugins(instance, 'zh', resolved)
+            const beforeIdentities = await packageIdentities(instance, resolved)
+            const previous = before.find((item) => item.name === name) ?? null
             await bundleStore.setEnabled(profileKey(instance), name, false)
-            await control.setPhase('removing', pluginMessage('main.plugin.phase.removing'))
-            await runManagedPlugin(instance, ['remove', name], resolved, defaultRegistry())
-            if ((await listPlugins(instance, 'zh', resolved)).some((item) => item.name === name))
-              throw new InstanceStoreError(
-                'invalid-state',
-                pluginMessage('main.plugin.update.installedMismatch')
-              )
-            await checkStateWriter.dropCheck(instance.id, name)
-            await updatePolicy.setLocked(instance.id, name, null)
-            return { hasHostSide, application: 'restart-required' }
+            try {
+              await control.setPhase('removing', pluginMessage('main.plugin.phase.removing'))
+              await runManagedPlugin(instance, ['remove', name], resolved, defaultRegistry())
+              if ((await listPlugins(instance, 'zh', resolved)).some((item) => item.name === name))
+                throw new InstanceStoreError(
+                  'invalid-state',
+                  pluginMessage('main.plugin.update.installedMismatch')
+                )
+              await checkStateWriter.dropCheck(instance.id, name)
+              await updatePolicy.setLocked(instance.id, name, null)
+              return { hasHostSide, application: 'restart-required' }
+            } catch (error) {
+              if (previous)
+                await restoreEnabledAfterFailure(
+                  instance,
+                  resolved,
+                  previous,
+                  beforeIdentities.get(name),
+                  error
+                )
+              throw error
+            }
           } finally {
             if (isManagedProfileQuarantined(profileKey(instance)))
               void waitManagedProfileSettled(profileKey(instance)).then(release)
