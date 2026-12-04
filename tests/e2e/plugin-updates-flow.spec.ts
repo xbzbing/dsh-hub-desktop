@@ -278,7 +278,7 @@ test('running managed instance requires explicit stop consent and reports the re
     throw new Error('Missing started local fixture instance')
   expect(afterStart.value.launcher).toBeNull()
   expect(afterStart.value.runCommand).toBe(started.command)
-  // 记录实时状态：fixture 的 dsh 子进程若在交互期间退出，下面要先把它拉回来，
+  // 记录实时状态：fixture 的 dsh 子进程若在交互期间退出，提交前要先把它拉回来，
   // 否则测的就不是「运行中实例的停止确认」。
   await win.evaluate((id) => {
     const target = window as unknown as { __hubStatus?: Record<string, string> }
@@ -307,7 +307,11 @@ test('running managed instance requires explicit stop consent and reports the re
   await expect(submit).toBeEnabled()
   await submit.click()
   const panel = win.getByTestId('upgrade-confirm-dialog').getByTestId('plugin-operation-panel')
-  await expect(panel).toContainText('停止实例', { timeout: E2E_TIMEOUT.operation })
+  // POSIX 上 fixture 收到 SIGTERM 后还要 1.5s 收尾，停止阶段稳定可观测；
+  // Windows 的停止是 taskkill 直接结束进程，阶段可能在一次渲染内结束，改由「pid 已消失」判定。
+  if (process.platform !== 'win32') {
+    await expect(panel).toContainText('停止实例', { timeout: E2E_TIMEOUT.operation })
+  }
   await expect(win.getByTestId('upgrade-confirm-dialog')).toBeHidden({
     timeout: E2E_TIMEOUT.operation
   })
@@ -319,7 +323,7 @@ test('running managed instance requires explicit stop consent and reports the re
   // POSIX 上进程收到 SIGTERM 会先写 stopped 再退出；Windows 的停止是 taskkill 直接结束进程，
   // 拿不到收尾回执，所以按「真实 pid 已经不在了」判定，两种平台都覆盖进程真的停掉。
   if (process.platform !== 'win32') expect(events.map((event) => event.event)).toContain('stopped')
-  const runningPid = events.find((event) => event.event === 'running')?.pid
+  const runningPid = events.filter((event) => event.event === 'running').at(-1)?.pid
   expect(typeof runningPid).toBe('number')
   const stillAlive = await app.evaluate((_electron, pid) => {
     try {
