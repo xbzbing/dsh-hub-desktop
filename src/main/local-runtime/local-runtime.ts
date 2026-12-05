@@ -4,7 +4,7 @@
  * 不 import Electron，状态只经 `onStatus` 向外发布，因此可脱离 Electron 单独测试。
  */
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import type {
   DshVersionProgressEvent,
   EnvironmentDiff,
@@ -262,13 +262,24 @@ export function createLocalRuntime(options: LocalRuntimeOptions): LocalRuntimeMa
   const runtimeProfilePaths = new Map<string, string>()
   const upgradingProfilePaths = new Map<string, string>()
   const childProfilePaths = new WeakMap<SpawnedProcess, string>()
+  /** 记录实际启动器；wrapper 还需 DSH_BIN 注入证据，不能借配置变更退化成默认启动。 */
+  const childLaunchContexts = new WeakMap<
+    SpawnedProcess,
+    { launcher: string | null; version: string; entryBound: boolean }
+  >()
   const pluginUpdateCancelGeneration = new Map<string, number>()
   const pendingStartDrainers = new Map<string, Set<() => void>>()
   /** 已创建的进程树在确认排空前保留，即使启动器已退出并丢失运行条目。 */
   const unconfirmedChildren = new Map<string, Set<SpawnedProcess>>()
   const observedChildExits = new WeakSet<SpawnedProcess>()
   const confirmedTreeStops = new WeakSet<SpawnedProcess>()
-  let activeSpawn: { id: string; gen: number } | null = null
+  let activeSpawn: {
+    id: string
+    gen: number
+    launcher: string | null
+    dshBin: string | null
+    version: string
+  } | null = null
 
   function profilePath(instance: LocalInstance): string {
     const home = instance.useDefaultSpace
@@ -305,14 +316,12 @@ export function createLocalRuntime(options: LocalRuntimeOptions): LocalRuntimeMa
   function assertProfileContext(
     instance: LocalInstance,
     current: LocalInstance,
-    identity: string
+    identity: string,
+    provenLauncher: string | null = null
   ): void {
-    // runCommand 是 Hub 回写的展示串（runtime-writeback），不能用来判断是否为自定义来源；
-    // 来源身份只看用户配置的 launcher：自定义 launcher 会绕开 Hub 安装的入口，实际 profile
-    // 无法证明，不能自动替换插件。
+    // null 与 dsh 都是直接启动；wrapper 必须与实际子进程的入口注入证据相符。
     if (
-      current.launcher !== null ||
-      instance.launcher !== null ||
+      (current.launcher ?? 'dsh') !== (provenLauncher ?? 'dsh') ||
       profilePath(current) !== identity ||
       current.dshVersion !== instance.dshVersion ||
       current.launcher !== instance.launcher
@@ -349,7 +358,16 @@ export function createLocalRuntime(options: LocalRuntimeOptions): LocalRuntimeMa
     if (current?.transport !== 'local' || current.id !== instance.id) {
       throw new InstanceStoreError('invalid-state', pluginMessage('main.plugin.runtime.unknown'))
     }
-    assertProfileContext(instance, current, identity)
+    const context = allowedEntry?.child ? childLaunchContexts.get(allowedEntry.child) : undefined
+    if (
+      allowedEntry !== undefined &&
+      (!context ||
+        context.version !== allowedEntry.version ||
+        (context.launcher !== null && !context.entryBound))
+    ) {
+      throw new InstanceStoreError('invalid-state', pluginMessage('main.plugin.runtime.unknown'))
+    }
+    assertProfileContext(instance, current, identity, context?.launcher)
     for (const id of pluginProfileCandidates(instance.id)) {
       const record = records.get(id)
       const paths = [
@@ -697,6 +715,15 @@ export function createLocalRuntime(options: LocalRuntimeOptions): LocalRuntimeMa
         unconfirmedChildren.set(activeSpawn.id, children)
         runtimeProfilePaths.set(activeSpawn.id, actualProfile)
         childProfilePaths.set(child, actualProfile)
+        childLaunchContexts.set(child, {
+          launcher: activeSpawn.launcher,
+          version: activeSpawn.version,
+          entryBound:
+            activeSpawn.dshBin !== null &&
+            isAbsolute(activeSpawn.dshBin) &&
+            invocation.env.DSH_BIN === activeSpawn.dshBin &&
+            invocation.env.DSH_HOME === invocation.cwd
+        })
         child.on('exit', () => observedChildExits.add(child))
       }
       return child
@@ -760,7 +787,13 @@ export function createLocalRuntime(options: LocalRuntimeOptions): LocalRuntimeMa
       // 关键:串行段要等到「就绪或退出」才结束 —— 端口探测与 dsh 实际绑定之间存在竞态窗口,
       // 若只等 spawn 就放行,两个实例会抢同一端口,后启动的那个会崩溃。
       const outcome = await enqueueStart(async () => {
-        activeSpawn = { id, gen }
+        activeSpawn = {
+          id,
+          gen,
+          launcher: launch.customLauncherName,
+          dshBin: launch.dshBin,
+          version: launch.version
+        }
         try {
           return await spawnAndWatch(id, gen, instance, launch)
         } finally {
@@ -1026,7 +1059,11 @@ export function createLocalRuntime(options: LocalRuntimeOptions): LocalRuntimeMa
               (child) => childProfilePaths.get(child) === identity
             )
           if (matches || actual) {
-            if (record?.transport === 'local' && record.launcher !== null) {
+            if (
+              record?.transport === 'local' &&
+              record.launcher !== null &&
+              record.launcher !== 'dsh'
+            ) {
               throw new InstanceStoreError(
                 'invalid-state',
                 pluginMessage('main.plugin.runtime.unknown')

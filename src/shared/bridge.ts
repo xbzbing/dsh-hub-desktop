@@ -31,6 +31,7 @@ import type {
   PluginInstallOptions,
   PluginInstallPlan,
   PluginMutationResult,
+  PluginRemoveOptions,
   PluginPackageInfo,
   PluginRegistryOptions,
   PluginSecurityOptions,
@@ -289,7 +290,11 @@ export interface DshHubBridge {
       options?: PluginUpgradeOptions
     ) => Promise<IpcResult<PluginMutationResult>>
     /** 卸载插件。 */
-    remove: (id: string, name: string) => Promise<IpcResult<PluginMutationResult>>
+    remove: (
+      id: string,
+      name: string,
+      options?: PluginRemoveOptions
+    ) => Promise<IpcResult<PluginMutationResult>>
     /** 启用/禁用插件（改 profile 加载清单，保留依赖；禁用后仍在列表可见）。 */
     setEnabled: (
       id: string,

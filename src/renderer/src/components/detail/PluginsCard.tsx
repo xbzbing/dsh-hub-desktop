@@ -35,6 +35,7 @@ import UpgradeConfirmDialog from './UpgradeConfirmDialog'
 import PluginVersionDialog from './PluginVersionDialog'
 import PluginOperationPanel from './PluginOperationPanel'
 import { isActivePluginOperation, usePluginOperations } from '../../lib/use-plugin-operations'
+import { pluginOperationFeedback } from '../../lib/plugin-operation-feedback'
 import type { UpgradeOutcome } from './UpgradeConfirmDialog'
 import {
   PluginRow,
@@ -257,12 +258,29 @@ export default function PluginsCard(props: { t: Translator; instanceId: string }
     Object.values(busy).some((row) => row.upgrading || row.removing || row.toggling)
   const { operations, error: operationError } = usePluginOperations(
     instanceId,
-    localMutationPending
+    localMutationPending,
+    (operation) => {
+      const msg = operation.error ?? t('detail.plugin.operation.error')
+      const logKey =
+        operation.kind === 'install'
+          ? 'detail.plugin.log.installFailed'
+          : operation.kind === 'upgrade'
+            ? 'detail.plugin.log.upgradeFailed'
+            : 'detail.plugin.log.removeFailed'
+      const toastKey =
+        operation.kind === 'install'
+          ? 'detail.plugin.installFailed'
+          : operation.kind === 'upgrade'
+            ? 'detail.plugin.upgradeFailed'
+            : 'detail.plugin.removeFailed'
+      const spec = operation.targetVersion
+        ? `${operation.name}@${operation.targetVersion}`
+        : operation.name
+      logActivity(t(logKey, { name: operation.name, spec, msg }))
+      toast('err', t(toastKey, { msg }))
+    }
   )
   const activeOperations = operations.filter(isActivePluginOperation)
-  const operationHistory = operations.filter(
-    (operation) => isActivePluginOperation(operation) || operation.phase === 'error'
-  )
   const previousActiveOperations = useRef(new Set<string>())
   useEffect(() => {
     const active = new Set(
@@ -540,35 +558,41 @@ export default function PluginsCard(props: { t: Translator; instanceId: string }
       plugins?.find((item) => item.name === name)?.versionLock
     )
       return { ok: false, message: t('detail.plugin.unlockVersion') }
-    setRowBusy(name, { upgrading: true })
-    logActivity(t('detail.plugin.log.upgrading', { name, version }))
-    // 登记在飞升级：确认框可「放到后台」，本卡卸载后重新挂载时据此认出这行仍在升级。
-    const result = await trackPluginUpgrade(
-      instanceId,
-      name,
-      BRIDGE.plugin.upgrade(instanceId, name, version, {
-        registry,
-        securityAcknowledged,
-        compatibilityAcknowledged,
-        operationId
+    const releaseFeedback = pluginOperationFeedback.begin(instanceId, operationId)
+    try {
+      setRowBusy(name, { upgrading: true })
+      logActivity(t('detail.plugin.log.upgrading', { name, version }))
+      // 登记在飞升级：确认框可「放到后台」，本卡卸载后重新挂载时据此认出这行仍在升级。
+      const result = await trackPluginUpgrade(
+        instanceId,
+        name,
+        BRIDGE.plugin.upgrade(instanceId, name, version, {
+          registry,
+          securityAcknowledged,
+          compatibilityAcknowledged,
+          operationId
+        })
+      )
+      setRowBusy(name, { upgrading: false })
+      if (!result.ok) {
+        logActivity(t('detail.plugin.log.upgradeFailed', { name, msg: result.message }))
+        toast('err', t('detail.plugin.upgradeFailed', { msg: result.message }))
+        pluginOperationFeedback.acknowledge(instanceId, operationId)
+        return { ok: false, message: result.message }
+      }
+      logActivity(t('detail.plugin.log.upgraded', { name, version }))
+      // 升级后该插件版本已变，自身旧检查结果失效——清掉它，其它插件的检查状态保留。
+      setChecks((prev) => {
+        const next = { ...prev }
+        delete next[name]
+        return next
       })
-    )
-    setRowBusy(name, { upgrading: false })
-    if (!result.ok) {
-      logActivity(t('detail.plugin.log.upgradeFailed', { name, msg: result.message }))
-      toast('err', t('detail.plugin.upgradeFailed', { msg: result.message }))
-      return { ok: false, message: result.message }
+      await load({ keepChecks: true })
+      afterMutation(name, result.value.application, result.value.refreshWarning)
+      return { ok: true }
+    } finally {
+      releaseFeedback()
     }
-    logActivity(t('detail.plugin.log.upgraded', { name, version }))
-    // 升级后该插件版本已变，自身旧检查结果失效——清掉它，其它插件的检查状态保留。
-    setChecks((prev) => {
-      const next = { ...prev }
-      delete next[name]
-      return next
-    })
-    await load({ keepChecks: true })
-    afterMutation(name, result.value.application, result.value.refreshWarning)
-    return { ok: true }
   }
 
   /** 启用/禁用插件：改 profile 的加载清单，禁用后仍在列表可见（可升级/卸载/再启用）。
@@ -610,21 +634,28 @@ export default function PluginsCard(props: { t: Translator; instanceId: string }
   const confirmRemove = async (): Promise<void> => {
     if (!BRIDGE || !removeTarget) return
     const { name } = removeTarget
-    setRemoveTarget(null)
-    setRowBusy(name, { removing: true })
-    logActivity(t('detail.plugin.log.removing', { name }))
-    const result = await BRIDGE.plugin.remove(instanceId, name)
-    setRowBusy(name, { removing: false })
-    if (!result.ok) {
-      logActivity(t('detail.plugin.log.removeFailed', { name, msg: result.message }))
-      toast('err', t('detail.plugin.removeFailed', { msg: result.message }))
-      return
+    const operationId = crypto.randomUUID()
+    const releaseFeedback = pluginOperationFeedback.begin(instanceId, operationId)
+    try {
+      setRemoveTarget(null)
+      setRowBusy(name, { removing: true })
+      logActivity(t('detail.plugin.log.removing', { name }))
+      const result = await BRIDGE.plugin.remove(instanceId, name, { operationId })
+      setRowBusy(name, { removing: false })
+      if (!result.ok) {
+        logActivity(t('detail.plugin.log.removeFailed', { name, msg: result.message }))
+        toast('err', t('detail.plugin.removeFailed', { msg: result.message }))
+        pluginOperationFeedback.acknowledge(instanceId, operationId)
+        return
+      }
+      logActivity(t('detail.plugin.log.removed', { name }))
+      policyOverrides.current.delete(name)
+      policyRevision.current.set(name, (policyRevision.current.get(name) ?? 0) + 1)
+      await load({ keepChecks: true })
+      afterMutation(name, result.value.application, result.value.refreshWarning)
+    } finally {
+      releaseFeedback()
     }
-    logActivity(t('detail.plugin.log.removed', { name }))
-    policyOverrides.current.delete(name)
-    policyRevision.current.set(name, (policyRevision.current.get(name) ?? 0) + 1)
-    await load({ keepChecks: true })
-    afterMutation(name, result.value.application, result.value.refreshWarning)
   }
 
   /** 安装开始：信息栏留痕（安装由对话框执行，失败错误就地显示在对话框内）。 */
@@ -742,7 +773,7 @@ export default function PluginsCard(props: { t: Translator; instanceId: string }
           {t('detail.plugin.operation.queryFailed', { msg: operationError })}
         </p>
       )}
-      {operationHistory.map((operation) => (
+      {activeOperations.map((operation) => (
         <PluginOperationPanel
           key={operation.operationId}
           t={t}

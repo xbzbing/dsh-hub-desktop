@@ -20,6 +20,7 @@ import { usePluginPlanSecurity } from '../../lib/use-plugin-security-check'
 import { trackPluginInstall } from '../../lib/plugin-install-tracker'
 import { usePluginOperations } from '../../lib/use-plugin-operations'
 import PluginOperationPanel from './PluginOperationPanel'
+import { pluginOperationFeedback } from '../../lib/plugin-operation-feedback'
 
 const BRIDGE = window.dshHub
 
@@ -145,47 +146,54 @@ export default function InstallPluginDialog(props: {
     if (confirmed.compatible === false && !riskAccepted) return
     if (securityChecking || securityBlockedNow) return
     const id = crypto.randomUUID()
-    setOperationId(id)
-    setBusy(true)
-    setInstalling(true)
-    setInstallError(null)
-    onInstallStart(confirmed)
-    // 登记在飞安装：对话框可「放到后台」收起，插件卡据此显示进度并在结束后刷新列表。
-    const result = await trackPluginInstall(
-      instanceId,
-      confirmed.installSpec,
-      bridge.plugin.install(instanceId, confirmed.installSpec, {
-        enable: enableAfter,
-        registry,
-        securityAcknowledged: securityAck,
-        compatibilityAcknowledged: riskAccepted,
-        operationId: id
-      })
-    )
-    if (!result.ok) {
-      if (backgroundedRef.current) {
-        // 已放到后台：对话框已收起，失败只能由信息栏留痕并弹提示。
+    const releaseFeedback = pluginOperationFeedback.begin(instanceId, id)
+    try {
+      setOperationId(id)
+      setBusy(true)
+      setInstalling(true)
+      setInstallError(null)
+      onInstallStart(confirmed)
+      // 登记在飞安装：对话框可「放到后台」收起，插件卡据此显示进度并在结束后刷新列表。
+      const result = await trackPluginInstall(
+        instanceId,
+        confirmed.installSpec,
+        bridge.plugin.install(instanceId, confirmed.installSpec, {
+          enable: enableAfter,
+          registry,
+          securityAcknowledged: securityAck,
+          compatibilityAcknowledged: riskAccepted,
+          operationId: id
+        })
+      )
+      if (!result.ok) {
+        if (backgroundedRef.current) {
+          // 已放到后台：对话框已收起，失败只能由信息栏留痕并弹提示。
+          onInstallFailed(confirmed, result.message)
+          toast('err', t('detail.plugin.installFailed', { msg: result.message }))
+          pluginOperationFeedback.acknowledge(instanceId, id)
+          return
+        }
+        setInstalling(false)
+        setBusy(false)
+        setInstallError(result.message)
         onInstallFailed(confirmed, result.message)
-        toast('err', t('detail.plugin.installFailed', { msg: result.message }))
+        pluginOperationFeedback.acknowledge(instanceId, id)
         return
       }
+      await onInstalled(confirmed, {
+        enable: enableAfter,
+        registry,
+        application: result.value.application,
+        refreshWarning: result.value.refreshWarning
+      })
+      // 已「放到后台」：对话框已收起，收尾不再碰它的状态（否则会关掉用户此刻打开的另一个对话框）。
+      if (backgroundedRef.current) return
       setInstalling(false)
       setBusy(false)
-      setInstallError(result.message)
-      onInstallFailed(confirmed, result.message)
-      return
+      onClose()
+    } finally {
+      releaseFeedback()
     }
-    await onInstalled(confirmed, {
-      enable: enableAfter,
-      registry,
-      application: result.value.application,
-      refreshWarning: result.value.refreshWarning
-    })
-    // 已「放到后台」：对话框已收起，收尾不再碰它的状态（否则会关掉用户此刻打开的另一个对话框）。
-    if (backgroundedRef.current) return
-    setInstalling(false)
-    setBusy(false)
-    onClose()
   }
 
   const close = (): void => {

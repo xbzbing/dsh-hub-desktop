@@ -36,6 +36,35 @@ afterEach(async () => {
 const VALID_LOCAL = { transport: 'local', name: 'IPC 实例' }
 
 describe('registerIpc：插件管理', () => {
+  it('plugin:remove：转发可选操作标识，保留二参调用并拒绝非法标识', async () => {
+    const created = (await invoke('instances:create', VALID_LOCAL)) as {
+      ok: boolean
+      value: { id: string }
+    }
+    const operationId = 'dc2b5b96-9a8c-4b5e-8a7a-37d4e5d69547'
+    expect(
+      await invoke('plugin:remove', created.value.id, 'demo-plugin', { operationId })
+    ).toMatchObject({ ok: true })
+    expect(pluginManagerFake.remove).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: created.value.id }),
+      'demo-plugin',
+      { operationId }
+    )
+    expect(await invoke('plugin:remove', created.value.id, 'demo-plugin')).toMatchObject({
+      ok: true
+    })
+    expect(pluginManagerFake.remove).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: created.value.id }),
+      'demo-plugin',
+      {}
+    )
+    const calls = pluginManagerFake.remove.mock.calls.length
+    expect(
+      await invoke('plugin:remove', created.value.id, 'demo-plugin', { operationId: 'unsafe' })
+    ).toMatchObject({ ok: false, code: 'invalid-input' })
+    expect(pluginManagerFake.remove).toHaveBeenCalledTimes(calls)
+  })
+
   it('plugin:listVersions：目录来源经枚举校验，不能传任意地址', async () => {
     const created = (await invoke('instances:create', VALID_LOCAL)) as {
       ok: boolean

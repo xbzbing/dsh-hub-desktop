@@ -12,6 +12,7 @@ import { localInstance, makeFakeChild, makeFakeInstaller, readyLine } from './lo
 import type { FakeChild } from './local-runtime.testkit'
 import { canonicalProfilePath } from './profile-path'
 import type { Entry } from './entry'
+import type { SpawnLike } from '../transport/spawn'
 
 const processState = vi.hoisted(() => ({
   waitExit: vi.fn(async () => true),
@@ -73,7 +74,7 @@ function harness(
   const instance = localInstance(instanceOverrides)
   const records = new Map([[instance.id, instance]])
   const children: FakeChild[] = []
-  const spawn = vi.fn(() => {
+  const spawn = vi.fn<SpawnLike>(() => {
     const child = makeFakeChild({ pid: 999_700 - children.length })
     child.kill = vi.fn((signal: NodeJS.Signals) => {
       child.killCall.push(signal)
@@ -202,14 +203,120 @@ describe('non-stopping plugin profile lease', () => {
     expect(processState.killTree).not.toHaveBeenCalled()
   })
 
-  it('rejects custom launchers even when the managed process is ready', async () => {
-    const h = harness({}, { launcher: 'dush' })
+  it.each(['offline', 'live'] as const)(
+    'accepts an explicit dsh launcher for a %s profile',
+    async (mode) => {
+      const h = harness({}, { launcher: 'dsh' })
+      if (mode === 'live') await h.boot()
+      const lease = await h.manager.acquirePluginProfile(h.instance)
+      expect(lease.mode).toBe(mode)
+      await expect(lease.assertCurrent()).resolves.toBeUndefined()
+      expect(h.children.every((child) => child.killCall.length === 0)).toBe(true)
+      lease.release()
+    }
+  )
+
+  it.each([
+    { launcher: 'dush', useDefaultSpace: false },
+    { launcher: 'duush', useDefaultSpace: false },
+    { launcher: 'dush', useDefaultSpace: true },
+    { launcher: 'duush', useDefaultSpace: true }
+  ] as const)(
+    'binds a ready wrapper to the dsh and profile injected at spawn: %j',
+    async (record) => {
+      const h = harness({}, record)
+      await h.boot()
+      const invocation = h.spawn.mock.calls[0]![0]
+      expect(invocation.env.DSH_BIN).toBe('/fake/dsh')
+      expect(invocation.env.DSH_HOME).toBe(invocation.cwd)
+      expect(invocation.args).toContain('--profile')
+      const lease = await h.manager.acquirePluginProfile(h.instance)
+      expect(lease).toMatchObject({ mode: 'live', version: '9.9.9', port: 31234 })
+      await expect(lease.assertCurrent()).resolves.toBeUndefined()
+      expect(h.children[0]?.killCall).toEqual([])
+      lease.release()
+    }
+  )
+
+  it.each(['dush', 'duush'] as const)(
+    'rejects a ready %s wrapper without a resolved dsh entry even with a recorded version',
+    async (launcher) => {
+      const h = harness(
+        { pathProbe: { probe: async () => null } },
+        { launcher, useDefaultSpace: true, dshVersion: '9.9.9' }
+      )
+      await h.boot()
+      expect(h.spawn.mock.calls[0]![0].env.DSH_BIN).toBeUndefined()
+      await expect(h.manager.acquirePluginProfile(h.instance)).rejects.toMatchObject({
+        code: 'invalid-state'
+      })
+      expect(h.children[0]?.killCall).toEqual([])
+    }
+  )
+
+  it.each(['dush', 'duush'] as const)(
+    'does not use the configured %s launcher as offline identity evidence',
+    async (launcher) => {
+      const h = harness({}, { launcher })
+      await expect(h.manager.acquirePluginProfile(h.instance)).rejects.toMatchObject({
+        code: 'invalid-state'
+      })
+      expect(h.spawn).not.toHaveBeenCalled()
+    }
+  )
+
+  it('rejects a wrapper whose dsh entry was only a relative command', async () => {
+    const h = harness(
+      { pathProbe: { probe: async () => ({ command: 'dsh', version: '9.9.9' }) } },
+      { launcher: 'duush', useDefaultSpace: true }
+    )
     await h.boot()
     await expect(h.manager.acquirePluginProfile(h.instance)).rejects.toMatchObject({
       code: 'invalid-state'
     })
     expect(h.children[0]?.killCall).toEqual([])
   })
+
+  it.each([null, 'dsh', 'duush'] as const)(
+    'rejects a ready wrapper when its record launcher is replaced with %s before acquisition',
+    async (launcher) => {
+      const h = harness({}, { launcher: 'dush' })
+      await h.boot()
+      const edited = { ...h.instance, launcher }
+      h.records.set(h.instance.id, edited)
+      await expect(h.manager.acquirePluginProfile(edited)).rejects.toMatchObject({
+        code: 'invalid-state'
+      })
+      expect(h.children[0]?.killCall).toEqual([])
+    }
+  )
+
+  it.each([
+    { command: null, launcher: null },
+    { command: null, launcher: 'dsh' },
+    { command: 'dsh', launcher: null },
+    { command: 'dsh', launcher: 'dsh' }
+  ] as const)(
+    'does not turn an unproven wrapper into a default runtime by editing its record: %j',
+    async (edit) => {
+      const h = harness(
+        {
+          pathProbe: {
+            probe: async () =>
+              edit.command === null ? null : { command: edit.command, version: '9.9.9' }
+          }
+        },
+        { launcher: 'duush', useDefaultSpace: true, dshVersion: '9.9.9' }
+      )
+      await h.boot()
+      const edited = { ...h.instance, launcher: edit.launcher }
+      h.records.set(h.instance.id, edited)
+      await expect(h.manager.acquirePluginProfile(edited)).rejects.toMatchObject({
+        code: 'invalid-state'
+      })
+      expect(h.children[0]?.killCall).toEqual([])
+    }
+  )
 
   it('rejects starting processes without cancelling or stopping them', async () => {
     const h = harness()

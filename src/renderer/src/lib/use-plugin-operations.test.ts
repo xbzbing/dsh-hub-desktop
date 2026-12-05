@@ -51,6 +51,24 @@ describe('plugin operation observer', () => {
     expect(vi.getTimerCount()).toBe(0)
     stop()
   })
+  it('reports a recovered failure on the first snapshot without restarting polling', async () => {
+    vi.useFakeTimers()
+    const onFailure = vi.fn()
+    const failed = { ...operation, phase: 'error', canCancel: false, error: 'interrupted' }
+    const query = vi.fn().mockResolvedValue({ ok: true, value: [failed] })
+    const stop = observePluginOperations({
+      query,
+      pending: false,
+      onSnapshot: vi.fn(),
+      onError: vi.fn(),
+      feedback: { instanceId: operation.instanceId, onFailure }
+    })
+    await vi.runAllTimersAsync()
+    expect(onFailure).toHaveBeenCalledExactlyOnceWith(failed)
+    expect(query).toHaveBeenCalledTimes(1)
+    expect(vi.getTimerCount()).toBe(0)
+    stop()
+  })
   it('unmount clears timers and ignores delayed responses', async () => {
     vi.useFakeTimers()
     const onSnapshot = vi.fn()
@@ -61,6 +79,84 @@ describe('plugin operation observer', () => {
     await vi.runAllTimersAsync()
     expect(query).toHaveBeenCalledTimes(1)
     expect(vi.getTimerCount()).toBe(0)
+  })
+  it('a failed recovery callback does not stop polling a separate active operation', async () => {
+    vi.useFakeTimers()
+    const failed = { ...operation, operationId: 'feedback-callback-error', phase: 'error' }
+    const query = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, value: [failed, operation] })
+      .mockResolvedValue({ ok: true, value: [{ ...operation, phase: 'done' }] })
+    const onError = vi.fn()
+    const stop = observePluginOperations({
+      query,
+      pending: false,
+      onSnapshot: vi.fn(),
+      onError,
+      feedback: {
+        instanceId: operation.instanceId,
+        onFailure: () => {
+          throw new Error('feedback unavailable')
+        }
+      }
+    })
+    await vi.runAllTimersAsync()
+    expect(query).toHaveBeenCalledTimes(2)
+    expect(onError).toHaveBeenCalledWith('feedback unavailable')
+    expect(vi.getTimerCount()).toBe(0)
+    stop()
+  })
+  it('reports active-to-error transitions only once across concurrent and remounted observers', async () => {
+    vi.useFakeTimers()
+    const active = { ...operation, operationId: 'active-to-error' }
+    const failed = { ...active, phase: 'error', error: 'installation failed', canCancel: false }
+    const onFailure = vi.fn()
+    const query = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, value: [active] })
+      .mockResolvedValue({ ok: true, value: [failed] })
+    const input = {
+      query,
+      pending: false,
+      onSnapshot: vi.fn(),
+      onError: vi.fn(),
+      feedback: { instanceId: operation.instanceId, onFailure }
+    }
+    const stop = observePluginOperations(input)
+    await vi.runAllTimersAsync()
+    const stopOther = observePluginOperations(input)
+    await vi.runAllTimersAsync()
+    stop()
+    const stopRemounted = observePluginOperations(input)
+    await vi.runAllTimersAsync()
+    expect(onFailure).toHaveBeenCalledExactlyOnceWith(failed)
+    expect(query).toHaveBeenCalledTimes(4)
+    stopOther()
+    stopRemounted()
+  })
+  it('ignores a delayed failed snapshot from an unmounted observer', async () => {
+    const failed: PluginOperationSnapshot = {
+      ...operation,
+      operationId: 'stale-failed-snapshot',
+      phase: 'error'
+    }
+    let resolve!: (value: { ok: true; value: (typeof failed)[] }) => void
+    const query = () =>
+      new Promise<{ ok: true; value: (typeof failed)[] }>((done) => {
+        resolve = done
+      })
+    const onFailure = vi.fn()
+    const stop = observePluginOperations({
+      query,
+      pending: false,
+      onSnapshot: vi.fn(),
+      onError: vi.fn(),
+      feedback: { instanceId: operation.instanceId, onFailure }
+    })
+    stop()
+    resolve({ ok: true, value: [failed] })
+    await Promise.resolve()
+    expect(onFailure).not.toHaveBeenCalled()
   })
   it('caps active polling and stops on errors without fabricating success', async () => {
     vi.useFakeTimers()

@@ -1,4 +1,7 @@
-import { describe, expect, it, vi } from 'vitest'
+import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { basename, dirname, join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPluginOperations } from './plugin-operations'
 import { ManagedPluginCommandError } from './plugin-managed-command'
 
@@ -169,5 +172,82 @@ describe('plugin operations', () => {
       result: null,
       error: '子进程结果未确认，需核对实际 profile 状态'
     })
+  })
+})
+
+describe('persistent plugin operation identity', () => {
+  let dataRoot: string
+  beforeEach(async () => {
+    dataRoot = await mkdtemp(join(tmpdir(), 'hub-plugin-operations-'))
+  })
+  afterEach(async () => {
+    const target = await realpath(dataRoot)
+    expect(dirname(target)).toBe(await realpath(tmpdir()))
+    expect(basename(target)).toBe(basename(dataRoot))
+    expect(basename(target)).toMatch(/^hub-plugin-operations-/)
+    await rm(target, { recursive: true, force: true })
+  })
+
+  it('同一 UUID 不得由其它实例复用，重建控制器也不能绕过持久认领', async () => {
+    const operations = createPluginOperations(dataRoot)
+    const profile = join(dataRoot, 'profile')
+    const request = { ...intent, operationId: 'dc2b5b96-9a8c-4b5e-8a7a-37d4e5d69547' }
+    await operations.run('first', profile, request, async () => result)
+    const work = vi.fn(async () => result)
+    for (const controller of [operations, createPluginOperations(dataRoot)]) {
+      await expect(controller.run('second', profile, request, work)).rejects.toMatchObject({
+        code: 'invalid-state'
+      })
+    }
+    expect(work).not.toHaveBeenCalled()
+  })
+
+  it('未知结果落盘后重建控制器仍拒绝重发，不执行第二次写入', async () => {
+    const operations = createPluginOperations(dataRoot)
+    const profile = join(dataRoot, 'profile')
+    const request = { ...intent, operationId: 'dc2b5b96-9a8c-4b5e-8a7a-37d4e5d69547' }
+    await expect(
+      operations.run('first', profile, request, async () => {
+        throw new ManagedPluginCommandError('managed-protocol', 'operation outcome unknown')
+      })
+    ).rejects.toThrow('operation outcome unknown')
+    const restored = createPluginOperations(dataRoot)
+    const work = vi.fn(async () => result)
+    await expect(restored.run('first', profile, request, work)).rejects.toMatchObject({
+      code: 'invalid-state'
+    })
+    expect((await restored.list('first'))[0]).toMatchObject({ phase: 'error', result: null })
+    expect(work).not.toHaveBeenCalled()
+  })
+
+  it('未结束的持久回执恢复为中断，不能以相同 UUID 启动新写入', async () => {
+    const operations = createPluginOperations(dataRoot)
+    const profile = join(dataRoot, 'profile')
+    const request = { ...intent, operationId: 'dc2b5b96-9a8c-4b5e-8a7a-37d4e5d69547' }
+    const entered = deferred()
+    const release = deferred()
+    const running = operations.run('first', profile, request, async () => {
+      entered.resolve()
+      await release.promise
+      return result
+    })
+    await entered.promise
+    try {
+      const restored = createPluginOperations(dataRoot)
+      const work = vi.fn(async () => result)
+      const snapshot = (await restored.list('first'))[0]
+      expect(snapshot).toMatchObject({ phase: 'error', canCancel: false, result: null })
+      expect(snapshot?.error).toContain('被中断')
+      release.resolve()
+      await running
+      expect(operations.busy(profile)).toBe(false)
+      await expect(restored.run('first', profile, request, work)).rejects.toMatchObject({
+        code: 'invalid-state'
+      })
+      expect(work).not.toHaveBeenCalled()
+    } finally {
+      release.resolve()
+      await running
+    }
   })
 })

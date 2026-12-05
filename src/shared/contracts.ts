@@ -295,6 +295,13 @@ export const PLUGIN_UPGRADE_OPTIONS_SCHEMA = z.object({
 
 export type PluginUpgradeOptions = z.infer<typeof PLUGIN_UPGRADE_OPTIONS_SCHEMA>
 
+/** 卸载的操作标识用于关联回执，不授予额外操作权限。 */
+export const PLUGIN_REMOVE_OPTIONS_SCHEMA = z.object({
+  operationId: z.string().uuid().optional()
+})
+
+export type PluginRemoveOptions = z.infer<typeof PLUGIN_REMOVE_OPTIONS_SCHEMA>
+
 /** 安全检查参数：安装源档位 + 是否绕过 10 分钟内存缓存重新检查。 */
 export const PLUGIN_SECURITY_OPTIONS_SCHEMA = z.object({
   registry: PLUGIN_REGISTRY_SCHEMA.optional(),

@@ -2533,7 +2533,6 @@ details.adv[open] {
   border-radius: 8px;
   transition: background-color 0.12s ease;
 }
-.plugin-row:hover,
 .plugin-row:has(:focus-visible) {
   background: var(--info-soft);
 }
@@ -2621,6 +2620,13 @@ details.adv[open] {
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
+  margin: -8px;
+  padding: 8px;
+  border-radius: 8px;
+  transition: background-color 0.12s ease;
+}
+.plugin-row-head:hover {
+  background: var(--info-soft);
 }
 .plugin-expand {
   display: flex;

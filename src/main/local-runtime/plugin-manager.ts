@@ -23,6 +23,7 @@ import type {
   PluginInstallOptions,
   PluginInstallPlan,
   PluginMutationResult,
+  PluginRemoveOptions,
   PluginPackageInfo,
   PluginRegistryOption,
   PluginSecurityOptions,
@@ -229,7 +230,11 @@ export interface PluginManager {
     version: string,
     options?: PluginUpgradeOptions
   ): Promise<PluginMutationResult>
-  remove(instance: LocalInstance, name: string): Promise<PluginMutationResult>
+  remove(
+    instance: LocalInstance,
+    name: string,
+    options?: PluginRemoveOptions
+  ): Promise<PluginMutationResult>
   /** 读取该实例的持久化检查状态（含在飞检查），供渲染层挂载时恢复标记。 */
   checkState(instance: LocalInstance): Promise<PluginCheckSnapshot>
   /** 启用/禁用插件（改 profile 的 bundles，保留 dependencies）；返回变更后的状态。 */
@@ -1246,11 +1251,17 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
       )
     },
 
-    async remove(instance, name): Promise<PluginMutationResult> {
+    async remove(instance, name, options = {}): Promise<PluginMutationResult> {
       return pluginOperations.run(
         instance.id,
         profileKey(instance),
-        { name, kind: 'remove', targetVersion: null, intent: 'user-uninstall' },
+        {
+          name,
+          kind: 'remove',
+          targetVersion: null,
+          intent: 'user-uninstall',
+          operationId: options.operationId
+        },
         async (control) => {
           const resolved = await resolveDshEntry(instance)
           const hasHostSide = await hostSideOf(instance, name, resolved)

@@ -161,6 +161,23 @@ describe('createPluginManager mutations', () => {
     expect(removeCall[1]).toContain('@xbzbing/dsh-git-panel')
   })
 
+  it('remove：回执绑定调用方操作标识，同意图不重复卸载，不同目标不能复用标识', async () => {
+    const run = fakeRun()
+    const manager = createPluginManager(baseOptions(run))
+    const instance = localInstance()
+    const operationId = 'dc2b5b96-9a8c-4b5e-8a7a-37d4e5d69547'
+    const result = await manager.remove(instance, NAME, { operationId })
+    expect(await manager.operations(instance)).toEqual([
+      expect.objectContaining({ operationId, name: NAME, kind: 'remove', phase: 'done' })
+    ])
+    const mutations = run.mock.calls.filter(([, args]) => args.includes('remove')).length
+    expect(await manager.remove(instance, NAME, { operationId })).toEqual(result)
+    expect(run.mock.calls.filter(([, args]) => args.includes('remove'))).toHaveLength(mutations)
+    await expect(manager.remove(instance, 'other-plugin', { operationId })).rejects.toMatchObject({
+      code: 'invalid-input'
+    })
+  })
+
   it('profileHasHmr：web profile 与含 web-app bundle 的 profile 有 HMR，其余保守为无', () => {
     expect(profileHasHmr('web', null)).toBe(true)
     expect(profileHasHmr('my-web', ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'])).toBe(
