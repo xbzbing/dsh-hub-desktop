@@ -18,6 +18,7 @@ import type {
 import { InstanceStoreError } from '../../registry/instance-store'
 import { pluginMessage } from '../plugin-messages'
 import { classifyPluginSpec, splitNpmSpec } from '../plugin-spec'
+import { createRegistryArtifactFetcher } from '../plugin-registry-fetcher'
 import { SECURITY_LIMITS } from './limits'
 import { defaultSecurityFetcher, type SecurityFetcher } from './net'
 import {
@@ -346,6 +347,7 @@ function verifyRawArtifactStructure(raw: Buffer, name: string, version: string):
   }
   let offset = 0
   let headers = 0
+  let pendingPaxSize: number | null = null
   while (
     offset + 512 <= raw.length &&
     raw.subarray(offset, offset + 512).some((byte) => byte !== 0)
@@ -382,6 +384,13 @@ function verifyRawArtifactStructure(raw: Buffer, name: string, version: string):
     safePath(readString(0, 100))
     safePath(readString(345, 155))
     const type = readString(156, 1)
+    // 冗余 size 只验证紧邻普通文件头，不参与导航，也不能跨元数据头传播。
+    if (pendingPaxSize !== null) {
+      if ((type !== '0' && type !== '') || size !== pendingPaxSize) {
+        throw new Error(pluginMessage('main.plugin.artifact.unsafePaxOverride'))
+      }
+      pendingPaxSize = null
+    }
     const payload = raw.subarray(offset + 512, offset + 512 + size)
     if (type === 'K') throw new Error(pluginMessage('main.plugin.artifact.unsafeLink'))
     if (type === 'L') {
@@ -409,7 +418,22 @@ function verifyRawArtifactStructure(raw: Buffer, name: string, version: string):
           throw new Error(pluginMessage('main.plugin.artifact.invalidPax'))
         const key = record.slice(0, equals)
         const value = record.slice(equals + 1, -1)
-        if (key === 'size' || key === 'linkpath' || (type === 'g' && key === 'path')) {
+        if (key === 'size') {
+          if (
+            type !== 'x' ||
+            pendingPaxSize !== null ||
+            value.length > 16 ||
+            !/^(?:0|[1-9][0-9]*)$/.test(value)
+          ) {
+            throw new Error(pluginMessage('main.plugin.artifact.unsafePaxOverride'))
+          }
+          const repeatedSize = Number(value)
+          if (!Number.isSafeInteger(repeatedSize)) {
+            throw new Error(pluginMessage('main.plugin.artifact.unsafePaxOverride'))
+          }
+          pendingPaxSize = repeatedSize
+        }
+        if (key === 'linkpath' || (type === 'g' && key === 'path')) {
           throw new Error(pluginMessage('main.plugin.artifact.unsafePaxOverride'))
         }
         if (key === 'path') safePath(value)
@@ -419,6 +443,8 @@ function verifyRawArtifactStructure(raw: Buffer, name: string, version: string):
     offset += 512 + Math.ceil(size / 512) * 512
     if (offset > raw.length) throw new Error(pluginMessage('main.plugin.artifact.truncated'))
   }
+  if (pendingPaxSize !== null)
+    throw new Error(pluginMessage('main.plugin.artifact.unsafePaxOverride'))
   if (raw.length - offset < 1024 || raw.subarray(offset).some((byte) => byte !== 0)) {
     throw new Error(pluginMessage('main.plugin.artifact.invalidEndMarker'))
   }
@@ -710,7 +736,9 @@ function mergeChecks(checks: readonly PluginSecurityCheck[]): PluginSecurityChec
 
 async function checkNpm(
   input: SecurityCheckInput,
-  deps: Required<Pick<PluginSecurityCheckerDeps, 'fetcher' | 'now'>>,
+  deps: Required<Pick<PluginSecurityCheckerDeps, 'fetcher' | 'now'>> & {
+    registryFetcher?: (registry: PluginRegistryOption) => SecurityFetcher
+  },
   started: number,
   onArtifact?: (artifact: VerifiedPluginArtifact) => void
 ): Promise<PluginSecurityReport> {
@@ -719,9 +747,10 @@ async function checkNpm(
     throw new InstanceStoreError('invalid-input', `安全检查需要精确版本：${name}@x.y.z`)
   }
   const nowMs = deps.now()
-  const manifest = await fetchVersionManifest(deps.fetcher, input.registry, name, requested)
+  const registryFetcher = deps.registryFetcher?.(input.registry) ?? deps.fetcher
+  const manifest = await fetchVersionManifest(registryFetcher, input.registry, name, requested)
   const [packument, downloads, vulns, installedVersion] = await Promise.all([
-    fetchPackument(deps.fetcher, input.registry, name),
+    fetchPackument(registryFetcher, input.registry, name),
     fetchDownloads(deps.fetcher, name),
     queryOsv(deps.fetcher, name, requested),
     Promise.resolve(
@@ -735,7 +764,7 @@ async function checkNpm(
   if (installedVersion !== null && installedVersion !== requested) {
     try {
       installedManifest = await fetchVersionManifest(
-        deps.fetcher,
+        registryFetcher,
         input.registry,
         name,
         installedVersion
@@ -752,7 +781,7 @@ async function checkNpm(
 
   let bytes: Buffer
   try {
-    bytes = await deps.fetcher.fetchBytes(tarballUrl, {
+    bytes = await registryFetcher.fetchBytes(tarballUrl, {
       timeoutMs: SECURITY_LIMITS.requestTimeoutMs,
       maxBytes: SECURITY_LIMITS.maxTarballBytes
     })
@@ -1204,7 +1233,11 @@ export function createPluginSecurityChecker(
 ): PluginSecurityChecker {
   const fetcher = options.fetcher ?? defaultSecurityFetcher
   const now = options.now ?? Date.now
-  const deps = { fetcher, now }
+  const deps = {
+    fetcher,
+    now,
+    ...(options.fetcher === undefined ? { registryFetcher: createRegistryArtifactFetcher } : {})
+  }
   const cache = new Map<string, { report: PluginSecurityReport; expiresAt: number }>()
   const inFlight = new Map<string, Promise<PluginSecurityReport>>()
   const artifacts = new Map<string, VerifiedPluginArtifact & { expiresAt: number }>()

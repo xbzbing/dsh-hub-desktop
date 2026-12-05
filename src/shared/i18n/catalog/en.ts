@@ -1145,6 +1145,15 @@ export const EN_MESSAGES = {
     'Cannot read the version catalog for {name}; check the plugin source or network and try again',
   'main.plugin.artifact.responseTooLarge': 'The package response exceeds the size limit',
   'main.plugin.artifact.metadataParseFailed': 'Version metadata cannot be parsed',
+  'main.plugin.artifact.fetchFailed':
+    'Could not fetch {resource}: {reason}. Check the selected package source or network',
+  'main.plugin.artifact.fetchMetadata': 'version metadata',
+  'main.plugin.artifact.fetchTarball': 'the plugin package',
+  'main.plugin.artifact.fetchNetwork': 'network connection failed',
+  'main.plugin.artifact.fetchTimeout': 'request timed out',
+  'main.plugin.artifact.fetchRedirect': 'the package source returned an untrusted redirect',
+  'main.plugin.artifact.fetchHttp': 'the package source returned HTTP {status}',
+  'main.plugin.artifact.fetchRead': 'response reading was interrupted',
   'main.plugin.artifact.cancelled': 'Plugin artifact preparation was cancelled',
   'main.plugin.artifact.invalidTarget':
     'Plugin artifacts require a valid package name and exact version',

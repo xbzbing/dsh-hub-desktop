@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
+import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { createPluginManager, type PluginManagerOptions } from './plugin-manager'
+import { createPluginArtifactPreparer } from './plugin-artifacts'
+import { wrap } from '../ipc/ipc-utils'
 import {
   LIST_JSON,
   baseOptions,
@@ -50,6 +55,14 @@ function writes(run: StatefulRun): string[][] {
   return run.mock.calls
     .map(([, args]) => args)
     .filter((args) => !args.includes('store') && (args.includes('add') || args.includes('remove')))
+}
+
+async function removePreparationTestRoot(root: string): Promise<void> {
+  const allowed = await realpath(tmpdir())
+  if (dirname(root) !== allowed || !root.startsWith(join(allowed, 'hub-preparation-failure-'))) {
+    throw new Error('Refuse cleanup outside the isolated preparation test root')
+  }
+  await rm(root, { recursive: true, force: true })
 }
 
 describe('plugin update executor through manager', () => {
@@ -194,6 +207,69 @@ describe('plugin update executor through manager', () => {
       expect(fixture.dispose).toHaveBeenCalledTimes(failure === 'artifact' ? 0 : 1)
     }
   )
+
+  it.each([
+    { stage: 'metadata', resource: '版本元数据' },
+    { stage: 'tarball', resource: '插件包体' }
+  ])('默认 $stage 取数失败反馈为 io-error 且不进入包切换', async ({ stage, resource }) => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'hub-preparation-failure-')))
+    try {
+      const fixture = setup()
+      const bundles = fakeBundles({ bundles: [NAME], dependencies: [NAME] })
+      const acquireProfile = vi.fn()
+      const executeLive = vi.fn()
+      const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (request) => {
+        if (stage === 'tarball' && String(request).endsWith('/1.2.0')) {
+          return new Response(
+            JSON.stringify({
+              name: NAME,
+              version: '1.2.0',
+              dist: {
+                tarball:
+                  'https://registry.npmjs.org/@xbzbing/dsh-git-panel/-/dsh-git-panel-1.2.0.tgz',
+                integrity: `sha512-${Buffer.alloc(64).toString('base64')}`
+              }
+            })
+          )
+        }
+        throw new TypeError('fetch failed: sensitive upstream details')
+      })
+      try {
+        const manager = createPluginManager({
+          ...fixture.options,
+          artifactPreparer: createPluginArtifactPreparer({ dataRoot: root }),
+          bundleStore: bundles.store,
+          acquireProfile,
+          executeLive
+        })
+        const instance = localInstance()
+        const reply = await wrap(() =>
+          manager.upgrade(instance, NAME, '1.2.0', { registry: 'npmjs' })
+        )
+        expect(reply).toMatchObject({ ok: false, code: 'io-error' })
+        if (reply.ok) throw new Error('Expected artifact preparation to fail')
+        expect(reply.message).toContain(resource)
+        expect(reply.message).not.toContain('sensitive upstream')
+        expect((await manager.operations(instance))[0]).toMatchObject({
+          phase: 'error',
+          error: reply.message
+        })
+        expect(acquireProfile).not.toHaveBeenCalled()
+        expect(executeLive).not.toHaveBeenCalled()
+        expect(fixture.lease).not.toHaveBeenCalled()
+        expect(fixture.managed).not.toHaveBeenCalled()
+        expect(writes(fixture.run)).toEqual([])
+        expect(bundles.calls).toEqual([])
+        expect((await manager.list(instance)).find((item) => item.name === NAME)?.version).toBe(
+          '1.1.0'
+        )
+      } finally {
+        fetchMock.mockRestore()
+      }
+    } finally {
+      await removePreparationTestRoot(root)
+    }
+  })
 
   it.each([
     { name: 'other-plugin' },
