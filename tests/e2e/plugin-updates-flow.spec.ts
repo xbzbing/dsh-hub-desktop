@@ -501,6 +501,8 @@ test('failed upgrades and installs retain error feedback without accumulating li
   await openDetail(win)
   await expect(win.getByTestId('plugin-row-demo-plugin')).toContainText('1.0.0')
   await expect(listPanels).toHaveCount(0)
+  await expect(win.locator('.toast.t-err')).toHaveCount(0)
+  await expect(win.getByTestId('detail-logbar-body')).not.toContainText('失败')
   const operations = await win.evaluate((id) => window.dshHub.plugin.operations(id), instanceId)
   expect(operations.ok).toBe(true)
   if (!operations.ok) throw new Error('Operation history is required for verification')
