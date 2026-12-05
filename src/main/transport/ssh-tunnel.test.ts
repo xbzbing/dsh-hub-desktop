@@ -151,9 +151,17 @@ describe('createSshTunnels（隧道管理器 + 看门狗）', () => {
     const manager = createSshTunnels({
       dataRoot: '/tmp/hub-data',
       spawnImpl: spawnImpl as never,
-      readyTimeoutMs: 2000
+      readyTimeoutMs: 2000,
+      backoffBaseMs: 10,
+      backoffMaxMs: 10,
+      // 本用例只验证 spawn 错误，不依赖本机端口、OpenSSH 配置或目标网络。
+      portProbe: async () => true,
+      resolveTarget: async ({ host, port }) => ({ host, port }),
+      hostTrustProbe: () => ({ readTrusted: async () => [], scan: async () => [] })
     })
     const instance = sshInstance()
+    const events: InstanceStatusEvent[] = []
+    manager.onStatus((event) => events.push(event))
     const starting = manager.start(instance)
     // 等 spawn 与 'error' 监听器挂好(EventEmitter 无监听器时 emit error 会抛)
     await vi.waitFor(() => expect(spawnImpl).toHaveBeenCalled())
@@ -162,9 +170,10 @@ describe('createSshTunnels（隧道管理器 + 看门狗）', () => {
     await waitForStatus(manager, instance.id, 'error')
     expect(manager.statusOf(instance.id)?.detail).toContain('ENOENT')
     expect(manager.runningIds()).toEqual([])
-    // 等一小段,确认没有看门狗重连
+    // 跨过首轮退避，确认没有再次启动或自动重连状态。
     await new Promise((resolve) => setTimeout(resolve, 60))
     expect(spawnImpl).toHaveBeenCalledTimes(1)
+    expect(events.filter((event) => event.detail?.includes('自动重连'))).toEqual([])
   })
 
   it('就绪探测超时(远端未就绪)→ error + 杀进程 + 看门狗自动重连 → running', async () => {
