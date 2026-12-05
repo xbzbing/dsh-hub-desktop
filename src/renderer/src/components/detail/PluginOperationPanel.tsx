@@ -10,8 +10,10 @@ export default function PluginOperationPanel(props: {
   operation: PluginOperationSnapshot | null
   operationId: string
   error?: string | null
+  /** 确认弹窗只显示阶段与取消入口，完整操作记录留在插件卡。 */
+  compact?: boolean
 }): ReactNode {
-  const { t, instanceId, operation, operationId } = props
+  const { t, instanceId, operation, operationId, compact = false } = props
   const [cancelling, setCancelling] = useState(false)
   const [cancelError, setCancelError] = useState<string | null>(null)
   const cancel = async (): Promise<void> => {
@@ -29,22 +31,26 @@ export default function PluginOperationPanel(props: {
     }
   }
   return (
-    <div className="plugin-operation note mt12" role="status" data-testid="plugin-operation-panel">
+    <div
+      className={compact ? 'plugin-operation-status' : 'plugin-operation note mt12'}
+      role="status"
+      data-testid="plugin-operation-panel"
+    >
       <div className="plugin-operation-body">
         <strong>
           {operation
             ? t(`detail.plugin.operation.${operation.phase}`)
             : t('detail.plugin.operation.waiting')}
         </strong>
-        {operation && (
+        {!compact && operation && (
           <span className="meta">
             {operation.name}
             {operation.targetVersion ? ` → ${operation.targetVersion}` : ''}
           </span>
         )}
-        <span className="meta num">{operationId}</span>
-        {operation?.detail && <span className="meta">{operation.detail}</span>}
-        {operation?.error && <span className="meta err-text">{operation.error}</span>}
+        {!compact && <span className="meta num">{operationId}</span>}
+        {!compact && operation?.detail && <span className="meta">{operation.detail}</span>}
+        {!compact && operation?.error && <span className="meta err-text">{operation.error}</span>}
         {props.error && (
           <span className="meta err-text">
             {t('detail.plugin.operation.queryFailed', { msg: props.error })}

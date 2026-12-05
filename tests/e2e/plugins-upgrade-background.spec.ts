@@ -1,4 +1,4 @@
-import { rm } from 'node:fs/promises'
+import { rm, writeFile } from 'node:fs/promises'
 import { expect, test } from '@playwright/test'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { e2eDataDir } from './data-dir'
@@ -25,13 +25,20 @@ const DATA_DIR = e2eDataDir('e2e-plugins-upgrade-background')
 let app: ElectronApplication
 let win: Page
 let fixture: PluginFixture
+let instanceId: string
+const rendererErrors: string[] = []
 
 test.beforeAll(async () => {
   fixture = await seedPluginFixture(DATA_DIR)
   const launched = await launchPluginApp(DATA_DIR)
   app = launched.app
   win = launched.win
-  await seedInstance(win, DATA_DIR)
+  win.on('pageerror', (error) => rendererErrors.push(error.message))
+  instanceId = await seedInstance(win, DATA_DIR)
+})
+
+test.afterEach(() => {
+  expect(rendererErrors).toEqual([])
 })
 
 test.afterAll(async () => {
@@ -46,7 +53,8 @@ async function relaunch(extraEnv: NodeJS.ProcessEnv): Promise<void> {
   const launched = await launchPluginApp(DATA_DIR, extraEnv)
   app = launched.app
   win = launched.win
-  await seedInstance(win, DATA_DIR)
+  win.on('pageerror', (error) => rendererErrors.push(error.message))
+  instanceId = await seedInstance(win, DATA_DIR)
   await openDetail(win)
 }
 
@@ -69,6 +77,10 @@ test('升级开始后不可取消：只能放到后台，切走再回来仍显�
   // 开始后不可取消：取消按钮收起、右上角关闭按钮隐藏，Escape 也关不掉。
   await expect(win.getByTestId('upgrade-confirm-cancel')).toHaveCount(0)
   await expect(dialog.locator('.x-btn')).toHaveCount(0)
+  await expect(dialog.locator('.modal-body').getByTestId('plugin-operation-panel')).toHaveCount(0)
+  await expect(
+    dialog.locator('.modal-foot-copy').getByTestId('plugin-operation-panel')
+  ).toBeVisible()
   const background = win.getByTestId('upgrade-confirm-background')
   await expect(background).toBeVisible()
   await win.keyboard.press('Escape')
@@ -154,4 +166,197 @@ test('同 profile 后台升级互斥：期间不能确认另一插件，完成�
   await win.getByTestId('upgrade-confirm-cancel').click()
   await expect(dialog).toBeHidden()
   expect((await readMutations(fixture.mutationLog)).length).toBe(before + 2)
+})
+
+/** 只读取真实布局；正文滚动不能把固定页脚或操作按钮挤出可视区。 */
+async function modalGeometry() {
+  return win.getByTestId('upgrade-confirm-dialog').evaluate((dialog) => {
+    const body = dialog.querySelector<HTMLElement>('.modal-body')!
+    const footer = dialog.querySelector<HTMLElement>('.modal-foot')!
+    const rect = (element: Element) => {
+      const box = element.getBoundingClientRect()
+      return { x: box.x, y: box.y, width: box.width, height: box.height }
+    }
+    return {
+      viewport: { width: window.innerWidth, height: window.innerHeight },
+      modal: rect(dialog),
+      body: rect(body),
+      bodyScrollHeight: body.scrollHeight,
+      bodyClientHeight: body.clientHeight,
+      footer: rect(footer),
+      footerText: footer.innerText,
+      background: getComputedStyle(dialog).backgroundColor,
+      buttons: Array.from(footer.querySelectorAll<HTMLButtonElement>('button')).map((button) => ({
+        id: button.dataset.testid!,
+        disabled: button.disabled,
+        ...rect(button)
+      }))
+    }
+  })
+}
+
+/** 用键盘走完整 Tab 环，再验证首尾双向圈闭，不向背景页面泄漏焦点。 */
+async function assertModalFocusTrap(): Promise<void> {
+  const dialog = win.getByTestId('upgrade-confirm-dialog')
+  const buttons = dialog.locator('button:visible:not(:disabled)')
+  const count = await buttons.count()
+  expect(count).toBeGreaterThan(1)
+  await buttons.last().focus()
+  await win.keyboard.press('Tab')
+  await expect(buttons.first()).toBeFocused()
+  await win.keyboard.press('Shift+Tab')
+  await expect(buttons.last()).toBeFocused()
+  for (let index = 0; index <= count; index += 1) {
+    await win.keyboard.press('Tab')
+    expect(await dialog.evaluate((element) => element.contains(document.activeElement))).toBe(true)
+  }
+}
+
+async function assertModalReachable(): Promise<Awaited<ReturnType<typeof modalGeometry>>> {
+  const geometry = await modalGeometry()
+  const { modal, footer, viewport } = geometry
+  expect(modal.x).toBeGreaterThanOrEqual(0)
+  expect(modal.y).toBeGreaterThanOrEqual(0)
+  expect(modal.x + modal.width).toBeLessThanOrEqual(viewport.width)
+  expect(modal.y + modal.height).toBeLessThanOrEqual(viewport.height)
+  expect(modal.height).toBeLessThan(viewport.height - 16)
+  expect(footer.y + footer.height).toBeLessThanOrEqual(modal.y + modal.height)
+  for (const button of geometry.buttons) {
+    expect(button.x).toBeGreaterThanOrEqual(modal.x)
+    expect(button.x + button.width).toBeLessThanOrEqual(modal.x + modal.width)
+    expect(button.y).toBeGreaterThanOrEqual(footer.y)
+    expect(button.y + button.height).toBeLessThanOrEqual(footer.y + footer.height)
+    if (!button.disabled) {
+      await win.getByTestId('upgrade-confirm-dialog').getByTestId(button.id).click({ trial: true })
+    }
+  }
+  const actions = geometry.buttons.filter((button) => button.id !== 'plugin-operation-cancel')
+  expect(actions).toHaveLength(2)
+  expect(Math.abs(actions[0]!.y - actions[1]!.y)).toBeLessThanOrEqual(1)
+  await assertModalFocusTrap()
+  return geometry
+}
+
+test('升级 modal 小窗口双主题保持紧凑：默认隐藏说明，准备状态只在页脚且键盘可达', async () => {
+  // 延长准备窗口以完成布局检查；检查后取消，不等待人为延迟的预热命令跑完。
+  await relaunch({
+    DSH_E2E_PLUGIN_PREPARE_DELAY_MS: '20000',
+    DSH_E2E_PLUGIN_MUTATION_DELAY_MS: '3000'
+  })
+  await win.getByTestId('plugin-check-demo-plugin').click()
+  await expect(win.getByTestId('plugin-upgrade-demo-plugin')).toBeVisible({
+    timeout: E2E_TIMEOUT.operation
+  })
+  await openUpgradeConfirmation(win)
+  const dialog = win.getByTestId('upgrade-confirm-dialog')
+  const submit = win.getByTestId('upgrade-confirm-submit')
+  const notesToggle = win.getByTestId('install-confirm-notes-toggle')
+  await expect(submit).toBeEnabled({ timeout: E2E_TIMEOUT.operation })
+  await expect(notesToggle).toHaveAttribute('aria-expanded', 'false')
+  await expect(win.getByTestId('install-confirm-notes')).toBeHidden()
+  await expect(win.getByTestId('plugin-security-panel')).toHaveAttribute('data-verdict', 'pass')
+  await expect(win.getByTestId('plugin-security-toggle')).toHaveAttribute('aria-expanded', 'false')
+
+  const sizes = [
+    { width: 640, height: 720 },
+    { width: 800, height: 600 }
+  ]
+  const evidence: {
+    theme: string
+    width: number
+    height: number
+    idle: Awaited<ReturnType<typeof modalGeometry>>
+    preparing?: Awaited<ReturnType<typeof modalGeometry>>
+  }[] = []
+  for (const theme of ['light', 'dark'] as const) {
+    await win.emulateMedia({ colorScheme: theme })
+    await expect(win.locator('html')).toHaveAttribute('data-theme', theme)
+    for (const size of sizes) {
+      await win.setViewportSize(size)
+      const idle = await assertModalReachable()
+      expect(idle.modal.height).toBeLessThanOrEqual(480)
+      evidence.push({ theme, ...size, idle })
+      await win.screenshot({
+        path: test.info().outputPath(`upgrade-idle-${theme}-${size.width}x${size.height}.png`),
+        animations: 'disabled'
+      })
+    }
+  }
+  expect(evidence.find((item) => item.theme === 'light')!.idle.background).not.toBe(
+    evidence.find((item) => item.theme === 'dark')!.idle.background
+  )
+
+  await submit.click()
+  const panel = dialog.locator('.modal-foot-copy').getByTestId('plugin-operation-panel')
+  const cancelPreparation = panel.getByTestId('plugin-operation-cancel')
+  await expect(panel.locator('strong')).toHaveText('准备资源与核验')
+  await expect(cancelPreparation).toBeEnabled()
+  await expect(dialog.locator('.modal-body').getByTestId('plugin-operation-panel')).toHaveCount(0)
+  await expect(panel).not.toContainText('demo-plugin')
+  await expect(panel).not.toContainText(LATEST_VERSION)
+  await expect(panel.locator('.num')).toHaveCount(0)
+  await expect(panel).not.toContainText(/[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}/i)
+  for (const item of evidence) {
+    await win.emulateMedia({ colorScheme: item.theme as 'light' | 'dark' })
+    await expect(win.locator('html')).toHaveAttribute('data-theme', item.theme)
+    await win.setViewportSize({ width: item.width, height: item.height })
+    await expect(panel.locator('strong')).toHaveText('准备资源与核验')
+    item.preparing = await assertModalReachable()
+    expect(item.preparing.bodyScrollHeight).toBe(item.idle.bodyScrollHeight)
+    expect(item.preparing.modal.height).toBeLessThanOrEqual(item.idle.modal.height + 8)
+    expect(item.preparing.footerText.length).toBeLessThan(120)
+    await win.screenshot({
+      path: test
+        .info()
+        .outputPath(`upgrade-preparing-${item.theme}-${item.width}x${item.height}.png`),
+      animations: 'disabled'
+    })
+  }
+  const preparing = await win.evaluate((id) => window.dshHub.plugin.operations(id), instanceId)
+  expect(preparing.ok).toBe(true)
+  await cancelPreparation.click()
+  await expect(panel.locator('strong')).toHaveText('已取消', {
+    timeout: E2E_TIMEOUT.operation
+  })
+  expect(await readMutations(fixture.mutationLog)).toEqual([])
+
+  // 另一次正常升级核对切换详情；只延长移除/安装窗口，不重复长时间的准备延迟。
+  await relaunch({ DSH_E2E_PLUGIN_MUTATION_DELAY_MS: '3000' })
+  await win.getByTestId('plugin-check-demo-plugin').click()
+  await expect(win.getByTestId('plugin-upgrade-demo-plugin')).toBeVisible({
+    timeout: E2E_TIMEOUT.operation
+  })
+  await openUpgradeConfirmation(win)
+  const switchingDialog = win.getByTestId('upgrade-confirm-dialog')
+  await win.getByTestId('upgrade-confirm-submit').click()
+  const switchingPanel = switchingDialog
+    .locator('.modal-foot-copy')
+    .getByTestId('plugin-operation-panel')
+  await expect(switchingPanel.locator('strong')).toHaveText('移除旧版本', {
+    timeout: E2E_TIMEOUT.operation
+  })
+  const operations = await win.evaluate((id) => window.dshHub.plugin.operations(id), instanceId)
+  expect(operations.ok).toBe(true)
+  if (!operations.ok) throw new Error('Operation snapshots are required for footer verification')
+  const removing = operations.value.find((operation) => operation.phase === 'removing')
+  expect(removing?.detail).toBeTruthy()
+  await expect(switchingPanel).not.toContainText(removing!.operationId)
+  await expect(switchingPanel).not.toContainText(removing!.detail!)
+  await expect(switchingPanel.getByTestId('plugin-operation-cancel')).toHaveCount(0)
+  await expect(
+    switchingDialog.locator('.modal-body').getByTestId('plugin-operation-panel')
+  ).toHaveCount(0)
+
+  const path = test.info().outputPath('upgrade-modal-geometry.json')
+  await writeFile(
+    path,
+    JSON.stringify({ evidence, preparing, removing, rendererErrors }, null, 2),
+    'utf8'
+  )
+  await test.info().attach('upgrade-modal-geometry', { path, contentType: 'application/json' })
+  await expect(switchingDialog).toBeHidden({ timeout: E2E_TIMEOUT.operation })
+  expect((await readMutations(fixture.mutationLog)).map((mutation) => mutation.cmd)).toEqual([
+    'remove',
+    'add'
+  ])
 })

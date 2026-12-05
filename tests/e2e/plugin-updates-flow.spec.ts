@@ -666,7 +666,10 @@ for (const launcher of [null, 'dush', 'duush'] as const) {
     await selectVersion('1.1.0')
     await win.getByTestId('upgrade-confirm-submit').click()
     const panel = win.getByTestId('upgrade-confirm-dialog').getByTestId('plugin-operation-panel')
-    await expect(panel).toContainText('运行中的 dsh', { timeout: E2E_TIMEOUT.operation })
+    await expect(panel.locator('strong')).toHaveText('安装精确版本', {
+      timeout: E2E_TIMEOUT.operation
+    })
+    await expect(panel).not.toContainText('运行中的 dsh')
     await expect(panel.locator('strong')).not.toHaveText('停止实例')
     await expect(win.getByTestId('upgrade-confirm-dialog')).toBeHidden({
       timeout: E2E_TIMEOUT.operation

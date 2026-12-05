@@ -26,13 +26,19 @@ const DATA_DIR = e2eDataDir('e2e-plugins-upgrade')
 let app: ElectronApplication
 let win: Page
 let fixture: PluginFixture
+const rendererErrors: string[] = []
 
 test.beforeAll(async () => {
   fixture = await seedPluginFixture(DATA_DIR)
   const launched = await launchPluginApp(DATA_DIR)
   app = launched.app
   win = launched.win
+  win.on('pageerror', (error) => rendererErrors.push(error.message))
   await seedInstance(win, DATA_DIR)
+})
+
+test.afterEach(() => {
+  expect(rendererErrors).toEqual([])
 })
 
 test.afterAll(async () => {
@@ -96,6 +102,21 @@ test('升级二次确认：弹窗给出目标版本，取消不执行、确认�
   await expect(dialog.locator('.card-head .badge').first()).toBeVisible()
   await factsToggle.click()
   await expect(versionRow).toBeVisible()
+
+  // 更新说明默认收起；查看正文不改动版本、安全检查或升级授权。
+  const notesToggle = win.getByTestId('install-confirm-notes-toggle')
+  const notes = win.getByTestId('install-confirm-notes')
+  await expect(notesToggle).toHaveAttribute('aria-expanded', 'false')
+  await expect(notes).toBeHidden()
+  await notesToggle.click()
+  await expect(notesToggle).toHaveAttribute('aria-expanded', 'true')
+  await expect(notes.locator('h1')).toHaveText('Fixture release', {
+    timeout: E2E_TIMEOUT.operation
+  })
+  await notesToggle.click()
+  await expect(notesToggle).toHaveAttribute('aria-expanded', 'false')
+  await expect(notes).toBeHidden()
+  expect((await readMutations(fixture.mutationLog)).length).toBe(before)
 
   // 无风险时安全检查默认收起；展开它会让安装源自动收起，把纵向空间让给检查结果。
   await expect(win.getByTestId('plugin-security-panel')).toHaveAttribute('data-verdict', 'pass', {

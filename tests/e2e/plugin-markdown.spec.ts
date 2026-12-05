@@ -111,6 +111,7 @@ const RELEASE_NOTES = [
 
 let app: ElectronApplication
 let win: Page
+const rendererErrors: string[] = []
 
 test.beforeAll(async () => {
   await rm(DATA_DIR, { recursive: true, force: true })
@@ -140,6 +141,7 @@ test.beforeAll(async () => {
     })
   })
   win = await app.firstWindow()
+  win.on('pageerror', (error) => rendererErrors.push(error.message))
 
   const created = await win.evaluate(
     async (version) =>
@@ -178,6 +180,10 @@ test.afterAll(async () => {
   await rm(DATA_DIR, { recursive: true, force: true })
 })
 
+test.afterEach(() => {
+  expect(rendererErrors).toEqual([])
+})
+
 /** 打开该实例详情。 */
 async function openDetail(): Promise<void> {
   // 上一个用例可能留着对话框：overlay 会拦截点击，先收掉。
@@ -210,8 +216,18 @@ async function openUpgradeDialog(): Promise<void> {
   await expect(win.getByTestId('upgrade-confirm-dialog')).toBeVisible()
 }
 
-test('更新内容按 Markdown 渲染：标题、列表、代码块、表格都成为元素', async () => {
+/** 升级说明按需展开；安装确认仍默认展开。 */
+async function expandUpgradeNotes(): Promise<void> {
+  const toggle = win.getByTestId('install-confirm-notes-toggle')
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await expect(win.getByTestId('install-confirm-notes')).toBeHidden()
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+}
+
+test('更新说明默认折叠，展开后按 Markdown 渲染且可再次收起', async () => {
   await openUpgradeDialog()
+  await expandUpgradeNotes()
 
   const notes = win.getByTestId('install-confirm-notes')
   await expect(notes).toBeVisible({ timeout: 20_000 })
@@ -230,10 +246,18 @@ test('更新内容按 Markdown 渲染：标题、列表、代码块、表格都�
   await expect(notes.locator('strong')).toHaveText('重要')
   // Markdown 标记本身不出现在正文里（说明确实被解析了，而不是当字面量显示）。
   await expect(notes).not.toContainText('## 新增')
+  await win.getByTestId('install-confirm-notes-toggle').click()
+  await expect(win.getByTestId('install-confirm-notes-toggle')).toHaveAttribute(
+    'aria-expanded',
+    'false'
+  )
+  await expect(notes).toBeHidden()
+  await expect(win.getByTestId('install-confirm-version')).toContainText(LATEST_VERSION)
 })
 
 test('更新内容里的外链：http(s) 可点击，危险协议被净化掉', async () => {
   await openUpgradeDialog()
+  await expandUpgradeNotes()
 
   const notes = win.getByTestId('install-confirm-notes')
   await expect(notes.locator('h1')).toBeVisible({ timeout: 20_000 })
@@ -274,6 +298,7 @@ test('安装确认框用同一套 Markdown 渲染', async () => {
   await win.getByTestId('install-plugin-input').fill('demo-plugin')
   await win.getByTestId('install-plugin-submit').click()
 
+  await expect(win.getByTestId('install-confirm-notes-toggle')).toHaveCount(0)
   const notes = win.getByTestId('install-confirm-notes')
   await expect(notes.locator('h1')).toBeVisible({ timeout: E2E_TIMEOUT.operation })
   await expect(notes.locator('h1')).toHaveText('1.1.0 更新内容')

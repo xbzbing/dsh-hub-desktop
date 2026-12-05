@@ -528,10 +528,8 @@ export const ZH_MESSAGES = {
   'detail.plugin.reinstallAction': '重装 {version}',
   'detail.plugin.upgradeTitle': '升级插件',
   'detail.plugin.upgradeKeepState': '升级不改变启用状态：当前已禁用的插件升级后仍为禁用。',
-  'detail.plugin.upgradeInterruptNote':
-    '升级会先停止并移除旧版本，再安装新版本；依赖该插件的功能会短暂中断',
-  'detail.plugin.upgradeRunningNote':
-    '准备阶段可取消；开始切换后只能放到后台，阶段与结果由主进程确认',
+  'detail.plugin.upgradeInterruptNote': '保留启用状态；切换版本时，插件功能会短暂中断',
+  'detail.plugin.upgradeRunningNote': '可放到后台继续升级，详细日志见信息栏',
   'detail.plugin.upgradeBackground': '放到后台',
   'detail.plugin.installRunningNote':
     '准备阶段可取消；开始写入后只能放到后台，阶段与结果由主进程确认',
