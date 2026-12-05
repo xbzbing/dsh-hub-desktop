@@ -542,43 +542,64 @@ describe('真实Node与隔离operations模块', () => {
     })
   })
 
-  it('受控stdin取消等待官方操作和其子进程结束后才报告取消', async () => {
-    await withTarget(
-      [
-        "import { spawn } from 'node:child_process'",
-        "import { once } from 'node:events'",
-        "import { writeFile } from 'node:fs/promises'",
-        "import { dirname, join } from 'node:path'",
-        'export async function runPluginCommand(context, args, options) {',
-        '  const root = dirname(context.installAnchor)',
-        "  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })",
-        "  const exited = once(child, 'exit')",
-        "  options.signal.addEventListener('abort', () => child.kill(), { once: true })",
-        '  if (options.signal.aborted) child.kill()',
-        "  await writeFile(join(root, 'child-pid'), String(child.pid))",
-        '  const safety = setTimeout(() => child.kill(), 3000)',
-        '  await exited',
-        '  clearTimeout(safety)',
-        "  await writeFile(join(root, 'settled'), 'finished')",
-        "  return { exitCode: 1, output: 'cancelled', truncated: false, logPath: root + '/log' }",
-        '}'
-      ].join('\n'),
-      async (runner, resolved, root) => {
-        const controller = new AbortController()
-        const completion = runner.runManagedPlugin(INSTANCE, ['add', 'demo'], resolved, null, {
-          signal: controller.signal
-        })
-        const outcome = completion.then(
-          () => null,
-          (error: unknown) => error
-        )
-        await vi.waitFor(() => access(join(root, 'child-pid')), { timeout: 15_000, interval: 20 })
-        const pid = Number(await readFile(join(root, 'child-pid'), 'utf8'))
-        controller.abort()
-        expect(await outcome).toMatchObject({ reason: 'managed-cancelled' })
-        expect(await readFile(join(root, 'settled'), 'utf8')).toBe('finished')
-        expect(() => process.kill(pid, 0)).toThrow()
-      }
-    )
-  })
+  it.each([0, 200])(
+    '受控stdin取消等待官方操作和其子进程结束后才报告取消（PID写入延迟%sms）',
+    async (pidWriteDelayMs) => {
+      await withTarget(
+        [
+          "import { spawn } from 'node:child_process'",
+          "import { once } from 'node:events'",
+          "import { writeFile } from 'node:fs/promises'",
+          "import { dirname, join } from 'node:path'",
+          'export async function runPluginCommand(context, args, options) {',
+          '  const root = dirname(context.installAnchor)',
+          "  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })",
+          "  const exited = once(child, 'exit')",
+          "  options.signal.addEventListener('abort', () => child.kill(), { once: true })",
+          '  if (options.signal.aborted) child.kill()',
+          ...(pidWriteDelayMs === 0
+            ? []
+            : [
+                "  await writeFile(join(root, 'child-pid'), '')",
+                `  await new Promise(resolve => setTimeout(resolve, ${pidWriteDelayMs}))`
+              ]),
+          "  await writeFile(join(root, 'child-pid'), String(child.pid) + '\\n')",
+          '  let safetyExpired = false',
+          '  const safety = setTimeout(() => { safetyExpired = true; child.kill() }, 3000)',
+          '  await exited',
+          '  clearTimeout(safety)',
+          "  if (safetyExpired) throw new Error('Child cancellation watchdog expired')",
+          "  await writeFile(join(root, 'settled'), 'finished')",
+          "  return { exitCode: 1, output: 'cancelled', truncated: false, logPath: root + '/log' }",
+          '}'
+        ].join('\n'),
+        async (runner, resolved, root) => {
+          const controller = new AbortController()
+          const completion = runner.runManagedPlugin(INSTANCE, ['add', 'demo'], resolved, null, {
+            signal: controller.signal
+          })
+          const outcome = completion.then(
+            () => null,
+            (error: unknown) => error
+          )
+          const pid = await vi.waitFor(
+            async () => {
+              // 文件已创建不代表 writeFile 已写入内容；空文本会被 Number 转成 PID 0。
+              const text = await readFile(join(root, 'child-pid'), 'utf8')
+              expect(text).toMatch(/^[1-9]\d*\n$/)
+              const value = Number(text)
+              expect(Number.isSafeInteger(value)).toBe(true)
+              return value
+            },
+            { timeout: 15_000, interval: 20 }
+          )
+          expect(() => process.kill(pid, 0)).not.toThrow()
+          controller.abort()
+          expect(await outcome).toMatchObject({ reason: 'managed-cancelled' })
+          expect(await readFile(join(root, 'settled'), 'utf8')).toBe('finished')
+          expect(() => process.kill(pid, 0)).toThrow()
+        }
+      )
+    }
+  )
 })
