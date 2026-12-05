@@ -347,6 +347,7 @@ function verifyRawArtifactStructure(raw: Buffer, name: string, version: string):
   }
   let offset = 0
   let headers = 0
+  let pendingPaxSize: number | null = null
   while (
     offset + 512 <= raw.length &&
     raw.subarray(offset, offset + 512).some((byte) => byte !== 0)
@@ -383,6 +384,13 @@ function verifyRawArtifactStructure(raw: Buffer, name: string, version: string):
     safePath(readString(0, 100))
     safePath(readString(345, 155))
     const type = readString(156, 1)
+    // 冗余 size 只验证紧邻普通文件头，不参与导航，也不能跨元数据头传播。
+    if (pendingPaxSize !== null) {
+      if ((type !== '0' && type !== '') || size !== pendingPaxSize) {
+        throw new Error(pluginMessage('main.plugin.artifact.unsafePaxOverride'))
+      }
+      pendingPaxSize = null
+    }
     const payload = raw.subarray(offset + 512, offset + 512 + size)
     if (type === 'K') throw new Error(pluginMessage('main.plugin.artifact.unsafeLink'))
     if (type === 'L') {
@@ -410,7 +418,22 @@ function verifyRawArtifactStructure(raw: Buffer, name: string, version: string):
           throw new Error(pluginMessage('main.plugin.artifact.invalidPax'))
         const key = record.slice(0, equals)
         const value = record.slice(equals + 1, -1)
-        if (key === 'size' || key === 'linkpath' || (type === 'g' && key === 'path')) {
+        if (key === 'size') {
+          if (
+            type !== 'x' ||
+            pendingPaxSize !== null ||
+            value.length > 16 ||
+            !/^(?:0|[1-9][0-9]*)$/.test(value)
+          ) {
+            throw new Error(pluginMessage('main.plugin.artifact.unsafePaxOverride'))
+          }
+          const repeatedSize = Number(value)
+          if (!Number.isSafeInteger(repeatedSize)) {
+            throw new Error(pluginMessage('main.plugin.artifact.unsafePaxOverride'))
+          }
+          pendingPaxSize = repeatedSize
+        }
+        if (key === 'linkpath' || (type === 'g' && key === 'path')) {
           throw new Error(pluginMessage('main.plugin.artifact.unsafePaxOverride'))
         }
         if (key === 'path') safePath(value)
@@ -420,6 +443,8 @@ function verifyRawArtifactStructure(raw: Buffer, name: string, version: string):
     offset += 512 + Math.ceil(size / 512) * 512
     if (offset > raw.length) throw new Error(pluginMessage('main.plugin.artifact.truncated'))
   }
+  if (pendingPaxSize !== null)
+    throw new Error(pluginMessage('main.plugin.artifact.unsafePaxOverride'))
   if (raw.length - offset < 1024 || raw.subarray(offset).some((byte) => byte !== 0)) {
     throw new Error(pluginMessage('main.plugin.artifact.invalidEndMarker'))
   }

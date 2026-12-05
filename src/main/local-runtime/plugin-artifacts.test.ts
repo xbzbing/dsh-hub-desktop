@@ -17,7 +17,7 @@ import { gunzipSync, gzipSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPluginArtifactPreparer } from './plugin-artifacts'
 import { createPluginSecurityChecker } from './plugin-security'
-import type { SecurityFetcher } from './plugin-security/net'
+import { SecurityFetchError, type SecurityFetcher } from './plugin-security/net'
 import { wrap } from '../ipc/ipc-utils'
 
 function tarball(
@@ -260,15 +260,40 @@ describe('createPluginArtifactPreparer', () => {
     }
   )
 
-  it('未知取数代码异常保持原错误，不伪装成网络故障', async () => {
-    const { fetcher } = fixture()
-    const failure = new Error('unexpected programming failure')
-    vi.mocked(fetcher.fetchJson).mockRejectedValueOnce(failure)
-    await expect(createPluginArtifactPreparer({ dataRoot, fetcher }).prepare(input)).rejects.toBe(
-      failure
-    )
-    await expectNoArtifacts()
-  })
+  it.each(['metadata', 'tarball'])(
+    '未知 %s 取数代码异常保持原错误，不伪装成网络故障',
+    async (stage) => {
+      const { fetcher } = fixture()
+      const failure = new Error('unexpected programming failure')
+      if (stage === 'metadata') vi.mocked(fetcher.fetchJson).mockRejectedValueOnce(failure)
+      else vi.mocked(fetcher.fetchBytes).mockRejectedValueOnce(failure)
+      await expect(createPluginArtifactPreparer({ dataRoot, fetcher }).prepare(input)).rejects.toBe(
+        failure
+      )
+      await expectNoArtifacts()
+    }
+  )
+
+  it.each(['metadata', 'tarball'])(
+    '%s 取数失败同时收到取消时，取消优先且无临时包',
+    async (stage) => {
+      const { fetcher } = fixture()
+      const controller = new AbortController()
+      const reject = async () => {
+        controller.abort()
+        throw new SecurityFetchError('network', 'private upstream details')
+      }
+      if (stage === 'metadata') vi.mocked(fetcher.fetchJson).mockImplementationOnce(reject)
+      else vi.mocked(fetcher.fetchBytes).mockImplementationOnce(reject)
+      await expect(
+        createPluginArtifactPreparer({ dataRoot, fetcher }).prepare({
+          ...input,
+          signal: controller.signal
+        })
+      ).rejects.toMatchObject({ name: 'AbortError' })
+      await expectNoArtifacts()
+    }
+  )
 
   it.each([
     { tarball: false, resource: '版本元数据' },
