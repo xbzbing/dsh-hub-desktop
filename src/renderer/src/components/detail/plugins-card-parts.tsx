@@ -39,6 +39,9 @@ export function PluginRow(props: {
   batchChecking: boolean
   policyBusy: boolean
   profileBusy: boolean
+  queueAvailable?: boolean
+  operationBusy?: boolean
+  unresolvedQueueIntent?: boolean
   onVersionLock: () => void
   onCheck: () => void
   onSelectVersion: () => void
@@ -56,6 +59,9 @@ export function PluginRow(props: {
     batchChecking,
     policyBusy,
     profileBusy,
+    queueAvailable = false,
+    operationBusy = false,
+    unresolvedQueueIntent = false,
     onVersionLock,
     onCheck,
     onSelectVersion,
@@ -242,21 +248,47 @@ export function PluginRow(props: {
               )}
             </span>
           ) : null}
-          {hasCandidates && !versionLocked && (
+          {((hasCandidates && !versionLocked) || unresolvedQueueIntent) && (
             <ButtonTip
               className="btn btn-secondary btn-sm plugin-version-btn"
               onClick={onSelectVersion}
-              disabled={profileBusy || policyBusy}
-              aria-label={t('detail.plugin.selectVersionLabel', { count: candidateCount })}
+              disabled={
+                !unresolvedQueueIntent &&
+                ((profileBusy && !queueAvailable) || policyBusy || operationBusy)
+              }
+              aria-label={
+                unresolvedQueueIntent
+                  ? t('detail.plugin.queue.verifySubmission')
+                  : queueAvailable
+                    ? t('detail.plugin.queue.action')
+                    : t('detail.plugin.selectVersionLabel', { count: candidateCount })
+              }
               text={
-                actionBlockedHint ?? t('detail.plugin.selectVersionHint', { count: candidateCount })
+                unresolvedQueueIntent
+                  ? t('detail.plugin.queue.uncertain')
+                  : operationBusy
+                    ? t('detail.plugin.queue.busy')
+                    : queueAvailable
+                      ? t('detail.plugin.queue.cachedCatalog')
+                      : (actionBlockedHint ??
+                        t('detail.plugin.selectVersionHint', { count: candidateCount }))
               }
               data-testid={`plugin-upgrade-${plugin.name}`}
             >
-              <span>{t('detail.plugin.selectVersion')}</span>
-              <span className="plugin-version-count" aria-hidden="true">
-                {candidateCount}
+              <span>
+                {t(
+                  unresolvedQueueIntent
+                    ? 'detail.plugin.queue.verifySubmission'
+                    : queueAvailable
+                      ? 'detail.plugin.queue.action'
+                      : 'detail.plugin.selectVersion'
+                )}
               </span>
+              {!unresolvedQueueIntent && (
+                <span className="plugin-version-count" aria-hidden="true">
+                  {candidateCount}
+                </span>
+              )}
               <Icon name="chevron-down" />
             </ButtonTip>
           )}

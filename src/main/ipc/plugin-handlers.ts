@@ -18,6 +18,8 @@ import {
   PLUGIN_SECURITY_OPTIONS_SCHEMA,
   PLUGIN_SPEC_SCHEMA,
   PLUGIN_UPGRADE_OPTIONS_SCHEMA,
+  PLUGIN_QUEUE_PREVIEW_OPTIONS_SCHEMA,
+  PLUGIN_ENQUEUE_UPGRADE_SCHEMA,
   type IpcResult,
   type LocalInstance,
   type PluginCheckSnapshot,
@@ -30,7 +32,8 @@ import {
   type PluginUpdateCheck,
   type PluginVersionCatalog,
   type PluginVersionLock,
-  type PluginOperationSnapshot
+  type PluginOperationSnapshot,
+  type PluginUpgradeQueueApproval
 } from '@shared/contracts'
 import { InstanceStoreError, requireInstance, type InstanceStore } from '../registry/instance-store'
 import type { PluginManager } from '../local-runtime/plugin-manager'
@@ -234,6 +237,47 @@ export function registerPluginHandlers(
         const parsedOptions = PLUGIN_UPGRADE_OPTIONS_SCHEMA.parse(options ?? {})
         if (!deps.pluginManager) throw new InstanceStoreError('internal', '插件管理能力不可用')
         return deps.pluginManager.upgrade(instance, pluginName, targetVersion, parsedOptions)
+      })
+  )
+
+  ipcMain.handle(
+    PLUGIN_IPC.previewUpgradeQueueApproval,
+    (
+      _event,
+      id: unknown,
+      name: unknown,
+      version: unknown,
+      options: unknown
+    ): Promise<IpcResult<PluginUpgradeQueueApproval>> =>
+      wrap(async () => {
+        const instance = await requireLocal(id)
+        const pluginName = PLUGIN_NAME_SCHEMA.parse(name)
+        const target = PLUGIN_VERSION_SCHEMA.parse(version)
+        const parsed = PLUGIN_QUEUE_PREVIEW_OPTIONS_SCHEMA.parse(options ?? {})
+        if (!deps.pluginManager)
+          throw new InstanceStoreError('internal', pluginMessage('main.plugin.managerUnavailable'))
+        return deps.pluginManager.previewUpgradeQueueApproval(instance, pluginName, target, parsed)
+      })
+  )
+  ipcMain.handle(
+    PLUGIN_IPC.enqueueUpgrade,
+    (_event, id: unknown, input: unknown): Promise<IpcResult<PluginOperationSnapshot>> =>
+      wrap(async () => {
+        const instance = await requireLocal(id)
+        const parsed = PLUGIN_ENQUEUE_UPGRADE_SCHEMA.parse(input)
+        if (!deps.pluginManager)
+          throw new InstanceStoreError('internal', pluginMessage('main.plugin.managerUnavailable'))
+        return deps.pluginManager.enqueueUpgrade(instance, parsed)
+      })
+  )
+  ipcMain.handle(
+    PLUGIN_IPC.resumeUpgradeQueue,
+    (_event, id: unknown): Promise<IpcResult<PluginOperationSnapshot[]>> =>
+      wrap(async () => {
+        const instance = await requireLocal(id)
+        if (!deps.pluginManager)
+          throw new InstanceStoreError('internal', pluginMessage('main.plugin.managerUnavailable'))
+        return deps.pluginManager.resumeUpgradeQueue(instance)
       })
   )
 

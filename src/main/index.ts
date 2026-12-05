@@ -23,6 +23,7 @@ import { registerIpc } from './ipc/register'
 import type { AuthProbeController } from './ipc/register'
 import type { LocalRuntimeManager } from './local-runtime/local-runtime'
 import type { RuntimeInstaller } from './local-runtime/runtime-installer'
+import type { PluginManager } from './local-runtime/plugin-manager'
 import { createExternalDshScanner } from './local-runtime/external-dsh'
 import { listLocalSpaces, trashLocalSpaceDir } from './local-runtime/local-spaces'
 import type { SshTunnelManager } from './transport/ssh-tunnel'
@@ -241,6 +242,7 @@ let promptBroker: PromptBroker | null = null
 let auth: AuthRegistry | null = null
 /** dsh 运行时安装器（退出前需中止在飞的 npm 安装，故提到模块级）。 */
 let installerRef: RuntimeInstaller | null = null
+let pluginManagerRef: PluginManager | null = null
 /** 休眠阻止控制器（退出前需释放电源断言，故提到模块级）。 */
 let sleepBlocker: SleepBlockerController | null = null
 let quitting = false
@@ -250,6 +252,13 @@ const gracefulQuit = createGracefulQuit({
     quitting = true
   },
   cleanup: async () => {
+    // 先关闭插件 admission 并排空已开始的操作，停止实例时不能再 dispatch 后续升级。
+    await pluginManagerRef
+      ?.stopUpgradeQueueAdmission()
+      .catch((error: unknown) => console.error('[main] 停止插件队列失败：', error))
+    await pluginManagerRef
+      ?.drainUpgradeQueues()
+      .catch((error: unknown) => console.error('[main] 等待插件操作结束失败：', error))
     // 先中止在飞的 npm 安装子进程，避免应用退出后仍在后台下载/装包。
     installerRef?.dispose()
     // 释放休眠阻止断言，避免进程退出后仍让系统保持唤醒。
@@ -431,6 +440,7 @@ void app.whenReady().then(async () => {
   installerRef = installer
   const pathProbe = runtimeController.pathProbe
   const pluginManager = runtimeController.pluginManager
+  pluginManagerRef = pluginManager
 
   const authController = createAuthController({
     getVault: () => vault,

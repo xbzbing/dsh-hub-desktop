@@ -216,18 +216,18 @@ async function openUpgradeDialog(): Promise<void> {
   await expect(win.getByTestId('upgrade-confirm-dialog')).toBeVisible()
 }
 
-/** 升级说明按需展开；安装确认仍默认展开。 */
-async function expandUpgradeNotes(): Promise<void> {
+/** 非空正文返回后升级说明自动展开；安装确认始终默认展开。 */
+async function expectUpgradeNotesOpen(): Promise<void> {
   const toggle = win.getByTestId('install-confirm-notes-toggle')
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
-  await expect(win.getByTestId('install-confirm-notes')).toBeHidden()
-  await toggle.click()
-  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true', {
+    timeout: E2E_TIMEOUT.operation
+  })
+  await expect(win.getByTestId('install-confirm-notes')).toBeVisible()
 }
 
-test('更新说明默认折叠，展开后按 Markdown 渲染且可再次收起', async () => {
+test('非空更新说明自动展开并按 Markdown 渲染，手动收起后可再次展开', async () => {
   await openUpgradeDialog()
-  await expandUpgradeNotes()
+  await expectUpgradeNotesOpen()
 
   const notes = win.getByTestId('install-confirm-notes')
   await expect(notes).toBeVisible({ timeout: 20_000 })
@@ -253,11 +253,14 @@ test('更新说明默认折叠，展开后按 Markdown 渲染且可再次收起'
   )
   await expect(notes).toBeHidden()
   await expect(win.getByTestId('install-confirm-version')).toContainText(LATEST_VERSION)
+  await win.getByTestId('install-confirm-notes-toggle').click()
+  await expectUpgradeNotesOpen()
+  await expect(notes.locator('h1')).toHaveText('1.1.0 更新内容')
 })
 
 test('更新内容里的外链：http(s) 可点击，危险协议被净化掉', async () => {
   await openUpgradeDialog()
-  await expandUpgradeNotes()
+  await expectUpgradeNotesOpen()
 
   const notes = win.getByTestId('install-confirm-notes')
   await expect(notes.locator('h1')).toBeVisible({ timeout: 20_000 })

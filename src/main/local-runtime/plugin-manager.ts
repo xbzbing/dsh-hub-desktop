@@ -30,6 +30,9 @@ import type {
   PluginSecurityReport,
   PluginUpdateCheck,
   PluginUpgradeOptions,
+  PluginQueuePreviewOptions,
+  PluginEnqueueUpgradeInput,
+  PluginUpgradeQueueApproval,
   PluginRegistryOptions,
   PluginVersionCatalog,
   PluginVersionLock,
@@ -49,6 +52,7 @@ import { createPluginStateStore, createPluginStateCoordinator } from './plugin-s
 import { createPluginUpdatePolicy } from './plugin-update-policy'
 import { createPluginVersionCatalogReader } from './plugin-version-catalog'
 import { createPluginOperations } from './plugin-operations'
+import { createPluginUpgradeConfirmations } from './plugin-upgrade-confirmation'
 import { pluginMessage } from './plugin-messages'
 import { canonicalProfilePath } from './profile-path'
 import { createPluginUpdateExecutor } from './plugin-update-executor'
@@ -88,6 +92,9 @@ import {
 import type { PluginLocale, PluginManifest, ProfileListEntry } from './plugin-info'
 import { nodeModeExecutable } from '../node-mode'
 import { disabledSecurityReport } from './plugin-security'
+import { createRegistryArtifactFetcher } from './plugin-registry-fetcher'
+import { fetchVersionManifest } from './plugin-security/registry'
+import type { SecurityFetcher } from './plugin-security/net'
 import type { PluginSecurityChecker } from './plugin-security'
 
 /** HMR 判定与生效口径已抽出；此处再导出以保留既有导入路径。 */
@@ -170,6 +177,8 @@ export interface PluginManagerOptions {
    * 由设置项注入（读取函数，运行中改设置即时生效）。缺省 npmmirror。
    */
   defaultRegistry?: () => PluginRegistryOption
+  /** 繁忙期间的纯 registry 增强信息读取，不通过 profile 命令。 */
+  registryMetadataFetcher?: SecurityFetcher
 }
 
 /** 插件信息与检查结果的单一定义在 @shared/contracts；此处再导出以保留既有导入路径。 */
@@ -190,6 +199,20 @@ export interface PluginManager {
   ): Promise<PluginVersionLock | null>
   operations(instance: LocalInstance): Promise<PluginOperationSnapshot[]>
   cancelOperation(instance: LocalInstance, operationId: string): Promise<{ cancelled: boolean }>
+  previewUpgradeQueueApproval(
+    instance: LocalInstance,
+    name: string,
+    version: string,
+    options?: PluginQueuePreviewOptions
+  ): Promise<PluginUpgradeQueueApproval>
+  enqueueUpgrade(
+    instance: LocalInstance,
+    input: PluginEnqueueUpgradeInput
+  ): Promise<PluginOperationSnapshot>
+  resumeUpgradeQueue(instance: LocalInstance): Promise<PluginOperationSnapshot[]>
+  /** 同步停止新的 dispatch；未开始项随后落盘为 cancelled。 */
+  stopUpgradeQueueAdmission(): Promise<void>
+  drainUpgradeQueues(): Promise<void>
   /**
    * 安装前解析版本：npm 裸名/disc-tag 查 registry 选出版本（不再把 `latest` 直接交给安装），
    * github/file 原样返回（不联网、无法判定兼容性）。
@@ -333,7 +356,7 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
     })
   const acquireProfile = options.acquireProfile
   const executeLiveAuxiliary = options.executeLiveAuxiliary ?? createLivePluginAuxiliaryExecutor()
-  const updateExecutor = createPluginUpdateExecutor({
+  const updateCore = createPluginUpdateExecutor({
     profileDir: profileKey,
     bundleStore,
     readManifest,
@@ -378,6 +401,21 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
       )
     }
   })
+  const updateExecutor: ReturnType<typeof createPluginUpdateExecutor> = async (
+    request,
+    control
+  ) => {
+    // 准备区尚未切换依赖，先保留稳定清单供活动写期间的只读展示。
+    await upgradeConfirmations
+      .rememberInventory(request.instance, request.entry)
+      .catch(() => undefined)
+    const result = await updateCore(request, control)
+    // profile 写窗口尚未释放，后续任务看到的是这次完成后的稳定清单。
+    await upgradeConfirmations
+      .rememberInventory(request.instance, request.entry)
+      .catch(() => undefined)
+    return result
+  }
 
   /**
    * 在飞检查的插件名（实例 id → 名字集合）。检查在后台跑到结束（用户切走也不中止），
@@ -398,6 +436,32 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
     runPlugin,
     viewVersionMeta: (instance, name, version, resolved, registry) =>
       registryMeta.viewVersionMeta(instance, name, version, resolved, registry)
+  })
+  const upgradeConfirmations = createPluginUpgradeConfirmations({
+    operations: pluginOperations,
+    profile: profileKey,
+    context: contextIdentity,
+    resolveEntry: resolveDshEntry,
+    list: (instance, entry, locale = 'zh') => listPlugins(instance, locale, entry),
+    plan: planNpmInstall,
+    security: (instance, spec, registry) =>
+      securityCheck(instance, spec, { registry, refresh: true }),
+    cachedSecurity: (spec, registry, inventory) => {
+      if (!securityChecker || !securityEnabled())
+        return Promise.resolve(disabledSecurityReport(spec))
+      return securityChecker.check({
+        spec,
+        registry,
+        refresh: true,
+        installed: inventory.map(({ name, version }) => ({ name, version }))
+      })
+    },
+    artifact: (name, version, registry, signal) =>
+      artifactPreparer.prepare({ name, version, registry, signal }),
+    assertContext: assertRequestContext,
+    assertUnlocked,
+    assertVersionUnlocked,
+    execute: updateExecutor
   })
 
   /** 实例的 DSH_HOME 与 profile（与启动路径同一推导）。 */
@@ -519,6 +583,11 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
         'invalid-state',
         pluginMessage('main.plugin.operation.quarantined')
       )
+    await assertVersionUnlocked(instance, name)
+  }
+
+  /** 只读确认快照可基于稳定清单生成；执行前仍会经过含隔离检查的完整闸门。 */
+  async function assertVersionUnlocked(instance: LocalInstance, name: string): Promise<void> {
     const locks = await updatePolicy.getLocks(instance.id)
     if (Object.hasOwn(locks, name))
       throw new InstanceStoreError('invalid-state', pluginMessage('main.plugin.catalog.locked'))
@@ -547,7 +616,8 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
     const fingerprint = await profileFingerprint(instance)
     const catalog = await versionCatalog.read(instance, current, resolved, registry)
     await assertUnlocked(instance, name)
-    const after = (await listPlugins(instance, 'zh', resolved)).find((item) => item.name === name)
+    const afterPlugins = await listPlugins(instance, 'zh', resolved)
+    const after = afterPlugins.find((item) => item.name === name)
     const finalEntry = await resolveDshEntry(instance)
     await assertRequestContext(instance, resolved)
     if (
@@ -561,6 +631,12 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
         'invalid-state',
         pluginMessage('main.plugin.catalog.changedDuringCheck')
       )
+    if (pluginOperations.busy(profileKey(instance)))
+      throw new InstanceStoreError(
+        'invalid-state',
+        pluginMessage('main.plugin.catalog.changedDuringCheck')
+      )
+    upgradeConfirmations.rememberCatalog(instance, resolved, afterPlugins, catalog)
     return catalog
   }
 
@@ -820,14 +896,33 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
       return pluginOperations.list(instance.id)
     },
     async cancelOperation(instance, operationId) {
-      return pluginOperations.cancel(instance.id, operationId)
+      return upgradeConfirmations.cancel(instance.id, operationId)
     },
+    previewUpgradeQueueApproval(instance, name, version, options = {}) {
+      return upgradeConfirmations.preview(
+        instance,
+        name,
+        version,
+        options.registry ?? defaultRegistry(),
+        options
+      )
+    },
+    enqueueUpgrade(instance, input) {
+      return upgradeConfirmations.enqueue(instance, input)
+    },
+    async resumeUpgradeQueue(instance) {
+      await upgradeConfirmations.resume(profileKey(instance))
+      return pluginOperations.list(instance.id)
+    },
+    stopUpgradeQueueAdmission: upgradeConfirmations.stop,
+    drainUpgradeQueues: upgradeConfirmations.drain,
     async securityCheck(instance, spec, options = {}): Promise<PluginSecurityReport> {
       return securityCheck(instance, spec, options)
     },
 
     async list(instance, locale = 'zh'): Promise<PluginInfo[]> {
-      const plugins = await listPlugins(instance, locale, await resolveDshEntry(instance))
+      const resolved = await resolveDshEntry(instance)
+      const plugins = await upgradeConfirmations.inventory(instance, resolved, locale)
       const state = await stateStore.read(instance.id)
       // 回填已装版本的发布时间：只认版本号与当前已装版本一致的快照——升级换版本后旧快照不再匹配，
       // 该字段回到「未获取」，直到下次检查写入新版本的发布时间。不查 npm 的插件没有快照可回填。
@@ -994,7 +1089,26 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
       // 仓库地址与下载量互不依赖，并发取；两者取不到都按「没有」处理，不影响安装确认。
       const [downloads, repoUrl] = await Promise.all([
         packageInfoFetchers.fetchDownloads(name),
-        registryMeta.resolveRepositoryUrl(instance, name, version, resolved)
+        pluginOperations.busy(profileKey(instance))
+          ? Promise.resolve(upgradeConfirmations.repository(instance, name, version)).then(
+              async (cached) => {
+                if (cached) return cached
+                const registry = defaultRegistry()
+                return (
+                  (
+                    await fetchVersionManifest(
+                      options.registryMetadataFetcher ?? createRegistryArtifactFetcher(registry),
+                      registry,
+                      name,
+                      version
+                    ).catch(() => null)
+                  )?.repositoryUrl ?? null
+                )
+              }
+            )
+          : upgradeConfirmations.withMetadataWindow(instance, () =>
+              registryMeta.resolveRepositoryUrl(instance, name, version, resolved)
+            )
       ])
       const releaseNotes =
         repoUrl === null

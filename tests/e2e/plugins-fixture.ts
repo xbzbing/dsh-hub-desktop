@@ -181,8 +181,16 @@ function fakeManagedOperations(dataDir: string): string {
     '  const command = args[0]',
     `  fs.appendFileSync(${JSON.stringify(join(dataDir, 'plugin-managed.jsonl'))}, JSON.stringify({ command, args }) + String.fromCharCode(10))`,
     "  const result = { exitCode: 0, output: 'fixture completed', truncated: false, logPath: path.join(dir, 'fixture-operation.log') }",
-    "  const delay = Number(process.env[command === 'store' ? 'DSH_E2E_PLUGIN_PREPARE_DELAY_MS' : 'DSH_E2E_PLUGIN_MUTATION_DELAY_MS'] || '0')",
-    "  if (delay && !options.signal?.aborted) await new Promise(resolve => { const finish = () => { clearTimeout(timer); options.signal?.removeEventListener('abort', finish); resolve() }; const timer = setTimeout(finish, delay); options.signal?.addEventListener('abort', finish, { once: true }); if (options.signal?.aborted) finish() })",
+    '  let delay = 0',
+    "  const delayKey = command === 'store' ? 'prepare' : 'mutation'",
+    "  const delayEnv = process.env[command === 'store' ? 'DSH_E2E_PLUGIN_PREPARE_DELAY_MS' : 'DSH_E2E_PLUGIN_MUTATION_DELAY_MS']",
+    '  let controlled = false',
+    `  try { const control = JSON.parse(fs.readFileSync(${JSON.stringify(join(dataDir, 'plugin-delay.json'))}, 'utf8')); if (Object.hasOwn(control, delayKey)) { delay = Number(control[delayKey]) || 0; controlled = true } } catch {}`,
+    '  if (!controlled) delay = Number(delayEnv || 0)',
+    // 延迟可被控制文件实时解除（改成 0 即结束），让用例从「准备中」这个稳定状态起步。
+    "  if (delay && !options.signal?.aborted) await new Promise(resolve => { let timer; let poll; let done = false; const finish = () => { if (done) return; done = true; clearTimeout(timer); clearInterval(poll); options.signal?.removeEventListener('abort', finish); resolve() }; timer = setTimeout(finish, delay); poll = setInterval(() => { let current = delay; try { const control = JSON.parse(fs.readFileSync(" +
+      JSON.stringify(join(dataDir, 'plugin-delay.json')) +
+      ", 'utf8')); if (Object.hasOwn(control, delayKey)) current = Number(control[delayKey]) || 0 } catch {} if (!current) finish() }, 100); options.signal?.addEventListener('abort', finish, { once: true }); if (options.signal?.aborted) finish() })",
     "  if (options.signal?.aborted) return { ...result, exitCode: 130, output: 'Fixture command cancelled' }",
     "  if (command === 'store') return result",
     "  if (command !== 'add' && command !== 'remove') throw new Error('Unsupported fixture package command')",

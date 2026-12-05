@@ -409,7 +409,11 @@ test('background preparation keeps disabled version controls neutral and explain
   await win.getByTestId('upgrade-confirm-background').click()
   const version = win.getByTestId('plugin-upgrade-demo-plugin')
   const lock = win.getByTestId('plugin-version-lock-demo-plugin')
-  for (const button of [version, lock]) {
+  // 版本按钮是插件级语义（已在执行或队列中），锁定按钮是 profile 级忙碌。
+  for (const [button, tipText] of [
+    [version, '此插件已在执行或队列中'],
+    [lock, '此 profile 正在执行插件操作']
+  ] as const) {
     await expect(button).toBeDisabled()
     await win.getByTestId('plugins-card').locator('h3').first().hover()
     const usesMutedColor = (): Promise<boolean> =>
@@ -421,11 +425,34 @@ test('background preparation keeps disabled version controls neutral and explain
     await button.hover()
     const tip = button.locator('..').getByRole('tooltip')
     await expect(tip).toHaveCSS('opacity', '1')
-    await expect(tip).toHaveText('此 profile 正在执行插件操作')
+    await expect(tip).toHaveText(tipText)
     await expect.poll(usesMutedColor).toBe(true)
   }
-  const panel = win.getByTestId('plugins-card').getByTestId('plugin-operation-panel')
-  const operationId = (await panel.locator('.num').textContent())!.trim()
+  const panel = win.getByTestId('detail-logbar').getByTestId('plugin-operation-panel')
+  await expect(panel).toContainText('demo-plugin@1.1.0 · 准备资源与核验')
+  await expect(panel.locator('.num')).toHaveCount(0)
+  await expect(win.getByTestId('plugin-list').getByTestId('plugin-operation-panel')).toHaveCount(0)
+  const snapshots = await win.evaluate((id) => window.dshHub.plugin.operations(id), instanceId)
+  expect(snapshots.ok).toBe(true)
+  if (!snapshots.ok) throw new Error('Operation snapshots are required for cancellation')
+  const operation = snapshots.value.find(
+    (item) => item.name === 'demo-plugin' && item.targetVersion === '1.1.0' && item.canCancel
+  )
+  expect(operation?.phase).toBe('preparing')
+  const operationId = operation!.operationId
+  await expect(panel).not.toContainText(operationId)
+  if (operation!.detail) await expect(panel).toContainText(operation!.detail)
+  await win.getByTestId('detail-logbar-more').click()
+  const more = win.getByTestId('log-more-body')
+  const fullPanel = more.getByTestId('plugin-operation-panel')
+  await expect(fullPanel.locator('.num')).toHaveText(operationId)
+  await expect(fullPanel.locator('strong')).toHaveText('准备资源与核验')
+  await expect(fullPanel.getByTestId('plugin-operation-cancel')).toBeEnabled()
+  await expect(
+    more.locator('.detail-logmore__line').filter({ hasText: 'demo-plugin@1.1.0 · 准备资源与核验' })
+  ).toHaveCount(1)
+  await win.keyboard.press('Escape')
+  await expect(win.getByTestId('log-more')).toBeHidden()
   await panel.getByTestId('plugin-operation-cancel').click()
   await expect
     .poll(
@@ -443,6 +470,8 @@ test('background preparation keeps disabled version controls neutral and explain
     )
     .toBe('cancelled')
   await expect(panel).toBeHidden({ timeout: E2E_TIMEOUT.operation })
+  await expect(win.getByTestId('plugin-list').getByTestId('plugin-operation-panel')).toHaveCount(0)
+  await expect(win.getByTestId('plugin-row-demo-plugin')).toContainText('1.0.0')
   expect(await readMutations(fixture.mutationLog)).toEqual([])
 })
 
@@ -465,9 +494,7 @@ test('failed upgrades and installs retain error feedback without accumulating li
   const upgradeDialog = win.getByTestId('upgrade-confirm-dialog')
   await expect(upgradeDialog.getByTestId('plugin-operation-panel')).toContainText('请核对结果')
   await expect(win.locator('.toast.t-err').last()).toContainText('已恢复旧版本')
-  const listPanels = win
-    .getByTestId('plugins-card')
-    .locator(':scope > [data-testid="plugin-operation-panel"]')
+  const listPanels = win.getByTestId('plugin-list').getByTestId('plugin-operation-panel')
   await expect(listPanels).toHaveCount(0)
   const mutations = await readMutations(fixture.mutationLog)
   expect(mutations.map((item) => item.cmd)).toEqual(['remove', 'add', 'add'])

@@ -1,4 +1,4 @@
-import { createElement } from 'react'
+import { Children, createElement, isValidElement, type ReactNode } from 'react'
 import { readFileSync } from 'node:fs'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
@@ -6,6 +6,7 @@ import type {
   PluginInfo,
   PluginInstallPlan,
   PluginOperationSnapshot,
+  PluginPackageInfo,
   PluginUpdateCheck,
   PluginVersionCatalog
 } from '@shared/contracts'
@@ -13,6 +14,52 @@ import { createTranslator } from '@shared/i18n'
 import { initialCheckState, type PluginCheckState } from '../../lib/plugins-card-state'
 import { PluginRow } from './plugins-card-parts'
 import PluginOperationPanel from './PluginOperationPanel'
+import type { InstallConfirmPanelProps } from './InstallConfirmPanel'
+
+const confirmation = vi.hoisted(() => ({
+  packageInfo: vi.fn(),
+  hooks: null as {
+    values: unknown[]
+    cursor: number
+    deps?: readonly unknown[]
+    effect?: () => void | (() => void)
+    cleanup?: () => void
+  } | null
+}))
+
+// The node test runner has no DOM; retain this component's state and run its fetch effect.
+vi.mock('react', async (importOriginal) => {
+  const react = await importOriginal<typeof import('react')>()
+  return {
+    ...react,
+    useState: (initial: unknown) => {
+      const hooks = confirmation.hooks
+      if (!hooks) return react.useState(initial)
+      const index = hooks.cursor++
+      if (!(index in hooks.values)) {
+        hooks.values[index] = typeof initial === 'function' ? initial() : initial
+      }
+      return [
+        hooks.values[index],
+        (next: unknown) => {
+          hooks.values[index] = typeof next === 'function' ? next(hooks.values[index]) : next
+        }
+      ]
+    },
+    useEffect: (effect: () => void | (() => void), deps?: readonly unknown[]) => {
+      const hooks = confirmation.hooks
+      if (!hooks) return react.useEffect(effect, deps)
+      if (
+        !deps ||
+        !hooks.deps ||
+        deps.some((value, index) => !Object.is(value, hooks.deps?.[index]))
+      ) {
+        hooks.deps = deps
+        hooks.effect = effect
+      }
+    }
+  }
+})
 
 vi.mock('../../store', () => ({
   useAppStore: (selector: (state: { settings: { npmRegistry: string } }) => unknown) =>
@@ -228,35 +275,99 @@ describe('version selection', () => {
 })
 
 describe('upgrade confirmation density', () => {
-  it('collapses release notes only for upgrades, while keeping version and compatibility visible', async () => {
-    vi.stubGlobal('window', { dshHub: {} })
+  const plan: PluginInstallPlan = {
+    input: 'example-plugin@2.0.0',
+    installSpec: 'example-plugin@2.0.0',
+    kind: 'npm',
+    packageName: 'example-plugin',
+    targetVersion: '2.0.0',
+    latestVersion: '2.0.0',
+    versionSource: 'requested',
+    publishedAt: null,
+    dshPeer: '>=0.2.0',
+    dshVersion: '0.2.0',
+    compatible: false,
+    installedVersion: '1.0.0'
+  }
+  const props: InstallConfirmPanelProps = {
+    t,
+    instanceId: 'isolated',
+    plan,
+    mode: 'upgrade',
+    riskAccepted: false,
+    onRiskChange: noop
+  }
+  const info = (text: string | null): { ok: true; value: PluginPackageInfo } => ({
+    ok: true,
+    value: {
+      downloads: null,
+      releaseNotes: { text, source: 'changelog', pageUrl: null, truncated: false }
+    }
+  })
+  const deferredInfo = () => {
+    let resolve!: (result: ReturnType<typeof info>) => void
+    const promise = new Promise<ReturnType<typeof info>>((done) => {
+      resolve = done
+    })
+    return { promise, resolve }
+  }
+  async function withConfirmation(
+    run: (
+      render: (overrides?: Partial<InstallConfirmPanelProps>) => {
+        html: string
+        toggle: () => void
+      }
+    ) => Promise<void>
+  ): Promise<void> {
+    vi.stubGlobal('window', { dshHub: { plugin: { packageInfo: confirmation.packageInfo } } })
+    const { default: InstallConfirmPanel } = await import('./InstallConfirmPanel')
+    const hooks: NonNullable<typeof confirmation.hooks> = { values: [], cursor: 0 }
+    try {
+      await run((overrides = {}) => {
+        hooks.cursor = 0
+        confirmation.hooks = hooks
+        let tree: ReturnType<typeof InstallConfirmPanel>
+        try {
+          tree = InstallConfirmPanel({ ...props, ...overrides })
+        } finally {
+          confirmation.hooks = null
+        }
+        if (hooks.effect) {
+          hooks.cleanup?.()
+          hooks.cleanup = hooks.effect() ?? undefined
+          hooks.effect = undefined
+        }
+        const children = isValidElement<{ children: ReactNode }>(tree)
+          ? Children.toArray(tree.props.children)
+          : []
+        const toggle = children.find(
+          (child) =>
+            isValidElement<{ testId?: string }>(child) &&
+            child.props.testId === 'install-confirm-notes-toggle'
+        )
+        return {
+          html: renderToStaticMarkup(tree),
+          toggle: () => {
+            if (!isValidElement<{ onToggle: () => void }>(toggle)) {
+              throw new Error('Upgrade release notes toggle is required')
+            }
+            toggle.props.onToggle()
+          }
+        }
+      })
+    } finally {
+      confirmation.hooks = null
+      hooks.cleanup?.()
+      confirmation.packageInfo.mockReset()
+      vi.unstubAllGlobals()
+    }
+  }
+  it('collapses upgrades before notes arrive, while keeping version and compatibility visible', async () => {
+    vi.stubGlobal('window', { dshHub: { plugin: { packageInfo: confirmation.packageInfo } } })
     try {
       const { default: InstallConfirmPanel } = await import('./InstallConfirmPanel')
-      const plan: PluginInstallPlan = {
-        input: 'example-plugin@2.0.0',
-        installSpec: 'example-plugin@2.0.0',
-        kind: 'npm',
-        packageName: 'example-plugin',
-        targetVersion: '2.0.0',
-        latestVersion: '2.0.0',
-        versionSource: 'requested',
-        publishedAt: null,
-        dshPeer: '>=0.2.0',
-        dshVersion: '0.2.0',
-        compatible: false,
-        installedVersion: '1.0.0'
-      }
       const render = (mode: 'install' | 'upgrade'): string =>
-        renderToStaticMarkup(
-          createElement(InstallConfirmPanel, {
-            t,
-            instanceId: 'isolated',
-            plan,
-            mode,
-            riskAccepted: false,
-            onRiskChange: noop
-          })
-        )
+        renderToStaticMarkup(createElement(InstallConfirmPanel, { ...props, mode }))
       const upgrade = render('upgrade')
       expect(upgrade).toMatch(
         /aria-expanded="false"[^>]*data-testid="install-confirm-notes-toggle"/
@@ -270,6 +381,80 @@ describe('upgrade confirmation density', () => {
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+  it.each(['install', 'upgrade'] as const)(
+    'opens %s notes when the async body arrives',
+    async (mode) => {
+      const pending = deferredInfo()
+      confirmation.packageInfo.mockReturnValue(pending.promise)
+      await withConfirmation(async (render) => {
+        const initial = render({ mode })
+        expect(initial.html).not.toContain('install-confirm-notes"')
+        expect(confirmation.packageInfo).toHaveBeenCalledWith('isolated', 'example-plugin', '2.0.0')
+        pending.resolve(info('## Release notes\n\nAsync body is ready.'))
+        await pending.promise
+        const ready = render({ mode }).html
+        expect(ready).toContain('data-testid="install-confirm-notes"')
+        expect(ready).toContain('Async body is ready.')
+        if (mode === 'upgrade') {
+          expect(ready).toMatch(
+            /aria-expanded="true"[^>]*data-testid="install-confirm-notes-toggle"/
+          )
+        }
+      })
+    }
+  )
+  it.each([null, '', ' \n '])(
+    'keeps upgrade notes collapsed for an empty body (%j)',
+    async (text) => {
+      const pending = deferredInfo()
+      confirmation.packageInfo.mockReturnValue(pending.promise)
+      await withConfirmation(async (render) => {
+        render()
+        pending.resolve(info(text))
+        await pending.promise
+        expect(render().html).toMatch(
+          /aria-expanded="false"[^>]*data-testid="install-confirm-notes-toggle"/
+        )
+      })
+    }
+  )
+  it('preserves manual collapse through body arrival and a later fetch', async () => {
+    const first = deferredInfo()
+    const refresh = deferredInfo()
+    confirmation.packageInfo.mockReturnValueOnce(first.promise).mockReturnValueOnce(refresh.promise)
+    await withConfirmation(async (render) => {
+      render().toggle()
+      render().toggle()
+      first.resolve(info('Initial body'))
+      await first.promise
+      expect(render().html).toMatch(
+        /aria-expanded="false"[^>]*data-testid="install-confirm-notes-toggle"/
+      )
+      render({ instanceId: 'refreshed' })
+      refresh.resolve(info('Refreshed body'))
+      await refresh.promise
+      const collapsed = render({ instanceId: 'refreshed' }).html
+      expect(collapsed).toMatch(
+        /aria-expanded="false"[^>]*data-testid="install-confirm-notes-toggle"/
+      )
+      expect(collapsed).not.toContain('Refreshed body')
+    })
+  })
+  it('preserves manual expansion even when an async response has no notes', async () => {
+    const pending = deferredInfo()
+    confirmation.packageInfo.mockReturnValue(pending.promise)
+    await withConfirmation(async (render) => {
+      render().toggle()
+      expect(render().html).toContain(t('detail.plugin.releaseNotesLoading'))
+      pending.resolve(info(null))
+      await pending.promise
+      const expanded = render().html
+      expect(expanded).toMatch(
+        /aria-expanded="true"[^>]*data-testid="install-confirm-notes-toggle"/
+      )
+      expect(expanded).toContain('未找到该版本的更新说明')
+    })
   })
 })
 
@@ -294,7 +479,7 @@ describe('operation feedback', () => {
         instanceId: 'isolated',
         operationId: operation.operationId,
         operation: snapshot,
-        compact
+        presentation: compact ? 'compact' : 'detail'
       })
     )
   it('only real cancellable preparation exposes cancellation', () => {
@@ -322,8 +507,10 @@ describe('operation feedback', () => {
     expect(html).toContain('plugin-operation-status')
     expect(html).not.toContain('operation-uuid')
     expect(html).not.toContain('registry download')
-    expect(html).not.toContain('example-plugin')
-    expect(html).not.toContain('2.0.0')
+    // data-operation-* 只供测试定位，不渲染成可见文本；摘要只保留阶段。
+    expect(html).not.toContain('>example-plugin<')
+    expect(html).not.toContain('>2.0.0<')
+    expect(html).not.toMatch(/<span[^>]*>example-plugin/)
     const failed = panel(
       { ...operation, phase: 'error', canCancel: false, error: 'verbose executor output' },
       true
@@ -340,11 +527,17 @@ describe('operation feedback', () => {
         operationId: operation.operationId,
         operation: null,
         error: 'query unavailable',
-        compact: true
+        presentation: 'compact'
       })
     )
     expect(html).toContain('query unavailable')
     expect(html).toContain('不要重复操作')
     expect(html).not.toContain('operation-uuid')
+  })
+  it('removes the compact panel bottom offset only inside the upgrade footer', () => {
+    const css = readFileSync(new URL('../../styles.css', import.meta.url), 'utf8')
+    expect(css).toMatch(
+      /\.modal-upgrade \.modal-foot-copy > \.plugin-operation-status\s*\{\s*margin-bottom: 0;\s*\}/
+    )
   })
 })

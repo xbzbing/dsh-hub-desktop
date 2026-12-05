@@ -1,0 +1,315 @@
+import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
+import { createHash } from 'node:crypto'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import type { PluginOperationSnapshot } from '../../src/shared/contracts'
+import { e2eDataDir } from './data-dir'
+import {
+  FAKE_PLUGIN_MANIFEST,
+  launchPluginApp,
+  openDetail,
+  openUpgradeConfirmation,
+  readMutations,
+  seedInstance,
+  seedPluginFixture,
+  type PluginFixture
+} from './plugins-fixture'
+import { pluginArtifactBytes, pluginArtifactIntegrity } from './plugins-artifacts-fixture'
+import { E2E_TIMEOUT } from './timeouts'
+
+const DATA_DIR = e2eDataDir('e2e-plugin-upgrade-queue')
+const NAMES = ['demo-plugin', 'other-plugin', 'third-plugin'] as const
+let app: ElectronApplication
+let win: Page
+let fixture: PluginFixture
+let instanceId: string
+let rendererErrors: string[]
+
+/** 固定操作延迟由数据目录内控制文件提供，可随时清零而不依赖主进程环境快照。 */
+async function setFixtureDelay(mutation: number, prepare = 0): Promise<void> {
+  await writeFile(
+    join(DATA_DIR, 'plugin-delay.json'),
+    JSON.stringify({ mutation, prepare }),
+    'utf8'
+  )
+}
+
+/** 补充第三个隔离插件及其包体，验证真实队列而不连接外网。 */
+async function seedThirdPlugin(): Promise<void> {
+  const profile = join(DATA_DIR, 'homes', instanceId, 'profiles', 'web')
+  const packageFile = join(profile, 'package.json')
+  const manifest = JSON.parse(await readFile(packageFile, 'utf8')) as {
+    dependencies: Record<string, string>
+    dsh: { profile: { bundles: string[] } }
+  }
+  manifest.dependencies['third-plugin'] = '1.0.0'
+  manifest.dsh.profile.bundles.push('third-plugin')
+  await writeFile(packageFile, JSON.stringify(manifest), 'utf8')
+  const target = join(profile, 'node_modules', 'third-plugin')
+  await mkdir(target, { recursive: true })
+  await writeFile(
+    join(target, 'package.json'),
+    JSON.stringify({ ...FAKE_PLUGIN_MANIFEST, name: 'third-plugin' }),
+    'utf8'
+  )
+  const artifactFile = join(DATA_DIR, 'plugin-artifact-fixture.json')
+  const artifacts = JSON.parse(await readFile(artifactFile, 'utf8')) as {
+    json: Record<string, unknown>
+    bytes: Record<string, string>
+  }
+  for (const registry of ['https://registry.npmjs.org', 'https://registry.npmmirror.com']) {
+    for (const version of ['1.0.0', '1.1.0', '1.2.0']) {
+      const body = pluginArtifactBytes('third-plugin', version)
+      const tarball = `${registry}/third-plugin/-/third-plugin-${version}.tgz`
+      artifacts.json[`${registry}/third-plugin/${version}`] = {
+        name: 'third-plugin',
+        version,
+        engines: { dsh: '>=0.1.7-rc.2' },
+        dsh: { bundle: { patch: './cordis.patch.yml' } },
+        dist: {
+          tarball,
+          integrity: pluginArtifactIntegrity('third-plugin', version),
+          shasum: createHash('sha1').update(body).digest('hex')
+        }
+      }
+      artifacts.bytes[tarball] = body.toString('base64')
+    }
+  }
+  await writeFile(artifactFile, JSON.stringify(artifacts), 'utf8')
+}
+
+test.beforeEach(async () => {
+  rendererErrors = []
+  fixture = await seedPluginFixture(DATA_DIR)
+  const launched = await launchPluginApp(DATA_DIR, {
+    DSH_E2E_PLUGIN_SECOND: '1',
+    DSH_E2E_PLUGIN_VERSION_CATALOG: '1',
+    DSH_E2E_PLUGIN_MUTATION_DELAY_MS: '15000'
+  })
+  app = launched.app
+  win = launched.win
+  win.on('pageerror', (error) => rendererErrors.push(error.message))
+  // 准备阶段可取消、执行阶段慢：用例从「准备中」这个稳定状态起步，再由数据文件统一放行。
+  await setFixtureDelay(20_000, 60_000)
+  instanceId = await seedInstance(win, DATA_DIR)
+  await seedThirdPlugin()
+  const settings = await win.evaluate(() =>
+    window.dshHub.settings.update({ pluginSecurityCheck: false })
+  )
+  expect(settings.ok).toBe(true)
+  // E2E 包体映射在启动时读取；重启以加载新增的第三个离线包体。
+  await app.close()
+  const relaunched = await launchPluginApp(DATA_DIR, {
+    DSH_E2E_PLUGIN_SECOND: '1',
+    DSH_E2E_PLUGIN_VERSION_CATALOG: '1',
+    DSH_E2E_PLUGIN_MUTATION_DELAY_MS: '15000'
+  })
+  app = relaunched.app
+  win = relaunched.win
+  win.on('pageerror', (error) => rendererErrors.push(error.message))
+  await openDetail(win)
+  for (const name of NAMES) {
+    await expect(win.getByTestId(`plugin-row-${name}`)).toBeVisible({
+      timeout: E2E_TIMEOUT.operation
+    })
+    await win.getByTestId(`plugin-check-${name}`).click()
+    await expect(win.getByTestId(`plugin-upgrade-${name}`)).toBeVisible({
+      timeout: E2E_TIMEOUT.operation
+    })
+  }
+})
+
+test.afterEach(async () => {
+  await app?.close()
+  await rm(DATA_DIR, { recursive: true, force: true })
+  expect(rendererErrors).toEqual([])
+})
+
+async function snapshots(): Promise<PluginOperationSnapshot[]> {
+  const result = await win.evaluate((id) => window.dshHub.plugin.operations(id), instanceId)
+  expect(result.ok).toBe(true)
+  if (!result.ok) throw new Error('Queue operation snapshots are required')
+  return result.value
+}
+
+async function startDirect(version = '1.1.0'): Promise<void> {
+  await openUpgradeConfirmation(win, 'demo-plugin', version)
+  await win.getByTestId('upgrade-confirm-submit').click()
+  // 准备区可能短暂到无法稳定截取；后台按钮在切换开始后仍在，用它确认已进入执行态。
+  await expect(win.getByTestId('upgrade-confirm-background')).toBeVisible({
+    timeout: E2E_TIMEOUT.operation
+  })
+  await win.getByTestId('upgrade-confirm-background').click()
+  await expect(win.getByTestId('upgrade-confirm-dialog')).toBeHidden()
+}
+
+async function enqueue(name: 'other-plugin' | 'third-plugin'): Promise<PluginOperationSnapshot> {
+  const choice = win.getByTestId(`plugin-upgrade-${name}`)
+  await expect(choice).toBeEnabled()
+  await choice.click()
+  const versions = win.getByTestId('plugin-version-dialog')
+  await expect(versions).toBeVisible()
+  await versions.locator('input[value="1.1.0"]').check()
+  await win.getByTestId('plugin-version-continue').click()
+  const dialog = win.getByTestId('queue-upgrade-confirm-dialog')
+  await expect(dialog).toBeVisible()
+  await expect(win.getByTestId('queue-upgrade-baseline')).toContainText('已检查快照', {
+    timeout: E2E_TIMEOUT.operation
+  })
+  await expect(win.getByTestId('queue-upgrade-confirm-submit')).toBeEnabled()
+  await win.getByTestId('queue-upgrade-confirm-submit').click()
+  await expect(dialog).toBeHidden()
+  await expect
+    .poll(async () => (await snapshots()).find((item) => item.name === name)?.phase)
+    .toBe('queued')
+  return (await snapshots()).find((item) => item.name === name)!
+}
+
+/** 只改这个隔离数据目录内的延迟控制文件；改成 0 会同时释放已在等待的假命令。 */
+async function finishPreparationSoon(): Promise<void> {
+  await setFixtureDelay(0)
+}
+
+test('活动升级期间可确认两个缓存目标入队，刷新后主进程继续严格 FIFO', async () => {
+  await startDirect()
+  const second = await enqueue('other-plugin')
+  const third = await enqueue('third-plugin')
+  const before = await snapshots()
+  expect(['preparing', 'removing', 'installing']).toContain(
+    before.find((item) => item.name === 'demo-plugin')?.phase
+  )
+  expect([second.queuePosition, third.queuePosition]).toEqual([1, 2])
+  expect(await readMutations(fixture.mutationLog)).toEqual([])
+  const managed = await readFile(join(DATA_DIR, 'plugin-managed.jsonl'), 'utf8')
+  expect(managed).not.toContain('other-plugin@1.1.0')
+  expect(managed).not.toContain('third-plugin@1.1.0')
+  await expect(win.getByTestId('plugins-card').getByTestId('plugin-operation-panel')).toHaveCount(0)
+  await expect(win.getByTestId('detail-logbar-body')).toContainText('demo-plugin@1.1.0')
+  await expect(win.getByTestId('plugin-queue-summary')).toContainText('2')
+  await win.getByTestId('detail-logbar-more').click()
+  await expect(win.getByTestId('log-more-body')).toContainText('other-plugin')
+  await expect(win.getByTestId('log-more-body')).toContainText('third-plugin')
+  await win.screenshot({ path: test.info().outputPath('two-queued-upgrades.png') })
+  await win.keyboard.press('Escape')
+  await win.reload()
+  await openDetail(win)
+  await expect(win.getByTestId('plugin-queue-summary')).toContainText('2')
+  const restored = await snapshots()
+  expect(
+    restored.filter((item) => item.phase === 'queued').map((item) => item.operationId)
+  ).toEqual([second.operationId, third.operationId])
+  await finishPreparationSoon()
+  await expect
+    .poll(async () => (await snapshots()).filter((item) => item.phase === 'done').length, {
+      timeout: E2E_TIMEOUT.operation
+    })
+    .toBe(3)
+  expect(
+    (await readMutations(fixture.mutationLog)).map((item) => [item.cmd, item.args[0]])
+  ).toEqual([
+    ['remove', 'demo-plugin'],
+    ['add', 'demo-plugin@1.1.0'],
+    ['remove', 'other-plugin'],
+    ['add', 'other-plugin@1.1.0'],
+    ['remove', 'third-plugin'],
+    ['add', 'third-plugin@1.1.0']
+  ])
+  await expect(win.getByTestId('plugin-queue-summary')).toHaveCount(0)
+  await expect(win.getByTestId('plugins-card').getByTestId('plugin-operation-panel')).toHaveCount(0)
+})
+
+test('未开始的排队项可以取消且不会预热、卸载或写入该插件', async () => {
+  await startDirect()
+  const second = await enqueue('other-plugin')
+  await win.getByTestId('detail-logbar-more').click()
+  const queued = win.getByTestId('log-more-body').getByTestId('plugin-operation-panel').filter({
+    hasText: second.operationId
+  })
+  await queued.getByTestId('plugin-operation-cancel').click()
+  await expect
+    .poll(
+      async () => (await snapshots()).find((item) => item.operationId === second.operationId)?.phase
+    )
+    .toBe('cancelled')
+  await win.keyboard.press('Escape')
+  await win.getByTestId('detail-logbar').getByTestId('plugin-operation-cancel').click()
+  await expect
+    .poll(async () => (await snapshots()).find((item) => item.name === 'demo-plugin')?.phase)
+    .toBe('cancelled')
+  expect(await readMutations(fixture.mutationLog)).toEqual([])
+  const managed = await readFile(join(DATA_DIR, 'plugin-managed.jsonl'), 'utf8')
+  expect(managed).not.toContain('other-plugin@1.1.0')
+  await expect(win.getByTestId('plugin-row-other-plugin')).toContainText('1.0.0')
+})
+
+test('普通直接升级失败也暂停其后队列，手动继续只执行未开始的目标', async () => {
+  await app.evaluate(() => {
+    process.env.DSH_E2E_PLUGIN_FAIL_VERSION = '1.2.0'
+  })
+  await startDirect('1.2.0')
+  const second = await enqueue('other-plugin')
+  const third = await enqueue('third-plugin')
+  await finishPreparationSoon()
+  await expect
+    .poll(async () => (await snapshots()).find((item) => item.name === 'demo-plugin')?.phase, {
+      timeout: 120_000
+    })
+    .toBe('error')
+  await expect
+    .poll(async () => (await snapshots()).filter((item) => item.phase === 'paused').length)
+    .toBe(2)
+  expect((await readMutations(fixture.mutationLog)).map((item) => item.args[0])).toEqual([
+    'demo-plugin',
+    'demo-plugin@1.2.0',
+    'demo-plugin@1.0.0'
+  ])
+  await win.getByTestId('detail-logbar-more').click()
+  await expect(win.getByTestId('plugin-queue-resume')).toBeEnabled()
+  await win.getByTestId('plugin-queue-resume').click()
+  await win.keyboard.press('Escape')
+  await expect
+    .poll(
+      async () =>
+        (await snapshots()).filter(
+          (item) =>
+            [second.operationId, third.operationId].includes(item.operationId) &&
+            item.phase === 'done'
+        ).length,
+      {
+        timeout: E2E_TIMEOUT.operation
+      }
+    )
+    .toBe(2)
+  expect(
+    (await readMutations(fixture.mutationLog)).filter((item) =>
+      item.args[0]?.startsWith('demo-plugin')
+    )
+  ).toHaveLength(3)
+  await expect(win.getByTestId('plugin-row-demo-plugin')).toContainText('1.0.0')
+})
+
+test('正常退出 Hub 取消未开始项，重新打开不会自动重放队列', async () => {
+  await startDirect()
+  const second = await enqueue('other-plugin')
+  const third = await enqueue('third-plugin')
+  await app.close()
+  expect(await readMutations(fixture.mutationLog)).toEqual([])
+  const launched = await launchPluginApp(DATA_DIR, {
+    DSH_E2E_PLUGIN_SECOND: '1',
+    DSH_E2E_PLUGIN_VERSION_CATALOG: '1'
+  })
+  app = launched.app
+  win = launched.win
+  win.on('pageerror', (error) => rendererErrors.push(error.message))
+  await openDetail(win)
+  const restored = await snapshots()
+  for (const id of [second.operationId, third.operationId]) {
+    expect(restored.find((item) => item.operationId === id)?.phase).toBe('cancelled')
+  }
+  expect(restored.some((item) => ['queued', 'paused', 'preparing'].includes(item.phase))).toBe(
+    false
+  )
+  await win.getByTestId('detail-logbar-more').click()
+  await expect(win.getByTestId('plugin-queue-resume')).toHaveCount(0)
+  expect(await readMutations(fixture.mutationLog)).toEqual([])
+})

@@ -167,6 +167,17 @@ export function isManagedProfileQuarantined(profileDir: string): boolean {
   return active?.quarantined === true || markerExists(key)
 }
 
+/**
+ * 结果未知（而非仅仅正在收尾）的 profile 才需要禁止新的队列/读取窗口。
+ * marker 由本进程的活动写持有且未隔离时，只表示该写尚在进行。
+ */
+export function isManagedProfileUnknown(profileDir: string): boolean {
+  const key = profileKey(profileDir)
+  const active = activeProfiles.get(key)
+  if (active) return active.quarantined === true
+  return markerExists(key)
+}
+
 /** 只在可信完成回执后释放租约和资源；控制器退出或 PID 不再存在不证明包进程已结束。 */
 export function waitManagedProfileSettled(profileDir: string): Promise<void> {
   const key = profileKey(profileDir)

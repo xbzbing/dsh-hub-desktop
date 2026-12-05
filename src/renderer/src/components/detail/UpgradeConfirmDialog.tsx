@@ -32,7 +32,7 @@ export interface UpgradeOutcome {
  * 只确认目标版本与风险，不改启用态（没有「安装后启用」勾选）；
  * 真正的执行与收尾由调用方负责，失败时对话框保持打开并就地报错。
  * 准备阶段由主进程确认是否可取消；开始切换后只能「放到后台」收起确认框。
- * 页脚只显示真实阶段与取消入口，详细记录留在插件卡与信息栏，完成或失败由调用方提示。
+ * 页脚只显示真实阶段与取消入口，详细记录留在信息栏，完成或失败由调用方提示。
  */
 export default function UpgradeConfirmDialog(props: {
   t: Translator
@@ -178,7 +178,7 @@ export default function UpgradeConfirmDialog(props: {
                 operationId={operationId}
                 operation={operations.find((item) => item.operationId === operationId) ?? null}
                 error={operationError}
-                compact
+                presentation="compact"
               />
             )}
             {!upgrading && <p className="meta">{t('detail.plugin.upgradeInterruptNote')}</p>}

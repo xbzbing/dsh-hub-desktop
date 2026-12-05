@@ -15,6 +15,8 @@ export default function PluginVersionDialog(props: {
   instanceId: string
   plugin: PluginInfo
   catalog?: PluginVersionCatalog
+  /** Busy profiles use only the previously checked directory, never a profile read. */
+  cachedOnly?: boolean
   onClose: () => void
   onSelect: (version: string, registry: PluginRegistryOption) => void
 }): ReactNode {
@@ -33,6 +35,7 @@ export default function PluginVersionDialog(props: {
   const [retry, setRetry] = useState(0)
 
   useEffect(() => {
+    if (props.cachedOnly) return
     if (props.catalog?.registry === registry && retry === 0) return
     let cancelled = false
     setLoading(true)
@@ -56,7 +59,7 @@ export default function PluginVersionDialog(props: {
     return () => {
       cancelled = true
     }
-  }, [instanceId, plugin.name, plugin.version, props.catalog, registry, retry, t])
+  }, [instanceId, plugin.name, plugin.version, props.catalog, props.cachedOnly, registry, retry, t])
 
   const candidates = catalog?.versions.filter((item) => showPrerelease || !item.prerelease) ?? []
   const choice = candidates.find((item) => item.version === selected)
@@ -93,6 +96,7 @@ export default function PluginVersionDialog(props: {
       <Select
         ariaLabel={t('detail.plugin.installSource')}
         value={registry}
+        disabled={props.cachedOnly}
         onChange={(value) => {
           setCatalog(null)
           setSelected(null)
@@ -101,6 +105,11 @@ export default function PluginVersionDialog(props: {
         options={REGISTRY_CHOICES.map((item) => ({ value: item.value, label: t(item.labelKey) }))}
         testId="plugin-version-registry"
       />
+      {props.cachedOnly && (
+        <p className="meta mt8" data-testid="plugin-version-cached-note">
+          {t('detail.plugin.queue.cachedCatalog')}
+        </p>
+      )}
       <p className="meta mt8">{t('detail.plugin.versionDefaultNote')}</p>
       <label className="plugin-version-prerelease">
         <input

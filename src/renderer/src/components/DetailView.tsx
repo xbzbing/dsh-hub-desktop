@@ -22,6 +22,7 @@ import ExternalTokenEditor from './detail/ExternalTokenEditor'
 import ExternalDshCard from './detail/ExternalDshCard'
 import ActivityLogBar from './detail/ActivityLogBar'
 import PluginsCard from './detail/PluginsCard'
+import type { PluginOperationsActivity } from '../lib/use-plugin-operations'
 
 /** 实例详情。 */
 export default function DetailView(): ReactNode {
@@ -48,6 +49,7 @@ export default function DetailView(): ReactNode {
   const activity = useAppStore((state) => (selection ? state.activityLog[selection] : undefined))
   const clearActivity = useAppStore((state) => state.clearActivity)
   const [showLogMore, setShowLogMore] = useState(false)
+  const [pluginActivity, setPluginActivity] = useState<PluginOperationsActivity | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [trashSpace, setTrashSpace] = useState(false)
   const [showEdit, setShowEdit] = useState(false)
@@ -441,11 +443,19 @@ export default function DetailView(): ReactNode {
       </div>
 
       {/* 插件管理：仅本机实例，通过 dsh plugin --profile <p> 列出与增删该实例环境的插件。 */}
-      {record.transport === 'local' && <PluginsCard key={record.id} t={t} instanceId={record.id} />}
+      {record.transport === 'local' && (
+        <PluginsCard
+          key={record.id}
+          t={t}
+          instanceId={record.id}
+          onOperationState={setPluginActivity}
+        />
+      )}
 
       <ActivityLogBar
         t={t}
         activity={activity}
+        pluginActivity={pluginActivity?.instanceId === record.id ? pluginActivity : undefined}
         showMore={showLogMore}
         setShowMore={setShowLogMore}
         onCopy={() => void copyActivity()}

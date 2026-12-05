@@ -6,6 +6,7 @@ import { PLUGIN_NAME_SCHEMA } from '@shared/contracts'
 import { pluginRegistryUrl } from '@shared/settings'
 import { InstanceStoreError } from '../registry/instance-store'
 import { pluginMessage } from './plugin-messages'
+import { PluginUpdateRecoveryError } from './plugin-update-errors'
 import type { PluginOperationControl } from './plugin-operations'
 import type { PluginProfileLease } from './plugin-live-contracts'
 import {
@@ -97,6 +98,7 @@ export interface LivePluginUpdateRequest {
   incompatible: boolean
   oldRegistry: PluginRegistryOption
   hasHostSide: boolean
+  validateConfirmation?(): Promise<void>
 }
 
 export type LivePluginAuxiliaryRequest = {
@@ -331,12 +333,12 @@ export function createLivePluginExecutor(options: LiveExecutorOptions = {}) {
               : 'main.plugin.live.restored'
           )
         : ''
-      throw new InstanceStoreError(
-        'invalid-state',
-        pluginMessage('main.plugin.live.failed', {
-          reason: redactSecret(redactLine(`${detail}${pending}${recovery}`)).slice(0, 2048)
-        })
-      )
+      const message = pluginMessage('main.plugin.live.failed', {
+        reason: redactSecret(redactLine(`${detail}${pending}${recovery}`)).slice(0, 2048)
+      })
+      if (restore && (restore.application === 'failed' || restore.application === 'cancelled'))
+        throw new PluginUpdateRecoveryError(message)
+      throw new InstanceStoreError('invalid-state', message)
     }
     const requireSuccess = (result: Change): Change => {
       if (result.application === 'failed' || result.application === 'cancelled') failure(result)
@@ -359,6 +361,7 @@ export function createLivePluginExecutor(options: LiveExecutorOptions = {}) {
         )
       }
       control.checkCancelled()
+      await request.validateConfirmation?.()
       await lease.assertCurrent()
       await control.closeCancellation()
       mutation = (options.beginMutation ?? beginLivePluginMutation)(lease.profileDir)

@@ -201,6 +201,7 @@ export function createRuntimeController(deps: RuntimeControllerDeps): RuntimeCon
     pathProbe,
     pnpmBinDir,
     securityChecker,
+    ...(artifactFetcher ? { registryMetadataFetcher: artifactFetcher } : {}),
     ...(artifactFetcher
       ? {
           artifactPreparer: createPluginArtifactPreparer({

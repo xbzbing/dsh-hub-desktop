@@ -45,8 +45,8 @@ export default function InstallConfirmPanel(props: InstallConfirmPanelProps): Re
   const [info, setInfo] = useState<InfoState>({ status: 'none' })
   /** 版本事实可收起，默认展开；收起后标题行保留来源徽标。 */
   const [factsOpen, setFactsOpen] = useState(true)
-  /** 升级先核对版本与风险，更新说明按需展开；安装入口保持展开。 */
-  const [notesOpen, setNotesOpen] = useState(mode === 'install')
+  /** 正文取到后默认展开；用户手动选择优先于后续取数结果。 */
+  const [notesPreference, setNotesPreference] = useState<boolean | null>(null)
 
   const packageName = plan.packageName
   const targetVersion = plan.targetVersion
@@ -73,6 +73,7 @@ export default function InstallConfirmPanel(props: InstallConfirmPanelProps): Re
   }, [instanceId, plan.kind, packageName, targetVersion])
 
   const releaseNotes = info.status === 'ready' ? info.info.releaseNotes : null
+  const notesOpen = notesPreference ?? (mode === 'install' || Boolean(releaseNotes?.text?.trim()))
   const downloads = info.status === 'ready' ? info.info.downloads : null
   const sourceBadge =
     plan.kind === 'npm'
@@ -216,7 +217,7 @@ export default function InstallConfirmPanel(props: InstallConfirmPanelProps): Re
           title={t('detail.plugin.releaseNotesTitle')}
           aside={releaseSourceBadge !== null && <span className="badge">{releaseSourceBadge}</span>}
           open={notesOpen}
-          onToggle={() => setNotesOpen((open) => !open)}
+          onToggle={() => setNotesPreference(!notesOpen)}
           testId="install-confirm-notes-toggle"
           actions={
             pageUrl !== null && (

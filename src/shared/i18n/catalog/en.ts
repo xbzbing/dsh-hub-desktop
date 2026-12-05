@@ -461,6 +461,40 @@ export const EN_MESSAGES = {
   'detail.plugin.catalogStale': 'The installed version changed. Refresh the list and check again.',
   'detail.plugin.installConfirmHint': 'Review the version and options, then click Install',
   'detail.plugin.overriddenHint': 'Higher-priority settings override "{name}"; it is not active.',
+  'detail.plugin.operation.queued': 'Waiting for serial upgrade',
+  'detail.plugin.operation.paused': 'Upgrade queue paused',
+  'detail.plugin.queue.action': 'Queue upgrade',
+  'detail.plugin.queue.title': 'Confirm queued upgrade',
+  'detail.plugin.queue.confirm': 'Confirm and enqueue',
+  'detail.plugin.queue.accepted': '{name}@{version} added to queue',
+  'detail.plugin.queue.waiting':
+    'Preparing approval; waiting up to 30 seconds for a safe read window if needed.',
+  'detail.plugin.queue.cached':
+    'Based on the checked snapshot at {time}; version, source and risk will be revalidated before execution.',
+  'detail.plugin.queue.fresh': 'Current version and source verified; revalidated before execution.',
+  'detail.plugin.queue.note':
+    'Each exact version is confirmed separately and runs in order. Failure or changed approval pauses the queue. Hub exit does not replay it.',
+  'detail.plugin.queue.securityAck':
+    'I have reviewed the security report and accept the risks for this exact version',
+  'detail.plugin.queue.count': '{count} queued',
+  'detail.plugin.queue.view': 'View queue',
+  'detail.plugin.queue.resume': 'Resume queue',
+  'detail.plugin.queue.resuming': 'Revalidating…',
+  'detail.plugin.queue.paused': 'Queue paused',
+  'detail.plugin.queue.reconfirm':
+    'Approval changed. Cancel this item and confirm version and risk again.',
+  'detail.plugin.queue.quarantined': 'Profile is quarantined. Complete recovery before resuming.',
+  'detail.plugin.queue.position': '#{position} · {name}@{version}',
+  'detail.plugin.queue.busy': 'This plugin is already running or queued',
+  'detail.plugin.queue.cachedCatalog':
+    'Using the previously checked version catalog; approval and execution will revalidate it.',
+  'detail.plugin.queue.inventoryCached':
+    'Showing the stable inventory snapshot from {time}; refresh after active upgrades complete.',
+  'detail.plugin.queue.uncertain':
+    'Submission outcome is unknown. Check operation status; do not submit again.',
+  'detail.plugin.queue.verifySubmission': 'Check submission status',
+  'detail.plugin.queue.intentLimit':
+    'Unverified submissions are pending. Check existing operation outcomes first.',
   'detail.plugin.operation.preparing': 'Preparing resources and checking identity',
   'detail.plugin.operation.stopping': 'Stopping instance',
   'detail.plugin.operation.removing': 'Removing old version',
@@ -1072,6 +1106,26 @@ export const EN_MESSAGES = {
     'This operation ID is being used for another instance and cannot be submitted again',
   'main.plugin.operation.cancelledBeforeSwitch':
     'The plugin operation was cancelled before entering the switch phase',
+  'main.plugin.queue.full':
+    'The upgrade queue is full; wait or cancel pending items before retrying',
+  'main.plugin.queue.duplicate': 'This plugin already has a pending or running upgrade',
+  'main.plugin.queue.previewTimeout':
+    'Timed out waiting for a safe preview window; preview again later',
+  'main.plugin.queue.expired':
+    'The upgrade confirmation expired or belongs to another instance; preview and confirm again',
+  'main.plugin.queue.changed':
+    'The upgrade confirmation changed; cancel the old item and preview and confirm again',
+  'main.plugin.queue.failed':
+    'The preceding upgrade failed; later items are paused until you verify the result and continue or cancel',
+  'main.plugin.queue.waitTimeout':
+    'Timed out waiting for another plugin operation to finish; later items are paused until you continue',
+  'main.plugin.queue.shutdown':
+    'Hub is shutting down; upgrades that have not started were cancelled',
+  'main.plugin.queue.acknowledge':
+    'Confirm this item’s security and version compatibility risks independently',
+  'main.plugin.queue.previewCancelled': 'Upgrade preview cancelled',
+  'main.plugin.queue.resumeRejected':
+    'This queue still has an unconfirmed result and cannot continue',
 
   // —— 主进程：版本策略与运行态租约 ——
   'main.plugin.managerUnavailable': 'Plugin management is unavailable',
