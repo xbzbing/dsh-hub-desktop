@@ -11,13 +11,12 @@ import {
   type PluginSecurityChecker
 } from './plugin-security'
 import { SECURITY_LIMITS } from './plugin-security/limits'
-import {
-  defaultSecurityFetcher,
-  SecurityFetchError,
-  type FetchOptions,
-  type SecurityFetcher
-} from './plugin-security/net'
+import { SecurityFetchError, type SecurityFetcher } from './plugin-security/net'
 import { allowedTarballUrl, fetchVersionManifest, registryBase } from './plugin-security/registry'
+import {
+  createRegistryArtifactFetcher,
+  RegistryArtifactFetchError
+} from './plugin-registry-fetcher'
 
 export interface PluginArtifactInput {
   name: string
@@ -46,62 +45,32 @@ const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
 const PACKAGE_NAME = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/
 const OWNER_MARKER = '.owner'
 
-/** 资源准备不跟随重定向，初始 URL 的 registry 同源约束覆盖实际网络请求。 */
-async function fetchArtifactBytes(url: string, options: FetchOptions = {}): Promise<Buffer> {
-  const maxBytes = options.maxBytes ?? SECURITY_LIMITS.maxTarballBytes
-  const response = await fetch(url, {
-    redirect: 'error',
-    signal: AbortSignal.timeout(options.timeoutMs ?? SECURITY_LIMITS.requestTimeoutMs),
-    headers: { 'user-agent': 'dsh-hub-desktop', ...options.headers }
-  })
-  if (!response.ok) {
-    throw new SecurityFetchError('http', `HTTP ${response.status}`, response.status)
-  }
-  if (Number(response.headers.get('content-length')) > maxBytes) {
-    await response.body?.cancel()
-    throw new SecurityFetchError(
-      'too-large',
-      pluginMessage('main.plugin.artifact.responseTooLarge')
-    )
-  }
-  if (response.body === null) return Buffer.alloc(0)
-  const reader = response.body.getReader()
-  const chunks: Buffer[] = []
-  let total = 0
-  try {
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      total += value.byteLength
-      if (total > maxBytes) {
-        await reader.cancel()
-        throw new SecurityFetchError(
-          'too-large',
-          pluginMessage('main.plugin.artifact.responseTooLarge')
-        )
-      }
-      chunks.push(Buffer.from(value))
-    }
-  } finally {
-    reader.releaseLock()
-  }
-  return Buffer.concat(chunks)
-}
-
-const defaultArtifactFetcher: SecurityFetcher = {
-  ...defaultSecurityFetcher,
-  fetchBytes: fetchArtifactBytes,
-  async fetchJson(url, options) {
-    const bytes = await fetchArtifactBytes(url, options)
-    try {
-      return JSON.parse(bytes.toString('utf8')) as unknown
-    } catch {
-      throw new SecurityFetchError(
-        'parse',
-        pluginMessage('main.plugin.artifact.metadataParseFailed')
-      )
-    }
-  }
+/** 取数失败属于准备区 I/O；不把上游 URL、凭据或原始异常带进操作回执。 */
+function rethrowFetchFailure(error: unknown, resource: 'metadata' | 'tarball'): never {
+  if (!(error instanceof SecurityFetchError)) throw error
+  const reason = error instanceof RegistryArtifactFetchError ? error.reason : error.code
+  const reasonKeys = {
+    network: 'main.plugin.artifact.fetchNetwork',
+    timeout: 'main.plugin.artifact.fetchTimeout',
+    redirect: 'main.plugin.artifact.fetchRedirect',
+    http: 'main.plugin.artifact.fetchHttp',
+    'too-large': 'main.plugin.artifact.responseTooLarge',
+    parse: 'main.plugin.artifact.metadataParseFailed',
+    read: 'main.plugin.artifact.fetchRead'
+  } as const
+  throw new InstanceStoreError(
+    'io-error',
+    pluginMessage('main.plugin.artifact.fetchFailed', {
+      resource: pluginMessage(
+        resource === 'metadata'
+          ? 'main.plugin.artifact.fetchMetadata'
+          : 'main.plugin.artifact.fetchTarball'
+      ),
+      reason: pluginMessage(reasonKeys[reason], {
+        status: error.status ?? '?'
+      })
+    })
+  )
 }
 
 function checkSignal(signal: AbortSignal | undefined): void {
@@ -118,7 +87,6 @@ function isChild(root: string, target: string): boolean {
 export function createPluginArtifactPreparer(
   options: PluginArtifactPreparerOptions
 ): PluginArtifactPreparer {
-  const fetcher = options.fetcher ?? defaultArtifactFetcher
   const dataRoot = resolve(options.dataRoot)
 
   return {
@@ -130,12 +98,15 @@ export function createPluginArtifactPreparer(
           pluginMessage('main.plugin.artifact.invalidTarget')
         )
       }
+      const fetcher = options.fetcher ?? createRegistryArtifactFetcher(input.registry)
       const manifest = await fetchVersionManifest(
         fetcher,
         input.registry,
         input.name,
         input.version
-      ).finally(() => checkSignal(input.signal))
+      )
+        .catch((error: unknown) => rethrowFetchFailure(error, 'metadata'))
+        .finally(() => checkSignal(input.signal))
       checkSignal(input.signal)
       if (manifest.name !== input.name || manifest.version !== input.version) {
         throw new InstanceStoreError(
@@ -163,6 +134,7 @@ export function createPluginArtifactPreparer(
             timeoutMs: SECURITY_LIMITS.requestTimeoutMs,
             maxBytes: SECURITY_LIMITS.maxTarballBytes
           })
+          .catch((error: unknown) => rethrowFetchFailure(error, 'tarball'))
           .finally(() => checkSignal(input.signal)))
       checkSignal(input.signal)
       let integrity: string

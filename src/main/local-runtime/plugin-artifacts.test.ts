@@ -18,6 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPluginArtifactPreparer } from './plugin-artifacts'
 import { createPluginSecurityChecker } from './plugin-security'
 import type { SecurityFetcher } from './plugin-security/net'
+import { wrap } from '../ipc/ipc-utils'
 
 function tarball(
   name = 'demo-plugin',
@@ -61,6 +62,18 @@ function paxRecord(key: string, value: string): string {
 
 const input = { name: 'demo-plugin', version: '1.0.0', registry: 'npmjs' as const }
 const url = 'https://registry.npmjs.org/demo-plugin/-/demo-plugin-1.0.0.tgz'
+const mirrorMetadataUrl = 'https://registry.npmmirror.com/demo-plugin/1.0.0'
+const mirrorTarballUrl = 'https://registry.npmmirror.com/demo-plugin/-/demo-plugin-1.0.0.tgz'
+const unsafeMirrorUrls = [
+  { label: 'empty userinfo', source: mirrorTarballUrl.replace('https://', 'https://@') },
+  { label: 'line feed', source: mirrorTarballUrl.replace('/-/', '/\n-/') },
+  { label: 'backslash', source: mirrorTarballUrl.replace('/demo-plugin/', '\\demo-plugin/') },
+  { label: 'empty fragment', source: `${mirrorTarballUrl}#` },
+  { label: 'fragment', source: `${mirrorTarballUrl}#fragment` },
+  { label: 'oversized URL', source: `${mirrorTarballUrl}?padding=${'x'.repeat(8192)}` },
+  { label: 'C1 control', source: `${mirrorTarballUrl}\u0085` },
+  { label: 'DEL control', source: `${mirrorTarballUrl}\u007f` }
+]
 
 function fixture(bytes = tarball()) {
   const manifest = {
@@ -122,7 +135,7 @@ describe('createPluginArtifactPreparer', () => {
     await expectNoArtifacts()
   })
 
-  it('默认网络取数拒绝重定向，并对 manifest 与 tarball 使用独立预算', async () => {
+  it('默认网络取数手动校验重定向，并对 manifest 与 tarball 使用独立预算', async () => {
     const { manifest, bytes } = fixture()
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (request) => {
       return String(request).endsWith('/1.0.0')
@@ -132,10 +145,200 @@ describe('createPluginArtifactPreparer', () => {
     const artifact = await createPluginArtifactPreparer({ dataRoot }).prepare(input)
     expect(fetchMock).toHaveBeenCalledTimes(2)
     for (const [, init] of fetchMock.mock.calls) {
-      expect(init?.redirect).toBe('error')
+      expect(init?.redirect).toBe('manual')
       expect(init?.signal).toBeInstanceOf(AbortSignal)
     }
     await artifact.dispose()
+  })
+
+  it.each([false, true])('npmmirror 单跳官方 CDN 准备包体，安全缓存启用=%s', async (warm) => {
+    const { manifest, bytes } = fixture()
+    const mirrorInput = { ...input, registry: 'npmmirror' as const }
+    const metadataUrl = 'https://registry.npmmirror.com/demo-plugin/1.0.0'
+    const tarballUrl = 'https://registry.npmmirror.com/demo-plugin/-/demo-plugin-1.0.0.tgz'
+    const cdnUrl = 'https://cdn.npmmirror.com/packages/demo-plugin/1.0.0/demo-plugin-1.0.0.tgz'
+    manifest.dist.tarball = tarballUrl
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (request) => {
+      const target = String(request)
+      if (target === metadataUrl) return new Response(JSON.stringify(manifest))
+      if (target === tarballUrl)
+        return new Response(null, { status: 302, headers: { location: cdnUrl } })
+      if (target === cdnUrl) return new Response(new Uint8Array(bytes))
+      return new Response('{}')
+    })
+    const checker = warm ? createPluginSecurityChecker() : undefined
+    if (checker) {
+      await checker.check({ spec: 'demo-plugin@1.0.0', registry: 'npmmirror', installed: [] })
+      expect(checker.peekArtifact?.('demo-plugin@1.0.0', 'npmmirror')).toMatchObject({
+        bytes,
+        integrity: proof(bytes)
+      })
+    }
+    const artifact = await createPluginArtifactPreparer({ dataRoot, checker }).prepare(mirrorInput)
+    expect(await readFile(artifact.path)).toEqual(bytes)
+    expect(artifact.integrity).toBe(proof(bytes))
+    expect(fetchMock.mock.calls.filter(([target]) => String(target) === metadataUrl)).toHaveLength(
+      warm ? 2 : 1
+    )
+    for (const target of [tarballUrl, cdnUrl]) {
+      expect(fetchMock.mock.calls.filter(([request]) => String(request) === target)).toHaveLength(1)
+    }
+    await artifact.dispose()
+  })
+
+  it.each(unsafeMirrorUrls)(
+    '安全检查在 URL 规范化前拒绝 $label，不缓存或请求包体',
+    async ({ source }) => {
+      const { manifest, bytes } = fixture()
+      manifest.dist.tarball = source
+      const candidate = new URL(source).href
+      const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (request) => {
+        const target = String(request)
+        if (target === mirrorMetadataUrl) return new Response(JSON.stringify(manifest))
+        if (target === candidate) return new Response(new Uint8Array(bytes))
+        return new Response('{}')
+      })
+      const checker = createPluginSecurityChecker()
+      const report = await checker.check({
+        spec: 'demo-plugin@1.0.0',
+        registry: 'npmmirror',
+        installed: []
+      })
+      expect(report.verdict).toBe('unavailable')
+      expect(checker.peekArtifact?.('demo-plugin@1.0.0', 'npmmirror')).toBeNull()
+      expect(fetchMock.mock.calls.some(([target]) => String(target) === candidate)).toBe(false)
+      await expectNoArtifacts()
+    }
+  )
+
+  it.each(
+    unsafeMirrorUrls.flatMap(({ label, source }) =>
+      [false, true].map((warm) => ({ label, source, warm }))
+    )
+  )('fresh 原始包体 URL 拒绝 $label，热缓存=$warm', async ({ source, warm }) => {
+    const { manifest, bytes } = fixture()
+    manifest.dist.tarball = mirrorTarballUrl
+    const candidate = new URL(source).href
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (request) => {
+      const target = String(request)
+      if (target === mirrorMetadataUrl) return new Response(JSON.stringify(manifest))
+      if (target === mirrorTarballUrl || target === candidate)
+        return new Response(new Uint8Array(bytes))
+      return new Response('{}')
+    })
+    const checker = warm ? createPluginSecurityChecker() : undefined
+    if (checker) {
+      await checker.check({ spec: 'demo-plugin@1.0.0', registry: 'npmmirror', installed: [] })
+      expect(checker.peekArtifact?.('demo-plugin@1.0.0', 'npmmirror')).not.toBeNull()
+    }
+    manifest.dist.tarball = source
+    const before = fetchMock.mock.calls.length
+    await expect(
+      createPluginArtifactPreparer({ dataRoot, checker }).prepare({
+        ...input,
+        registry: 'npmmirror'
+      })
+    ).rejects.toMatchObject({ code: 'invalid-input' })
+    const calls = fetchMock.mock.calls.slice(before)
+    expect(calls).toHaveLength(1)
+    expect(String(calls[0]?.[0])).toBe(mirrorMetadataUrl)
+    await expectNoArtifacts()
+  })
+
+  it.each([null, {}, { name: 42, version: input.version, dist: null }])(
+    '合法 JSON 的无效版本元数据被分类为 parse，而不是网络失败：%j',
+    async (metadata) => {
+      vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify(metadata)))
+      const reply = await wrap(() => createPluginArtifactPreparer({ dataRoot }).prepare(input))
+      expect(reply).toMatchObject({
+        ok: false,
+        code: 'io-error',
+        message: expect.stringContaining('无法解析')
+      })
+      expect(JSON.stringify(reply)).not.toContain('网络连接失败')
+      await expectNoArtifacts()
+    }
+  )
+
+  it('未知取数代码异常保持原错误，不伪装成网络故障', async () => {
+    const { fetcher } = fixture()
+    const failure = new Error('unexpected programming failure')
+    vi.mocked(fetcher.fetchJson).mockRejectedValueOnce(failure)
+    await expect(createPluginArtifactPreparer({ dataRoot, fetcher }).prepare(input)).rejects.toBe(
+      failure
+    )
+    await expectNoArtifacts()
+  })
+
+  it.each([
+    { tarball: false, resource: '版本元数据' },
+    { tarball: true, resource: '插件包体' }
+  ])('默认取数失败在 IPC 显示 $resource 的安全 I/O 提示', async ({ tarball, resource }) => {
+    const { manifest } = fixture()
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (request) => {
+      if (tarball && String(request).endsWith('/1.0.0')) {
+        return new Response(JSON.stringify(manifest))
+      }
+      throw new TypeError('fetch failed: sensitive-detail', {
+        cause: new Error('private upstream details')
+      })
+    })
+    const reply = await wrap(() => createPluginArtifactPreparer({ dataRoot }).prepare(input))
+    expect(reply).toMatchObject({ ok: false, code: 'io-error' })
+    expect(JSON.stringify(reply)).toContain(resource)
+    expect(JSON.stringify(reply)).toContain('网络连接失败')
+    expect(JSON.stringify(reply)).not.toMatch(/sensitive-detail|private upstream|内部错误/)
+    await expectNoArtifacts()
+  })
+
+  it('默认 npmjs 下载拒绝 CDN 跳转，不向拒绝目标发请求', async () => {
+    const { manifest } = fixture()
+    const forbidden = 'https://cdn.npmmirror.com/packages/demo-plugin/1.0.0/demo-plugin-1.0.0.tgz'
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async (request) =>
+        String(request).endsWith('/1.0.0')
+          ? new Response(JSON.stringify(manifest))
+          : new Response(null, { status: 302, headers: { location: forbidden } })
+      )
+    await expect(createPluginArtifactPreparer({ dataRoot }).prepare(input)).rejects.toMatchObject({
+      code: 'io-error',
+      message: expect.stringContaining('不受信任的重定向')
+    })
+    expect(fetchMock.mock.calls.some(([request]) => String(request) === forbidden)).toBe(false)
+    await expectNoArtifacts()
+  })
+
+  it('安全检查拒绝非法跳转且不缓存包体，实际准备不能借缓存绕过来源边界', async () => {
+    const { manifest } = fixture()
+    const mirrorInput = { ...input, registry: 'npmmirror' as const }
+    const tarballUrl = 'https://registry.npmmirror.com/demo-plugin/-/demo-plugin-1.0.0.tgz'
+    const forbidden = 'https://cdn.npmmirror.com.evil.example/package.tgz'
+    manifest.dist.tarball = tarballUrl
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (request) => {
+      const target = String(request)
+      if (target.endsWith('/demo-plugin/1.0.0')) return new Response(JSON.stringify(manifest))
+      if (target === tarballUrl) {
+        return new Response(null, { status: 302, headers: { location: forbidden } })
+      }
+      return new Response('{}')
+    })
+    const checker = createPluginSecurityChecker()
+    const report = await checker.check({
+      spec: 'demo-plugin@1.0.0',
+      registry: 'npmmirror',
+      installed: []
+    })
+    expect(report.verdict).toBe('unavailable')
+    expect(checker.peekArtifact?.('demo-plugin@1.0.0', 'npmmirror')).toBeNull()
+    await expect(
+      createPluginArtifactPreparer({ dataRoot, checker }).prepare(mirrorInput)
+    ).rejects.toMatchObject({
+      code: 'io-error',
+      message: expect.stringContaining('不受信任的重定向')
+    })
+    expect(fetchMock.mock.calls.some(([request]) => String(request) === forbidden)).toBe(false)
+    await expectNoArtifacts()
   })
 
   it('默认网络读取拒绝超限 Content-Length，404 保留 not-found', async () => {

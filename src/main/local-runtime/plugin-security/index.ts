@@ -18,6 +18,7 @@ import type {
 import { InstanceStoreError } from '../../registry/instance-store'
 import { pluginMessage } from '../plugin-messages'
 import { classifyPluginSpec, splitNpmSpec } from '../plugin-spec'
+import { createRegistryArtifactFetcher } from '../plugin-registry-fetcher'
 import { SECURITY_LIMITS } from './limits'
 import { defaultSecurityFetcher, type SecurityFetcher } from './net'
 import {
@@ -710,7 +711,9 @@ function mergeChecks(checks: readonly PluginSecurityCheck[]): PluginSecurityChec
 
 async function checkNpm(
   input: SecurityCheckInput,
-  deps: Required<Pick<PluginSecurityCheckerDeps, 'fetcher' | 'now'>>,
+  deps: Required<Pick<PluginSecurityCheckerDeps, 'fetcher' | 'now'>> & {
+    registryFetcher?: (registry: PluginRegistryOption) => SecurityFetcher
+  },
   started: number,
   onArtifact?: (artifact: VerifiedPluginArtifact) => void
 ): Promise<PluginSecurityReport> {
@@ -719,9 +722,10 @@ async function checkNpm(
     throw new InstanceStoreError('invalid-input', `安全检查需要精确版本：${name}@x.y.z`)
   }
   const nowMs = deps.now()
-  const manifest = await fetchVersionManifest(deps.fetcher, input.registry, name, requested)
+  const registryFetcher = deps.registryFetcher?.(input.registry) ?? deps.fetcher
+  const manifest = await fetchVersionManifest(registryFetcher, input.registry, name, requested)
   const [packument, downloads, vulns, installedVersion] = await Promise.all([
-    fetchPackument(deps.fetcher, input.registry, name),
+    fetchPackument(registryFetcher, input.registry, name),
     fetchDownloads(deps.fetcher, name),
     queryOsv(deps.fetcher, name, requested),
     Promise.resolve(
@@ -735,7 +739,7 @@ async function checkNpm(
   if (installedVersion !== null && installedVersion !== requested) {
     try {
       installedManifest = await fetchVersionManifest(
-        deps.fetcher,
+        registryFetcher,
         input.registry,
         name,
         installedVersion
@@ -752,7 +756,7 @@ async function checkNpm(
 
   let bytes: Buffer
   try {
-    bytes = await deps.fetcher.fetchBytes(tarballUrl, {
+    bytes = await registryFetcher.fetchBytes(tarballUrl, {
       timeoutMs: SECURITY_LIMITS.requestTimeoutMs,
       maxBytes: SECURITY_LIMITS.maxTarballBytes
     })
@@ -1204,7 +1208,11 @@ export function createPluginSecurityChecker(
 ): PluginSecurityChecker {
   const fetcher = options.fetcher ?? defaultSecurityFetcher
   const now = options.now ?? Date.now
-  const deps = { fetcher, now }
+  const deps = {
+    fetcher,
+    now,
+    ...(options.fetcher === undefined ? { registryFetcher: createRegistryArtifactFetcher } : {})
+  }
   const cache = new Map<string, { report: PluginSecurityReport; expiresAt: number }>()
   const inFlight = new Map<string, Promise<PluginSecurityReport>>()
   const artifacts = new Map<string, VerifiedPluginArtifact & { expiresAt: number }>()

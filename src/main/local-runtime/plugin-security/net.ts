@@ -41,7 +41,7 @@ function maxOf(options: FetchOptions): number {
 }
 
 /** 读取响应体并按上限截断；Content-Length 先判一次，流式读取再判一次。 */
-async function readLimited(response: Response, maxBytes: number): Promise<Buffer> {
+export async function readLimited(response: Response, maxBytes: number): Promise<Buffer> {
   const declared = Number(response.headers.get('content-length') ?? '')
   if (Number.isFinite(declared) && declared > maxBytes) {
     throw new SecurityFetchError('too-large', `响应超过上限 ${maxBytes} 字节`)

@@ -11,6 +11,8 @@ import { InstanceStoreError } from '../../registry/instance-store'
 import { SECURITY_LIMITS } from './limits'
 import type { SecurityFetcher } from './net'
 import { SecurityFetchError } from './net'
+import { allowedRegistryArtifactUrl } from '../plugin-registry-fetcher'
+import { pluginMessage } from '../plugin-messages'
 
 export interface NpmDist {
   tarball: string | null
@@ -148,7 +150,8 @@ export async function fetchVersionManifest(
     throw error
   }
   const manifest = parseVersionManifest(raw)
-  if (manifest === null) throw new Error(`无法解析版本元数据：${name}@${version}`)
+  if (manifest === null)
+    throw new SecurityFetchError('parse', pluginMessage('main.plugin.artifact.metadataParseFailed'))
   return manifest
 }
 
@@ -251,18 +254,7 @@ export function allowedTarballUrl(
   raw: string | null,
   registry: PluginRegistryOption
 ): string | null {
-  if (raw === null) return null
-  let url: URL
-  try {
-    url = new URL(raw)
-  } catch {
-    return null
-  }
-  if (url.protocol !== 'https:') return null
-  if (url.username !== '' || url.password !== '') return null
-  const base = new URL(pluginRegistryUrl(registry))
-  if (url.hostname !== base.hostname) return null
-  return url.toString()
+  return allowedRegistryArtifactUrl(raw, registry)
 }
 
 /** GitHub codeload 只允许固定 host（tar.gz 下载）。 */

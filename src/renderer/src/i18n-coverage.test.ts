@@ -1024,10 +1024,6 @@ const NON_RENDERER_COPY_DEBT_INTERNAL: readonly DebtEntry[] = [
     "throw new SecurityFetchError('parse', `无法解析 JSON：${url}`)"
   ),
   debt(
-    'src/main/local-runtime/plugin-security/registry.ts',
-    'if (manifest === null) throw new Error(`无法解析版本元数据：${name}@${version}`)'
-  ),
-  debt(
     'src/main/proxy/session-fetch.ts',
     "throw new TypeError('session fetch 只支持字符串/URLSearchParams/二进制 body')"
   ),
