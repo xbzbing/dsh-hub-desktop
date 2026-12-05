@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type {
   PluginInfo,
+  PluginInstallPlan,
   PluginOperationSnapshot,
   PluginUpdateCheck,
   PluginVersionCatalog
@@ -226,6 +227,52 @@ describe('version selection', () => {
   })
 })
 
+describe('upgrade confirmation density', () => {
+  it('collapses release notes only for upgrades, while keeping version and compatibility visible', async () => {
+    vi.stubGlobal('window', { dshHub: {} })
+    try {
+      const { default: InstallConfirmPanel } = await import('./InstallConfirmPanel')
+      const plan: PluginInstallPlan = {
+        input: 'example-plugin@2.0.0',
+        installSpec: 'example-plugin@2.0.0',
+        kind: 'npm',
+        packageName: 'example-plugin',
+        targetVersion: '2.0.0',
+        latestVersion: '2.0.0',
+        versionSource: 'requested',
+        publishedAt: null,
+        dshPeer: '>=0.2.0',
+        dshVersion: '0.2.0',
+        compatible: false,
+        installedVersion: '1.0.0'
+      }
+      const render = (mode: 'install' | 'upgrade'): string =>
+        renderToStaticMarkup(
+          createElement(InstallConfirmPanel, {
+            t,
+            instanceId: 'isolated',
+            plan,
+            mode,
+            riskAccepted: false,
+            onRiskChange: noop
+          })
+        )
+      const upgrade = render('upgrade')
+      expect(upgrade).toMatch(
+        /aria-expanded="false"[^>]*data-testid="install-confirm-notes-toggle"/
+      )
+      expect(upgrade).not.toContain('未找到该版本的更新说明')
+      expect(upgrade).toContain('install-confirm-name')
+      expect(upgrade).toContain('install-confirm-version')
+      expect(upgrade).toContain('install-confirm-compat')
+      expect(upgrade).toContain('install-confirm-risk')
+      expect(render('install')).toContain('未找到该版本的更新说明')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+})
+
 describe('operation feedback', () => {
   const operation: PluginOperationSnapshot = {
     operationId: 'operation-uuid',
@@ -240,13 +287,14 @@ describe('operation feedback', () => {
     result: null,
     updatedAt: 'snapshot'
   }
-  const panel = (snapshot: PluginOperationSnapshot): string =>
+  const panel = (snapshot: PluginOperationSnapshot, compact = false): string =>
     renderToStaticMarkup(
       createElement(PluginOperationPanel, {
         t,
         instanceId: 'isolated',
         operationId: operation.operationId,
-        operation: snapshot
+        operation: snapshot,
+        compact
       })
     )
   it('only real cancellable preparation exposes cancellation', () => {
@@ -266,5 +314,37 @@ describe('operation feedback', () => {
     expect(html).toContain('rollback failed: verify profile')
     expect(html).toContain('请核对结果')
     expect(html).not.toContain('操作完成')
+  })
+  it('compact feedback keeps the real phase and cancellation without repeating operation logs', () => {
+    const html = panel(operation, true)
+    expect(html).toContain('准备资源与核验')
+    expect(html).toContain('取消准备')
+    expect(html).toContain('plugin-operation-status')
+    expect(html).not.toContain('operation-uuid')
+    expect(html).not.toContain('registry download')
+    expect(html).not.toContain('example-plugin')
+    expect(html).not.toContain('2.0.0')
+    const failed = panel(
+      { ...operation, phase: 'error', canCancel: false, error: 'verbose executor output' },
+      true
+    )
+    expect(failed).toContain('请核对结果')
+    expect(failed).not.toContain('verbose executor output')
+    expect(failed).not.toContain('plugin-operation-cancel')
+  })
+  it('compact feedback does not hide operation-query errors', () => {
+    const html = renderToStaticMarkup(
+      createElement(PluginOperationPanel, {
+        t,
+        instanceId: 'isolated',
+        operationId: operation.operationId,
+        operation: null,
+        error: 'query unavailable',
+        compact: true
+      })
+    )
+    expect(html).toContain('query unavailable')
+    expect(html).toContain('不要重复操作')
+    expect(html).not.toContain('operation-uuid')
   })
 })

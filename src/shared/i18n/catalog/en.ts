@@ -565,9 +565,9 @@ export const EN_MESSAGES = {
   'detail.plugin.upgradeKeepState':
     'Upgrading does not change the enabled state: a disabled plugin stays disabled.',
   'detail.plugin.upgradeInterruptNote':
-    'Upgrading stops and removes the old version before installing the new one; features that depend on the plugin are briefly interrupted',
+    'Enabled state is preserved; plugin features are briefly interrupted while switching versions.',
   'detail.plugin.upgradeRunningNote':
-    'Preparation can be cancelled. After switching starts, only backgrounding is available; phases and results come from the main process',
+    'You can continue in the background. Details are in the activity log.',
   'detail.plugin.upgradeBackground': 'Send to background',
   'detail.plugin.installRunningNote':
     'Preparation can be cancelled. Once writing starts, only backgrounding is available; phases and results come from the main process',

@@ -31,8 +31,8 @@ export interface UpgradeOutcome {
  * 解析与升级必须同源，选定的档位回传给执行方。
  * 只确认目标版本与风险，不改启用态（没有「安装后启用」勾选）；
  * 真正的执行与收尾由调用方负责，失败时对话框保持打开并就地报错。
- * 开始执行后不可取消（右上角关闭按钮隐藏，Escape 与背景点击都不生效），只能「放到后台」收起确认框：
- * 升级继续在插件行执行，行内保持「升级中…」，完成或失败由调用方写入信息栏并弹提示。
+ * 准备阶段由主进程确认是否可取消；开始切换后只能「放到后台」收起确认框。
+ * 页脚只显示真实阶段与取消入口，详细记录留在插件卡与信息栏，完成或失败由调用方提示。
  */
 export default function UpgradeConfirmDialog(props: {
   t: Translator
@@ -165,21 +165,30 @@ export default function UpgradeConfirmDialog(props: {
       title={t('detail.plugin.upgradeTitle')}
       onClose={close}
       closeLabel={closeLabel}
-      className="modal-plugin"
+      className="modal-plugin modal-upgrade"
       testId="upgrade-confirm-dialog"
       hideClose={upgrading}
       footer={
         <>
-          <span className="meta">
-            {upgrading
-              ? t('detail.plugin.upgradeRunningNote')
-              : t('detail.plugin.upgradeInterruptNote')}
-          </span>
+          <div className="modal-foot-copy">
+            {operationId && (
+              <PluginOperationPanel
+                t={t}
+                instanceId={instanceId}
+                operationId={operationId}
+                operation={operations.find((item) => item.operationId === operationId) ?? null}
+                error={operationError}
+                compact
+              />
+            )}
+            {!upgrading && <p className="meta">{t('detail.plugin.upgradeInterruptNote')}</p>}
+          </div>
           <span className="right">
             {upgrading ? (
               <button
                 className="btn btn-secondary btn-sm"
                 onClick={background}
+                title={t('detail.plugin.upgradeRunningNote')}
                 data-testid="upgrade-confirm-background"
               >
                 {t('detail.plugin.upgradeBackground')}
@@ -283,22 +292,12 @@ export default function UpgradeConfirmDialog(props: {
               />
             }
           />
-          <p className="meta mt8">{t('detail.plugin.upgradeKeepState')}</p>
           {upgradeError !== null && (
             <p className="meta err-text mt8" data-testid="upgrade-confirm-error">
               {t('detail.plugin.upgradeFailedInline', { msg: upgradeError })}
             </p>
           )}
         </>
-      )}
-      {operationId && (
-        <PluginOperationPanel
-          t={t}
-          instanceId={instanceId}
-          operationId={operationId}
-          operation={operations.find((item) => item.operationId === operationId) ?? null}
-          error={operationError}
-        />
       )}
     </Modal>
   )

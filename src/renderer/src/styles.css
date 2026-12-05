@@ -2807,6 +2807,39 @@ details.adv[open] {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* 升级确认只保留固定页脚的简短阶段；详情不占用确认区的纵向空间。 */
+.modal-upgrade .modal-body {
+  padding-bottom: var(--gap-md);
+}
+.modal-upgrade .section-head.mt16 {
+  margin-top: var(--gap-sm);
+}
+.modal-upgrade .modal-foot {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.modal-upgrade .modal-foot-copy {
+  flex: 1 1 220px;
+}
+.modal-upgrade .modal-foot .right {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+.plugin-operation-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--gap-xs) var(--gap-sm);
+  margin-bottom: var(--gap-xs);
+  font-size: var(--fs-meta);
+}
+.plugin-operation-status .plugin-operation-body {
+  flex: 1 1 auto;
+}
+.plugin-operation-status .btn {
+  flex: none;
+}
 .plugin-version-list {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);

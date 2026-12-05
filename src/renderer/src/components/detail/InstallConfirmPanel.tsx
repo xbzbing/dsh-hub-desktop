@@ -45,6 +45,8 @@ export default function InstallConfirmPanel(props: InstallConfirmPanelProps): Re
   const [info, setInfo] = useState<InfoState>({ status: 'none' })
   /** 版本事实可收起，默认展开；收起后标题行保留来源徽标。 */
   const [factsOpen, setFactsOpen] = useState(true)
+  /** 升级先核对版本与风险，更新说明按需展开；安装入口保持展开。 */
+  const [notesOpen, setNotesOpen] = useState(mode === 'install')
 
   const packageName = plan.packageName
   const targetVersion = plan.targetVersion
@@ -208,32 +210,51 @@ export default function InstallConfirmPanel(props: InstallConfirmPanelProps): Re
 
       {securityPanel}
 
-      <div className="card-head mt16">
-        <h3>{t('detail.plugin.releaseNotesTitle')}</h3>
-        <span className="row" style={{ gap: 10 }}>
-          {releaseSourceBadge !== null && <span className="badge">{releaseSourceBadge}</span>}
-          {pageUrl !== null && (
-            <button className="link-btn" onClick={() => openPage(pageUrl)}>
-              {t('detail.plugin.releaseNotesOpen')}
-            </button>
-          )}
-        </span>
-      </div>
-      {info.status === 'loading' ? (
-        <p className="meta">{t('detail.plugin.releaseNotesLoading')}</p>
-      ) : releaseNotes !== null && releaseNotes.text !== null ? (
-        <>
-          {/* 正文按 Markdown 渲染（AST → React 元素，不生成 HTML 字符串）。 */}
-          <div className="release-notes" data-testid="install-confirm-notes">
-            <MarkdownView source={releaseNotes.text} openLink={openNoteLink} />
-          </div>
-          {releaseNotes.truncated && (
-            <p className="meta mt8">{t('detail.plugin.releaseNotesTruncated')}</p>
-          )}
-        </>
+      {mode === 'upgrade' ? (
+        <SectionHead
+          className="mt16"
+          title={t('detail.plugin.releaseNotesTitle')}
+          aside={releaseSourceBadge !== null && <span className="badge">{releaseSourceBadge}</span>}
+          open={notesOpen}
+          onToggle={() => setNotesOpen((open) => !open)}
+          testId="install-confirm-notes-toggle"
+          actions={
+            pageUrl !== null && (
+              <button className="link-btn" onClick={() => openPage(pageUrl)}>
+                {t('detail.plugin.releaseNotesOpen')}
+              </button>
+            )
+          }
+        />
       ) : (
-        <p className="meta">{t('detail.plugin.releaseNotesEmpty')}</p>
+        <div className="card-head mt16">
+          <h3>{t('detail.plugin.releaseNotesTitle')}</h3>
+          <span className="row" style={{ gap: 10 }}>
+            {releaseSourceBadge !== null && <span className="badge">{releaseSourceBadge}</span>}
+            {pageUrl !== null && (
+              <button className="link-btn" onClick={() => openPage(pageUrl)}>
+                {t('detail.plugin.releaseNotesOpen')}
+              </button>
+            )}
+          </span>
+        </div>
       )}
+      {notesOpen &&
+        (info.status === 'loading' ? (
+          <p className="meta">{t('detail.plugin.releaseNotesLoading')}</p>
+        ) : releaseNotes !== null && releaseNotes.text !== null ? (
+          <>
+            {/* 正文按 Markdown 渲染（AST → React 元素，不生成 HTML 字符串）。 */}
+            <div className="release-notes" data-testid="install-confirm-notes">
+              <MarkdownView source={releaseNotes.text} openLink={openNoteLink} />
+            </div>
+            {releaseNotes.truncated && (
+              <p className="meta mt8">{t('detail.plugin.releaseNotesTruncated')}</p>
+            )}
+          </>
+        ) : (
+          <p className="meta">{t('detail.plugin.releaseNotesEmpty')}</p>
+        ))}
     </>
   )
 }
