@@ -14,6 +14,7 @@ import {
   PLUGIN_IPC,
   PLUGIN_NAME_SCHEMA,
   PLUGIN_REGISTRY_OPTIONS_SCHEMA,
+  PLUGIN_REMOVE_OPTIONS_SCHEMA,
   PLUGIN_SECURITY_OPTIONS_SCHEMA,
   PLUGIN_SPEC_SCHEMA,
   PLUGIN_UPGRADE_OPTIONS_SCHEMA,
@@ -238,12 +239,18 @@ export function registerPluginHandlers(
 
   ipcMain.handle(
     PLUGIN_IPC.remove,
-    (_event, id: unknown, name: unknown): Promise<IpcResult<PluginMutationResult>> =>
+    (
+      _event,
+      id: unknown,
+      name: unknown,
+      options: unknown
+    ): Promise<IpcResult<PluginMutationResult>> =>
       wrap(async () => {
         const instance = await requireLocal(id)
         const pluginName = PLUGIN_NAME_SCHEMA.parse(name)
+        const parsedOptions = PLUGIN_REMOVE_OPTIONS_SCHEMA.parse(options ?? {})
         if (!deps.pluginManager) throw new InstanceStoreError('internal', '插件管理能力不可用')
-        return deps.pluginManager.remove(instance, pluginName)
+        return deps.pluginManager.remove(instance, pluginName, parsedOptions)
       })
   )
 

@@ -32,6 +32,7 @@ import {
   type IpcResult,
   type PluginInstallOptions,
   type PluginRegistryOption,
+  type PluginRemoveOptions,
   type PluginSecurityOptions,
   type PluginUpgradeOptions,
   type SshHostKeyForgetInput,
@@ -144,7 +145,8 @@ const bridge: DshHubBridge = {
       ipcRenderer.invoke(PLUGIN_IPC.packageInfo, id, name, version),
     upgrade: (id: string, name: string, version: string, options?: PluginUpgradeOptions) =>
       ipcRenderer.invoke(PLUGIN_IPC.upgrade, id, name, version, options),
-    remove: (id: string, name: string) => ipcRenderer.invoke(PLUGIN_IPC.remove, id, name),
+    remove: (id: string, name: string, options?: PluginRemoveOptions) =>
+      ipcRenderer.invoke(PLUGIN_IPC.remove, id, name, options),
     setEnabled: (id: string, name: string, enabled: boolean) =>
       ipcRenderer.invoke(PLUGIN_IPC.setEnabled, id, name, enabled),
     openExternal: (url: string) => ipcRenderer.invoke(PLUGIN_IPC.openExternal, url)
