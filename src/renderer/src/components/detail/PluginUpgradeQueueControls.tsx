@@ -1,9 +1,10 @@
 import { useState, type ReactNode } from 'react'
 import type { PluginOperationSnapshot } from '@shared/contracts'
 import type { Translator } from '@shared/i18n'
+import { Icon } from '../../lib/icons'
 import { pluginQueuePresentation } from '../../lib/plugin-upgrade-queue-ui'
 
-/** Resume only the remaining ordinary paused entries; never retries a failed operation. */
+/** 摘要只读主进程快照；继续仅放行失败或确认变化暂停的普通条目。 */
 export default function PluginUpgradeQueueControls(props: {
   t: Translator
   instanceId: string
@@ -29,27 +30,59 @@ export default function PluginUpgradeQueueControls(props: {
     }
   }
   if (queue.waiting.length === 0) return null
+  const paused = queue.paused.length > 0
+  const running = queue.primary && !queue.waiting.includes(queue.primary) ? queue.primary : null
+  const runningLabel = running
+    ? running.targetVersion
+      ? `${running.name}@${running.targetVersion}`
+      : running.name
+    : null
+  const note = paused
+    ? (queue.paused[0]?.pauseReason?.message ?? null)
+    : runningLabel
+      ? t('detail.plugin.queue.runningNote', { name: runningLabel })
+      : t('detail.plugin.queue.pendingNote')
   return (
-    <div className="plugin-queue-controls" data-testid="plugin-queue-controls">
-      <span className="meta">
-        {t('detail.plugin.queue.count', { count: queue.waiting.length })}
+    <section
+      className={`queue-summary${paused ? ' is-paused' : running ? ' is-running' : ''}`}
+      data-testid="plugin-queue-controls"
+      aria-live="polite"
+    >
+      <span className="queue-summary-icon" aria-hidden="true">
+        <Icon name={paused ? 'alert' : running ? 'refresh' : 'clock'} size={15} />
       </span>
-      {queue.paused.length > 0 && <strong>{t('detail.plugin.queue.paused')}</strong>}
-      {queue.canResume && (
-        <button
-          className="btn btn-secondary btn-sm"
-          onClick={() => void resume()}
-          disabled={resuming}
-          data-testid="plugin-queue-resume"
-        >
-          {t(resuming ? 'detail.plugin.queue.resuming' : 'detail.plugin.queue.resume')}
-        </button>
-      )}
-      {error && (
-        <span className="meta err-text" role="alert">
-          {error}
+      <div className="queue-summary-copy">
+        <p className="queue-summary-title">
+          {t(
+            paused
+              ? 'detail.plugin.queue.paused'
+              : running
+                ? 'detail.plugin.queue.running'
+                : 'detail.plugin.queue.pending'
+          )}
+        </p>
+        {note && <p className="queue-summary-note">{note}</p>}
+      </div>
+      <div className="queue-summary-actions">
+        <span className="meta">
+          {t('detail.plugin.queue.count', { count: queue.waiting.length })}
         </span>
-      )}
-    </div>
+        {queue.canResume && (
+          <button
+            className="btn btn-secondary btn-sm"
+            onClick={() => void resume()}
+            disabled={resuming}
+            data-testid="plugin-queue-resume"
+          >
+            {t(resuming ? 'detail.plugin.queue.resuming' : 'detail.plugin.queue.resume')}
+          </button>
+        )}
+        {error && (
+          <span className="meta err-text" role="alert">
+            {error}
+          </span>
+        )}
+      </div>
+    </section>
   )
 }

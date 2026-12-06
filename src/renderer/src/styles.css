@@ -3017,8 +3017,7 @@ details.adv[open] {
   white-space: nowrap;
 }
 .plugins-card-head-actions,
-.plugin-queue-toolbar,
-.plugin-operation-control {
+.plugin-queue-toolbar {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -3026,10 +3025,6 @@ details.adv[open] {
 }
 .plugins-card-head-actions {
   justify-content: flex-end;
-}
-.plugin-operation-control .err-text {
-  max-width: 240px;
-  overflow-wrap: anywhere;
 }
 /* 插件列表搜索框：卡头标题右侧，固定宽度不随内容伸缩；窄窗下不挤压右侧按钮组。 */
 .plugin-search {
@@ -3490,16 +3485,269 @@ details.adv[open] {
   flex: none;
   white-space: nowrap;
 }
-.plugin-queue-controls {
+/* 安装队列弹窗：状态摘要、执行顺序列表与条目卡片。 */
+.queue-summary {
   display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 12px;
+  align-items: flex-start;
+  gap: 11px;
+  padding: 12px 13px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
 }
-.plugin-queue-controls .err-text {
-  flex-basis: 100%;
+.queue-summary-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: var(--idle-soft);
+  color: var(--idle-ink);
+}
+.queue-summary.is-paused .queue-summary-icon {
+  background: var(--warn-soft);
+  color: var(--warn-ink);
+}
+.queue-summary.is-running .queue-summary-icon {
+  background: var(--info-soft);
+  color: var(--info-ink);
+}
+.queue-summary-copy {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.queue-summary-title {
+  margin: 0;
+  font-size: var(--fs-lead);
+  font-weight: 600;
+  line-height: 1.35;
+}
+.queue-summary-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  line-height: 1.45;
   overflow-wrap: anywhere;
+}
+.queue-summary-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.queue-summary-actions .err-text {
+  flex-basis: 100%;
+  text-align: right;
+}
+.queue-list-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 16px 2px 8px;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+.plugin-queue-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: queue-entry;
+}
+.plugin-queue-entry {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  counter-increment: queue-entry;
+}
+.plugin-queue-entry::before {
+  content: counter(queue-entry);
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-top: 12px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+.plugin-queue-item {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
+}
+.plugin-queue-item-main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.plugin-queue-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+.plugin-queue-item-name {
+  font-size: var(--fs-body);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.plugin-queue-item-version {
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+.queue-chip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--idle-soft);
+  color: var(--idle-ink);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.75;
+  white-space: nowrap;
+}
+.queue-chip[data-phase='queued'] {
+  background: var(--info-soft);
+  color: var(--info-ink);
+}
+.queue-chip[data-phase='paused'] {
+  background: var(--warn-soft);
+  color: var(--warn-ink);
+}
+.queue-chip[data-phase='preparing'],
+.queue-chip[data-phase='stopping'],
+.queue-chip[data-phase='removing'],
+.queue-chip[data-phase='installing'],
+.queue-chip[data-phase='validating'],
+.queue-chip[data-phase='applying'],
+.queue-chip[data-phase='restoring'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.queue-chip[data-phase='error'] {
+  background: var(--danger-soft);
+  color: var(--danger-ink);
+}
+.plugin-queue-item-reason {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  margin: 0;
+  color: var(--danger-ink);
+  font-size: var(--fs-meta);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.plugin-queue-item-reason svg {
+  flex: none;
+  margin-top: 1px;
+}
+.plugin-queue-item-detail {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.plugin-queue-item-tech {
+  margin-top: 1px;
+}
+.plugin-queue-item-tech > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: var(--fs-meta);
+  list-style: none;
+}
+.plugin-queue-item-tech > summary::-webkit-details-marker {
+  display: none;
+}
+.plugin-queue-item-tech > summary::before {
+  content: '›';
+  font-size: 13px;
+  line-height: 1;
+  transition: transform 0.15s ease;
+}
+.plugin-queue-item-tech[open] > summary::before {
+  transform: rotate(90deg);
+}
+.plugin-queue-item-tech dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 3px 10px;
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+.plugin-queue-item-tech dt {
+  color: var(--muted);
+}
+.plugin-queue-item-tech dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.plugin-queue-item-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+.queue-empty {
+  margin: 18px 0 6px;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  text-align: center;
+}
+.queue-foot-hint {
+  max-width: 62%;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 520px) {
+  .queue-summary {
+    flex-wrap: wrap;
+  }
+  .queue-summary-actions {
+    justify-content: flex-start;
+    width: 100%;
+    padding-left: 37px;
+  }
+  .plugin-queue-item {
+    flex-wrap: wrap;
+  }
+  .plugin-queue-item-actions {
+    justify-content: flex-end;
+    width: 100%;
+  }
 }
 .plugin-queue-confirm-fields {
   min-width: 0;
