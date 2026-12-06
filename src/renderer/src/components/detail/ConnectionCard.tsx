@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useId, type ReactNode } from 'react'
 import { isCleartextEndpoint } from '@shared/endpoint'
 import { proxyAddress } from '@shared/contracts'
 import type { AuthPhase, InstanceRecord } from '@shared/contracts'
@@ -54,6 +54,8 @@ export default function ConnectionCard(props: ConnectionCardProps): ReactNode {
     onEditProxy,
     localSettings
   } = props
+  const autoStartId = useId()
+  const autoRestartId = useId()
   return (
     <div className="card connection-card management-card selectable" data-testid="connection-card">
       <div className="management-card-head">
@@ -181,7 +183,7 @@ export default function ConnectionCard(props: ConnectionCardProps): ReactNode {
           <div className="instance-setting" data-testid="detail-autostart-setting">
             <div className="instance-setting-copy">
               <div className="row instance-setting-title">
-                <span>{t('detail.autoStartLabel')}</span>
+                <label htmlFor={autoStartId}>{t('detail.autoStartLabel')}</label>
                 <InfoTip
                   label={t('detail.autoStartLabel')}
                   text={t('detail.autoStartHint')}
@@ -190,6 +192,7 @@ export default function ConnectionCard(props: ConnectionCardProps): ReactNode {
               </div>
             </div>
             <Switch
+              id={autoStartId}
               checked={localSettings.autoStart}
               onChange={localSettings.onToggleAutoStart}
               disabled={localSettings.saving}
@@ -200,7 +203,7 @@ export default function ConnectionCard(props: ConnectionCardProps): ReactNode {
           <div className="instance-setting" data-testid="detail-autorestart-setting">
             <div className="instance-setting-copy">
               <div className="row instance-setting-title">
-                <span>{t('detail.autoRestartLabel')}</span>
+                <label htmlFor={autoRestartId}>{t('detail.autoRestartLabel')}</label>
                 <InfoTip
                   label={t('detail.autoRestartLabel')}
                   text={t('detail.autoRestartHint')}
@@ -209,6 +212,7 @@ export default function ConnectionCard(props: ConnectionCardProps): ReactNode {
               </div>
             </div>
             <Switch
+              id={autoRestartId}
               checked={localSettings.autoRestart}
               onChange={localSettings.onToggleAutoRestart}
               disabled={localSettings.saving}

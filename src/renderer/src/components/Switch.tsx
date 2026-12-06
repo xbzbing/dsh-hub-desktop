@@ -7,6 +7,7 @@
 import type { ReactNode } from 'react'
 
 export interface SwitchProps {
+  id?: string
   checked: boolean
   onChange: (next: boolean) => void
   disabled?: boolean
@@ -18,9 +19,10 @@ export interface SwitchProps {
 }
 
 export default function Switch(props: SwitchProps): ReactNode {
-  const { checked, onChange, disabled = false, title, ariaLabel, testId } = props
+  const { id, checked, onChange, disabled = false, title, ariaLabel, testId } = props
   return (
     <button
+      id={id}
       type="button"
       role="switch"
       aria-checked={checked}
