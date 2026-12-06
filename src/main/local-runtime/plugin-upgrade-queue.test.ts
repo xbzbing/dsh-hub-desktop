@@ -257,6 +257,112 @@ describe('main upgrade queue', () => {
     expect((await snapshot())?.phase).toBe('done')
     expect(operations.busy(profile)).toBe(false)
   })
+  it('drain includes the retry delay and the work that starts after that delay', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const operations = createPluginOperations()
+    const queue = createPluginUpgradeQueue(operations, { windowWaitMs: 5, retryDelayMs: 1000 })
+    const profile = '/fixture-queue/drain-backoff'
+    const hold = deferred(),
+      workHold = deferred()
+    const previewing = queue.withPreview(profile, new AbortController().signal, () => hold.promise)
+    const work = vi.fn(async () => {
+      await workHold.promise
+      return result
+    })
+    try {
+      await queue.enqueue('one', profile, input('a', 'drain-backoff-a'), work)
+      await vi.advanceTimersByTimeAsync(5)
+      expect(vi.getTimerCount()).toBe(1)
+      expect(work).not.toHaveBeenCalled()
+      hold.resolve()
+      await previewing
+      let drained = false
+      const draining = queue.drain().then(() => {
+        drained = true
+      })
+      await vi.advanceTimersByTimeAsync(0)
+      // 窗口已空闲，但下一次重试尚未调度；不能因此宣称队列已经排空。
+      expect(drained).toBe(false)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(work).toHaveBeenCalledOnce()
+      expect(drained).toBe(false)
+      workHold.resolve()
+      await draining
+      expect((await operations.list('one'))[0]?.phase).toBe('done')
+      expect(operations.busy(profile)).toBe(false)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      hold.resolve()
+      workHold.resolve()
+      await previewing
+      await queue.stop()
+      await queue.drain()
+      vi.clearAllTimers()
+      vi.useRealTimers()
+    }
+  })
+  it('shutdown during retry backoff clears the timer and never dispatches the cancelled item', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const operations = createPluginOperations()
+    const queue = createPluginUpgradeQueue(operations, { windowWaitMs: 5, retryDelayMs: 1000 })
+    const profile = '/fixture-queue/stop-backoff'
+    const hold = deferred()
+    const previewing = queue.withPreview(profile, new AbortController().signal, () => hold.promise)
+    const work = vi.fn(async () => result)
+    try {
+      await queue.enqueue('one', profile, input('a', 'stop-backoff-a'), work)
+      await vi.advanceTimersByTimeAsync(5)
+      expect(vi.getTimerCount()).toBe(1)
+      hold.resolve()
+      await previewing
+      await queue.stop()
+      await queue.drain()
+      expect((await operations.list('one'))[0]?.phase).toBe('cancelled')
+      expect(vi.getTimerCount()).toBe(0)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(work).not.toHaveBeenCalled()
+      expect(operations.busy(profile)).toBe(false)
+    } finally {
+      hold.resolve()
+      await previewing
+      await queue.stop()
+      await queue.drain()
+      vi.clearAllTimers()
+      vi.useRealTimers()
+    }
+  })
+  it('cancelling the retrying head clears its delay and lets the next item run once', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const operations = createPluginOperations()
+    const queue = createPluginUpgradeQueue(operations, { windowWaitMs: 5, retryDelayMs: 1000 })
+    const profile = '/fixture-queue/cancel-backoff'
+    const hold = deferred()
+    const previewing = queue.withPreview(profile, new AbortController().signal, () => hold.promise)
+    const first = vi.fn(async () => result),
+      next = vi.fn(async () => result)
+    try {
+      await queue.enqueue('one', profile, input('a', 'cancel-backoff-a'), first)
+      await queue.enqueue('one', profile, input('b', 'cancel-backoff-b'), next)
+      await vi.advanceTimersByTimeAsync(5)
+      expect(vi.getTimerCount()).toBe(1)
+      hold.resolve()
+      await previewing
+      expect(await queue.cancel('one', 'cancel-backoff-a')).toEqual({ cancelled: true })
+      await queue.drain()
+      expect(first).not.toHaveBeenCalled()
+      expect(next).toHaveBeenCalledOnce()
+      expect((await operations.list('one')).map((row) => row.phase)).toEqual(['cancelled', 'done'])
+      expect(vi.getTimerCount()).toBe(0)
+      expect(operations.busy(profile)).toBe(false)
+    } finally {
+      hold.resolve()
+      await previewing
+      await queue.stop()
+      await queue.drain()
+      vi.clearAllTimers()
+      vi.useRealTimers()
+    }
+  })
   it('pauses with a wait-specific reason only after the retry budget runs out', async () => {
     const operations = createPluginOperations()
     const queue = createPluginUpgradeQueue(operations, {

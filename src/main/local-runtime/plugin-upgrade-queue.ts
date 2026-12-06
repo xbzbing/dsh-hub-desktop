@@ -51,6 +51,24 @@ export interface PluginUpgradeQueueOptions {
   maxWindowRetries?: number
 }
 
+/** 重试间隔属于当前worker生命周期；取消时清理定时器并立即结束等待。 */
+function waitForRetry(delayMs: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve()
+      return
+    }
+    const finish = () => {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', finish)
+      resolve()
+    }
+    const timer = setTimeout(finish, delayMs)
+    signal.addEventListener('abort', finish, { once: true })
+    if (signal.aborted) finish()
+  })
+}
+
 export function createPluginUpgradeQueue(
   operations: ReturnType<typeof createPluginOperations>,
   options: PluginUpgradeQueueOptions = {}
@@ -166,16 +184,15 @@ export function createPluginUpgradeQueue(
         }
       } finally {
         state.current = null
-        state.running = null
         try {
           await refresh(state)
         } catch {
           state.pause = { code: 'failure', message: pluginMessage('main.plugin.queue.failed') }
         }
-        if (!stopped && !state.pause) {
-          if (retryIn === null) void pump(state)
-          else setTimeout(() => void pump(state), retryIn)
-        }
+        if (retryIn !== null && !stopped && !state.pause)
+          await waitForRetry(retryIn, item.operation!.signal)
+        state.running = null
+        if (!stopped && !state.pause) void pump(state)
         prune(state)
       }
     })()
