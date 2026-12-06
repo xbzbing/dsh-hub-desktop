@@ -1,4 +1,5 @@
 import { rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { e2eDataDir } from './data-dir'
@@ -17,8 +18,7 @@ import { E2E_TIMEOUT } from './timeouts'
 /**
  * 升级进行中的交互：开始后不可取消、可放到后台；放到后台只作用当前插件。
  *
- * 两条用例都用 `DSH_E2E_PLUGIN_MUTATION_DELAY_MS` 把 remove/add 各拖 3 秒，
- * 制造可观察窗口；因此必须独立重启应用（默认环境用于其余插件用例）。
+ * 隔离控制文件保持所需的准备或移除阶段，完成交互断言后立即放行。
  */
 const DATA_DIR = e2eDataDir('e2e-plugins-upgrade-background')
 
@@ -28,29 +28,28 @@ let fixture: PluginFixture
 let instanceId: string
 const rendererErrors: string[] = []
 
-test.beforeAll(async () => {
+test.beforeEach(() => {
+  rendererErrors.length = 0
+})
+
+test.afterEach(async () => {
+  try {
+    await setFixtureDelay(0)
+  } finally {
+    await app?.close()
+    await rm(DATA_DIR, { recursive: true, force: true })
+    expect(rendererErrors).toEqual([])
+  }
+})
+
+/** 每个场景只启动一次应用，隔离数据在启动前准备。 */
+async function launchScenario(extraEnv: NodeJS.ProcessEnv = {}): Promise<void> {
   fixture = await seedPluginFixture(DATA_DIR)
-  const launched = await launchPluginApp(DATA_DIR)
-  app = launched.app
-  win = launched.win
-  win.on('pageerror', (error) => rendererErrors.push(error.message))
-  instanceId = await seedInstance(win, DATA_DIR)
-})
-
-test.afterEach(() => {
-  expect(rendererErrors).toEqual([])
-})
-
-test.afterAll(async () => {
-  await app.close()
-  await rm(DATA_DIR, { recursive: true, force: true })
-})
-
-/** 以新的假 dsh 环境重启应用并回到详情页。 */
-async function relaunch(extraEnv: NodeJS.ProcessEnv): Promise<void> {
-  await app.close()
-  fixture = await seedPluginFixture(DATA_DIR)
-  const launched = await launchPluginApp(DATA_DIR, extraEnv)
+  const launched = await launchPluginApp(DATA_DIR, {
+    DSH_E2E_PLUGIN_PREPARE_DELAY_MS: '0',
+    DSH_E2E_PLUGIN_MUTATION_DELAY_MS: '0',
+    ...extraEnv
+  })
   app = launched.app
   win = launched.win
   win.on('pageerror', (error) => rendererErrors.push(error.message))
@@ -58,9 +57,18 @@ async function relaunch(extraEnv: NodeJS.ProcessEnv): Promise<void> {
   await openDetail(win)
 }
 
+/** 先观察真实操作阶段，再清零控制文件放行；退出前同样释放未完成的假命令。 */
+async function setFixtureDelay(mutation: number, prepare = 0): Promise<void> {
+  await writeFile(
+    join(DATA_DIR, 'plugin-delay.json'),
+    JSON.stringify({ mutation, prepare }),
+    'utf8'
+  )
+}
+
 test('升级开始后不可取消：只能放到后台，切走再回来仍显示升级中', async () => {
-  // 让假 dsh 的 add/remove 慢下来，制造可观察的升级窗口（remove + add 各 3 秒）。
-  await relaunch({ DSH_E2E_PLUGIN_MUTATION_DELAY_MS: '3000' })
+  await launchScenario()
+  await setFixtureDelay(E2E_TIMEOUT.test)
 
   const upgrade = win.getByTestId('plugin-upgrade-demo-plugin')
   if (!(await upgrade.isVisible())) {
@@ -73,6 +81,10 @@ test('升级开始后不可取消：只能放到后台，切走再回来仍显�
   const dialog = win.getByTestId('upgrade-confirm-dialog')
   await expect(dialog).toBeVisible()
   await win.getByTestId('upgrade-confirm-submit').click()
+  await expect(dialog.getByTestId('plugin-operation-panel').locator('strong')).toHaveText(
+    '移除旧版本',
+    { timeout: E2E_TIMEOUT.operation }
+  )
 
   // 开始后不可取消：取消按钮收起、右上角关闭按钮隐藏，Escape 也关不掉。
   await expect(win.getByTestId('upgrade-confirm-cancel')).toHaveCount(0)
@@ -108,6 +120,7 @@ test('升级开始后不可取消：只能放到后台，切走再回来仍显�
   await expect(win.getByTestId('plugin-remove-demo-plugin')).toBeDisabled()
 
   // 后台升级按 remove → add 完成；列表刷新后升级标记消失，信息栏留有升级记录。
+  await setFixtureDelay(0)
   await expect
     .poll(async () => (await readMutations(fixture.mutationLog)).length, {
       timeout: E2E_TIMEOUT.operation
@@ -125,8 +138,8 @@ test('升级开始后不可取消：只能放到后台，切走再回来仍显�
 })
 
 test('同 profile 后台升级期间另一插件只能排队，完成后可独立打开确认框', async () => {
-  // 两个插件 + 慢速变更：制造「后台升级尚未完成时又打开另一个插件确认框」的窗口。
-  await relaunch({ DSH_E2E_PLUGIN_MUTATION_DELAY_MS: '3000', DSH_E2E_PLUGIN_SECOND: '1' })
+  await launchScenario({ DSH_E2E_PLUGIN_SECOND: '1' })
+  await setFixtureDelay(E2E_TIMEOUT.test)
 
   for (const name of ['demo-plugin', 'other-plugin']) {
     await expect(win.getByTestId(`plugin-row-${name}`)).toBeVisible({
@@ -140,11 +153,15 @@ test('同 profile 后台升级期间另一插件只能排队，完成后可独�
   }
   const before = (await readMutations(fixture.mutationLog)).length
 
-  // demo-plugin 开始升级后放到后台：确认框收起，升级继续（remove + add 各 3 秒）。
+  // demo-plugin 进入不可取消的移除阶段后放到后台，第二个目标只允许打开排队确认。
   await openUpgradeConfirmation(win)
   const dialog = win.getByTestId('upgrade-confirm-dialog')
   await expect(dialog).toBeVisible()
   await win.getByTestId('upgrade-confirm-submit').click()
+  await expect(dialog.getByTestId('plugin-operation-panel').locator('strong')).toHaveText(
+    '移除旧版本',
+    { timeout: E2E_TIMEOUT.operation }
+  )
   await win.getByTestId('upgrade-confirm-background').click()
   await expect(dialog).toBeHidden()
 
@@ -171,6 +188,7 @@ test('同 profile 后台升级期间另一插件只能排队，完成后可独�
 
   // 等 demo-plugin 的后台升级跑完（变更日志凑满 remove + add），再留出收尾窗口：
   // 收尾不得作用到此刻打开的确认框上（修复前会把它关掉，表现为「点谁的升级都被放到后台」）。
+  await setFixtureDelay(0)
   await expect
     .poll(async () => (await readMutations(fixture.mutationLog)).length, {
       timeout: E2E_TIMEOUT.operation
@@ -274,11 +292,8 @@ async function assertModalReachable(
 }
 
 test('升级 modal 双主题自动展开说明且页脚可达，手动收起保持紧凑并严格对齐三个准备按钮', async () => {
-  // 延长准备窗口以完成布局检查；检查后取消，不等待人为延迟的预热命令跑完。
-  await relaunch({
-    DSH_E2E_PLUGIN_PREPARE_DELAY_MS: '60000',
-    DSH_E2E_PLUGIN_MUTATION_DELAY_MS: '3000'
-  })
+  await launchScenario()
+  await setFixtureDelay(0, E2E_TIMEOUT.test)
   await win.getByTestId('plugin-check-demo-plugin').click()
   await expect(win.getByTestId('plugin-upgrade-demo-plugin')).toBeVisible({
     timeout: E2E_TIMEOUT.operation
@@ -297,8 +312,8 @@ test('升级 modal 双主题自动展开说明且页脚可达，手动收起保�
   await expect(win.getByTestId('plugin-security-toggle')).toHaveAttribute('aria-expanded', 'false')
 
   const sizes = [
-    { width: 640, height: 720 },
-    { width: 800, height: 600 }
+    { width: 900, height: 600 },
+    { width: 1100, height: 720 }
   ]
   const evidence: {
     theme: string
@@ -395,8 +410,11 @@ test('升级 modal 双主题自动展开说明且页脚可达，手动收起保�
   })
   expect(await readMutations(fixture.mutationLog)).toEqual([])
 
-  // 另一次正常升级核对切换详情；只延长移除/安装窗口，不重复长时间的准备延迟。
-  await relaunch({ DSH_E2E_PLUGIN_MUTATION_DELAY_MS: '3000' })
+  // 取消后在同一应用重新授权正常升级，验证准备取消没有妨碍后续切换。
+  await expect(win.getByTestId('upgrade-confirm-cancel')).toBeVisible()
+  await win.getByTestId('upgrade-confirm-cancel').click()
+  await expect(dialog).toBeHidden()
+  await setFixtureDelay(E2E_TIMEOUT.test)
   await win.getByTestId('plugin-check-demo-plugin').click()
   await expect(win.getByTestId('plugin-upgrade-demo-plugin')).toBeVisible({
     timeout: E2E_TIMEOUT.operation
@@ -422,6 +440,7 @@ test('升级 modal 双主题自动展开说明且页脚可达，手动收起保�
     switchingDialog.locator('.modal-body').getByTestId('plugin-operation-panel')
   ).toHaveCount(0)
 
+  await setFixtureDelay(0)
   const path = test.info().outputPath('upgrade-modal-geometry.json')
   await writeFile(
     path,

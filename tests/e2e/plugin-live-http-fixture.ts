@@ -35,6 +35,7 @@ function startLiveHttpFixture(
   const runtimeLog = safe(path.join(root, 'plugin-runtime.jsonl'))
   const rpcLog = safe(path.join(root, 'plugin-live-rpc.jsonl'))
   const mutationLog = safe(path.join(root, 'plugin-mutations.jsonl'))
+  const delayFile = safe(path.join(root, 'plugin-delay.json'))
   const knownNames = new Set(['demo-plugin', 'other-plugin', 'new-plugin', 'local-plugin'])
   const versions = new Set(['1.0.0', '1.0.9', '1.0.10', '1.1.0', '1.2.0', '0.1.99'])
   const application = process.env.DSH_E2E_PLUGIN_LIVE_APPLICATION || 'applied'
@@ -42,6 +43,29 @@ function startLiveHttpFixture(
     throw new Error('Unsupported fixture application')
   const exemptions: Record<string, unknown>[] = []
   const rpcIds = new Set<string>()
+
+  function mutationDelay(fallback: number): number {
+    try {
+      const control = JSON.parse(fs.readFileSync(delayFile, 'utf8'))
+      if (Object.hasOwn(control, 'mutation')) {
+        const delay = Number(control.mutation)
+        if (Number.isFinite(delay) && delay >= 0) return delay
+      }
+    } catch {
+      // 控制文件不可读时保留已有等待，不提前放行操作。
+    }
+    return fallback
+  }
+
+  /** 变更屏障由隔离控制文件放行；读到未写完的文件时保留已有等待。 */
+  async function waitForMutation(): Promise<void> {
+    const delay = mutationDelay(Number(process.env.DSH_E2E_PLUGIN_MUTATION_DELAY_MS || '0'))
+    if (delay <= 0) return
+    const deadline = Date.now() + delay
+    while (Date.now() < deadline && mutationDelay(delay) > 0) {
+      await new Promise((resolve) => setTimeout(resolve, Math.min(100, deadline - Date.now())))
+    }
+  }
 
   function readProfile() {
     const value = JSON.parse(fs.readFileSync(packageFile, 'utf8')) as {
@@ -267,10 +291,7 @@ function startLiveHttpFixture(
         rpcIds.add(rpcId)
         const method = endpoint[1]!
         const named = message.payload.args
-        if (!method.startsWith('list'))
-          await new Promise((resolve) =>
-            setTimeout(resolve, Number(process.env.DSH_E2E_PLUGIN_MUTATION_DELAY_MS || '0'))
-          )
+        if (!method.startsWith('list')) await waitForMutation()
         const value = invoke(method, named)
         fs.appendFileSync(rpcLog, JSON.stringify({ method, args: named, result: value }) + '\n')
         response.writeHead(200, { 'content-type': 'application/json' })
