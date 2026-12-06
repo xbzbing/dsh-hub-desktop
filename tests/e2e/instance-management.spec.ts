@@ -40,6 +40,22 @@ async function assertNoOverflow(win: Page): Promise<void> {
   const result = await win.getByTestId('view-detail').evaluate((detail) => {
     const grid = detail.querySelector('.instance-management-grid') ?? detail
     const bounds = grid.getBoundingClientRect()
+    const runtime = grid.querySelector('[data-testid="runtime-card"]')?.getBoundingClientRect()
+    const connection = grid
+      .querySelector('[data-testid="connection-card"]')
+      ?.getBoundingClientRect()
+    if (!runtime || !connection) throw new Error('Missing management cards for layout check')
+    const alignmentError =
+      window.innerWidth > 1100
+        ? Math.max(
+            Math.abs(runtime.top - connection.top),
+            Math.abs(runtime.bottom - connection.bottom)
+          )
+        : Math.max(
+            Math.abs(runtime.left - connection.left),
+            Math.abs(runtime.right - connection.right),
+            runtime.bottom - connection.top
+          )
     const escaped = Array.from(
       grid.querySelectorAll<HTMLElement>('.card, button, dd, summary, input')
     )
@@ -51,6 +67,8 @@ async function assertNoOverflow(win: Page): Promise<void> {
       .map((element) => element.dataset.testid ?? element.tagName)
     return {
       escaped,
+      alignmentError,
+      cards: { runtime: runtime.toJSON(), connection: connection.toJSON() },
       gridOverflow: grid.scrollWidth - grid.clientWidth,
       pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
       bounds: { left: bounds.left, right: bounds.right, width: bounds.width },
@@ -87,7 +105,12 @@ async function assertNoOverflow(win: Page): Promise<void> {
         .slice(0, 30)
     }
   })
-  if (result.escaped.length || result.gridOverflow > 1 || result.pageOverflow > 1) {
+  if (
+    result.escaped.length ||
+    result.alignmentError > 1 ||
+    result.gridOverflow > 1 ||
+    result.pageOverflow > 1
+  ) {
     await test.info().attach('management-overflow-dom', {
       body: JSON.stringify(result, null, 2),
       contentType: 'application/json'
@@ -98,6 +121,7 @@ async function assertNoOverflow(win: Page): Promise<void> {
     })
   }
   expect(result.escaped).toEqual([])
+  expect(result.alignmentError, JSON.stringify(result.cards, null, 2)).toBeLessThanOrEqual(1)
   expect(result.gridOverflow, JSON.stringify(result, null, 2)).toBeLessThanOrEqual(1)
   expect(result.pageOverflow).toBeLessThanOrEqual(1)
 }

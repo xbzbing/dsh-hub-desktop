@@ -561,7 +561,7 @@ h3,
   display: grid;
   grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
   gap: var(--gap-md);
-  align-items: start;
+  align-items: stretch;
 }
 .management-card {
   min-width: 0;
