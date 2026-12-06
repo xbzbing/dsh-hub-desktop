@@ -80,6 +80,17 @@ export function PluginRow(props: {
     : policyBusy
       ? t('detail.plugin.lockSaving')
       : null
+  const checkLabel = t(
+    check.status === 'queued'
+      ? 'detail.plugin.checkQueued'
+      : check.status === 'checking'
+        ? 'detail.plugin.checking'
+        : check.status === 'error'
+          ? 'detail.plugin.retryCheck'
+          : check.status === 'done'
+            ? 'detail.plugin.recheck'
+            : 'detail.plugin.checkUpdate'
+  )
   // 图标解码失败（data-uri 的 MIME 与内容不符等）时回落到默认图标，不留破图占位。
   const iconSrc = plugin.iconDataUri
   const [failedIconSrc, setFailedIconSrc] = useState<string | null>(null)
@@ -204,7 +215,7 @@ export function PluginRow(props: {
             testId={`plugin-toggle-${plugin.name}`}
           />
           {plugin.updateCheckable && !versionLocked ? (
-            <button
+            <ButtonTip
               className="btn btn-secondary btn-sm plugin-check-btn"
               onClick={onCheck}
               disabled={
@@ -214,26 +225,14 @@ export function PluginRow(props: {
                 profileBusy ||
                 policyBusy
               }
-              title={
-                profileBusy
-                  ? t('detail.plugin.profileBusy')
-                  : batchChecking
-                    ? t('detail.plugin.checkLocked')
-                    : undefined
+              text={
+                actionBlockedHint ?? (batchChecking ? t('detail.plugin.checkLocked') : checkLabel)
               }
               data-testid={`plugin-check-${plugin.name}`}
             >
               <Icon name="sync" />
-              {check.status === 'queued'
-                ? t('detail.plugin.checkQueued')
-                : check.status === 'checking'
-                  ? t('detail.plugin.checking')
-                  : check.status === 'error'
-                    ? t('detail.plugin.retryCheck')
-                    : check.status === 'done'
-                      ? t('detail.plugin.recheck')
-                      : t('detail.plugin.checkUpdate')}
-            </button>
+              {checkLabel}
+            </ButtonTip>
           ) : !plugin.updateCheckable ? (
             <span
               className="plugin-source-state"
@@ -314,9 +313,6 @@ export function PluginRow(props: {
             >
               <Icon name="lock" />
             </ButtonTip>
-          )}
-          {profileBusy && (
-            <span className="meta plugin-status-inline">{t('detail.plugin.profileBusy')}</span>
           )}
           <button
             className="btn btn-danger btn-sm btn-icon plugin-remove-btn"

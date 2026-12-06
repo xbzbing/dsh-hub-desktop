@@ -394,3 +394,49 @@ test('第一项完成时，未关闭的第二项确认实时改为确认安装�
     0
   )
 })
+
+test('安装期间检查按钮禁用，忙碌原因只在悬停气泡显示，完成后恢复检查', async () => {
+  await startDirect()
+  await win.setViewportSize({ width: 1440, height: 900 })
+  const list = win.getByTestId('plugin-list')
+  const heading = win.getByTestId('plugins-card-header').getByRole('heading', { name: '插件管理' })
+  const reason = '此 profile 正在执行插件操作'
+  for (const theme of ['light', 'dark'] as const) {
+    await win.emulateMedia({ colorScheme: theme })
+    await expect(win.locator('html')).toHaveAttribute('data-theme', theme)
+    // 不删除正常检查结果，只去掉每行重复的忙碌状态正文。
+    await expect(list.locator('.plugin-status-inline').filter({ hasText: reason })).toHaveCount(0)
+    for (const name of NAMES) {
+      const button = win.getByTestId(`plugin-check-${name}`)
+      const tip = button.locator('..').getByRole('tooltip')
+      await expect(button).toBeDisabled()
+      await heading.hover()
+      await expect(tip).toHaveCSS('opacity', '0')
+      await button.hover()
+      await expect(tip).toHaveCSS('opacity', '1')
+      await expect(tip).toHaveText(reason)
+      await expect(button).toHaveAttribute('aria-describedby', (await tip.getAttribute('id'))!)
+    }
+    await list.screenshot({ path: test.info().outputPath(`check-busy-tooltip-${theme}.png`) })
+    await heading.hover()
+    const tips = list.getByRole('tooltip').filter({ hasText: reason })
+    for (const tip of await tips.all()) await expect(tip).toHaveCSS('opacity', '0')
+    await list.screenshot({ path: test.info().outputPath(`quiet-busy-rows-${theme}.png`) })
+  }
+  expect(await readMutations(fixture.mutationLog)).toEqual([])
+  await finishPreparationSoon()
+  await expect
+    .poll(async () => (await snapshots()).find((item) => item.name === 'demo-plugin')?.phase)
+    .toBe('done')
+  for (const name of NAMES) {
+    const button = win.getByTestId(`plugin-check-${name}`)
+    await expect(button).toBeEnabled({ timeout: E2E_TIMEOUT.operation })
+    await expect(button.locator('..').getByRole('tooltip')).not.toHaveText(reason)
+  }
+  expect(
+    (await readMutations(fixture.mutationLog)).map((item) => [item.cmd, item.args[0]])
+  ).toEqual([
+    ['remove', 'demo-plugin'],
+    ['add', 'demo-plugin@1.1.0']
+  ])
+})

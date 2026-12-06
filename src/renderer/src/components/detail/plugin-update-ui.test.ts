@@ -102,7 +102,7 @@ const update: PluginUpdateCheck = {
 function row(
   overrides: Partial<PluginInfo> = {},
   check: PluginCheckState = initialCheckState,
-  busy: { profileBusy?: boolean; policyBusy?: boolean } = {}
+  busy: { profileBusy?: boolean; policyBusy?: boolean; batchChecking?: boolean } = {}
 ): string {
   return renderToStaticMarkup(
     createElement(PluginRow, {
@@ -112,7 +112,7 @@ function row(
       onToggle: noop,
       check,
       busy: { upgrading: false, removing: false, toggling: false },
-      batchChecking: false,
+      batchChecking: busy.batchChecking ?? false,
       policyBusy: busy.policyBusy ?? false,
       profileBusy: busy.profileBusy ?? false,
       onVersionLock: noop,
@@ -163,6 +163,31 @@ describe('plugin update row', () => {
     expect(html).toMatch(/disabled=""[^>]*data-testid="plugin-upgrade-example-plugin"/)
     expect(html).toMatch(/disabled=""[^>]*data-testid="plugin-version-lock-example-plugin"/)
     expect(html.match(/此 profile 正在执行插件操作/g)?.length).toBeGreaterThanOrEqual(3)
+  })
+  it('keeps checks disabled during writes and moves the repeated row warning into the button tooltip', () => {
+    const html = row({}, initialCheckState, { profileBusy: true })
+    expect(html).not.toMatch(/class="meta plugin-status-inline">此 profile 正在执行插件操作/)
+    expect(html).toMatch(/disabled=""[^>]*data-testid="plugin-check-example-plugin"/)
+    const tooltipId = html.match(
+      /data-testid="plugin-check-example-plugin"[^>]*aria-describedby="([^"]+)"/
+    )?.[1]
+    expect(tooltipId).toBeDefined()
+    expect(html).toContain(`id="${tooltipId}" role="tooltip">此 profile 正在执行插件操作`)
+    expect(html).not.toContain('title="此 profile 正在执行插件操作"')
+  })
+  it('keeps batch-check and policy-saving reasons available in check button tooltips', () => {
+    for (const [busy, text] of [
+      [{ batchChecking: true }, t('detail.plugin.checkLocked')],
+      [{ policyBusy: true }, t('detail.plugin.lockSaving')]
+    ] as const) {
+      const html = row({}, initialCheckState, busy)
+      expect(html).toMatch(/disabled=""[^>]*data-testid="plugin-check-example-plugin"/)
+      const tooltipId = html.match(
+        /data-testid="plugin-check-example-plugin"[^>]*aria-describedby="([^"]+)"/
+      )?.[1]
+      expect(tooltipId).toBeDefined()
+      expect(html).toContain(`id="${tooltipId}" role="tooltip">${text}`)
+    }
   })
   it('disabled plugins keep a real check button; buttons share btn-sm sizing', () => {
     const html = row({ enabled: false })
