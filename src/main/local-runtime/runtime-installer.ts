@@ -192,6 +192,35 @@ function fingerprint(text: string): string {
   return createHash('sha256').update(text).digest('hex')
 }
 
+/** 统一分隔符并去掉末尾分隔符；Windows 忽略大小写。 */
+function normalizePath(value: string): string {
+  const unified = value.replace(/\\/g, '/').replace(/\/+$/, '')
+  return process.platform === 'win32' ? unified.toLowerCase() : unified
+}
+
+/**
+ * 同一路径的跨平台比较：先归一化再整串比较，不做前缀或模糊匹配。
+ */
+function samePath(left: string, right: string): boolean {
+  return normalizePath(left) === normalizePath(right)
+}
+
+/**
+ * 虚拟库必须落在本运行时私有的默认位置 `node_modules/.pnpm`。
+ * pnpm 会按平台记录相对或绝对写法，这里把三种写法归一到同一目标后整串比较。
+ */
+export function isPrivateVirtualStoreDir(value: unknown, dir: string): boolean {
+  if (typeof value !== 'string' || value === '' || value.length > 1024) return false
+  const project = `${normalizePath(dir)}/`
+  const expected = `${project}node_modules/.pnpm`
+  const recorded = value.replace(/\\/g, '/')
+  const absolute = /^(?:[A-Za-z]:)?\//.test(recorded)
+    ? recorded
+    : [`${project}${recorded}`, `${project}node_modules/${recorded}`]
+  const candidates = typeof absolute === 'string' ? [absolute] : absolute
+  return candidates.some((candidate) => normalizePath(candidate) === expected)
+}
+
 function recoveryFromMarker(raw: string | null, version: string): InstallRecoveryProof | null {
   if (!raw) return null
   try {
@@ -897,8 +926,13 @@ export function createRuntimeInstaller(options: RuntimeInstallerOptions): Runtim
     if (modules.packageManager !== 'pnpm@12.26.0') recoveryRejected('modules-package-manager')
     if (modules.layoutVersion !== 5) recoveryRejected('modules-layout-version')
     if (modules.nodeLinker !== 'isolated') recoveryRejected('modules-node-linker')
-    if (modules.virtualStoreDir !== '.pnpm') recoveryRejected('modules-virtual-store-dir')
-    if (modules.storeDir !== (await realpath(join(options.cacheDir, 'store', 'v11'))))
+    // pnpm 按平台拼写记录虚拟库位置；只接受私有安装根内的默认 node_modules/.pnpm。
+    if (!isPrivateVirtualStoreDir(modules.virtualStoreDir, dir))
+      recoveryRejected('modules-virtual-store-dir')
+    if (
+      typeof modules.storeDir !== 'string' ||
+      !samePath(modules.storeDir, await realpath(join(options.cacheDir, 'store', 'v11')))
+    )
       recoveryRejected('modules-store-dir')
     if (!Array.isArray(modules.ignoredBuilds) || modules.ignoredBuilds.length > 256)
       recoveryRejected('modules-ignored-builds')

@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CommandResult, CommandRunner, PnpmInvocation } from './runtime-installer'
 import {
   createRuntimeInstaller as runtimeInstallerFactory,
+  isPrivateVirtualStoreDir,
   readInstallingMarker,
   runtimeDirFor,
   runtimeEntryFor,
@@ -25,6 +26,45 @@ afterEach(async () => {
   await Promise.all(dirs.map((dir) => rm(dir, { recursive: true, force: true })))
   dirs = []
   buildRoots.clear()
+})
+
+describe('安装记录里的虚拟库位置', () => {
+  const dir = join(process.cwd(), 'hub-data', 'e2e-virtual-store', 'runtimes', 'dsh-1.0.0')
+
+  it.each(['.pnpm', 'node_modules/.pnpm', 'node_modules\\.pnpm', `${dir}/node_modules/.pnpm`])(
+    '接受指向私有默认位置的写法 %s',
+    (recorded) => {
+      expect(isPrivateVirtualStoreDir(recorded, dir)).toBe(true)
+    }
+  )
+
+  it('在 Windows 写法下忽略分隔符与大小写，但仍要求同一位置', () => {
+    const windowsDir = 'D:\\a\\repo\\hub-data\\e2e-runtime\\runtimes\\dsh-1.0.0'
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
+    try {
+      expect(isPrivateVirtualStoreDir('.pnpm', windowsDir)).toBe(true)
+      expect(
+        isPrivateVirtualStoreDir(
+          'd:/A/repo/hub-data/e2e-runtime/runtimes/dsh-1.0.0/node_modules/.pnpm',
+          windowsDir
+        )
+      ).toBe(true)
+      expect(isPrivateVirtualStoreDir('D:\\a\\repo\\node_modules\\.pnpm', windowsDir)).toBe(false)
+    } finally {
+      vi.restoreAllMocks()
+    }
+  })
+
+  it.each([
+    '/tmp/other/node_modules/.pnpm',
+    'node_modules/.pnpm-evil',
+    '.pnpm/../.pnpm',
+    'node_modules',
+    '',
+    42
+  ])('拒绝私有位置以外的记录 %j', (recorded) => {
+    expect(isPrivateVirtualStoreDir(recorded, dir)).toBe(false)
+  })
 })
 
 function okRun(stdout: string): CommandResult {
