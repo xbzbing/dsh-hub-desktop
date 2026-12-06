@@ -473,13 +473,20 @@ test('background preparation keeps disabled version controls neutral and explain
   await expect(fullPanel.getByTestId('plugin-operation-cancel')).toHaveCount(0)
   await expect(
     win.getByTestId('plugins-card-header').getByTestId('plugin-operation-cancel')
-  ).toHaveCount(1)
+  ).toHaveCount(0)
   await expect(
     more.locator('.detail-logmore__line').filter({ hasText: 'demo-plugin@1.1.0 · 准备资源与核验' })
   ).toHaveCount(1)
   await win.keyboard.press('Escape')
   await expect(win.getByTestId('log-more')).toBeHidden()
-  await win.getByTestId('plugins-card-header').getByTestId('plugin-operation-cancel').click()
+  await win.getByTestId('plugins-card-header').getByTestId('plugin-queue-open').click()
+  await win
+    .getByTestId('plugin-queue-dialog')
+    .getByTestId('plugin-operation-panel')
+    .filter({ hasText: operationId })
+    .getByTestId('plugin-operation-cancel')
+    .click()
+  await win.keyboard.press('Escape')
   await expect
     .poll(
       () =>

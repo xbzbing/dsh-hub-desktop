@@ -254,14 +254,15 @@ describe('queue approval submit policy', () => {
 })
 
 describe('queued exact-version confirmation', () => {
-  it('retains the header cancellation rejection when the same operation becomes non-cancellable', async () => {
+  it('keeps a rejected cancellation visible on the queue item', async () => {
     const operation: PluginOperationSnapshot = {
       operationId: 'active-A',
       instanceId: 'isolated',
       name: 'A',
       kind: 'upgrade',
       targetVersion: '2.0.0',
-      phase: 'preparing',
+      phase: 'queued',
+      queuePosition: 1,
       canCancel: true,
       detail: null,
       error: null,
@@ -270,7 +271,7 @@ describe('queued exact-version confirmation', () => {
     }
     const state: NonNullable<typeof harness.current> = { values: [], cursor: 0 }
     const onChanged = vi.fn()
-    const control = (snapshot: PluginOperationSnapshot): ReactNode => {
+    const item = (snapshot: PluginOperationSnapshot): ReactNode => {
       state.cursor = 0
       harness.current = state
       const node = PluginOperationPanel({
@@ -278,34 +279,63 @@ describe('queued exact-version confirmation', () => {
         instanceId: 'isolated',
         operation: snapshot,
         operationId: snapshot.operationId,
-        presentation: 'control',
+        presentation: 'queue',
         onChanged
       })
       harness.current = null
       return node
     }
     harness.cancel.mockResolvedValueOnce({ ok: true, value: { cancelled: false } })
-    await click(field(control(operation), 'plugin-operation-cancel'))
+    await click(field(item(operation), 'plugin-operation-cancel'))
+    expect(harness.cancel).toHaveBeenCalledExactlyOnceWith('isolated', operation.operationId)
     expect(onChanged).toHaveBeenCalledOnce()
     const switching = { ...operation, phase: 'installing' as const, canCancel: false }
-    const after = control(switching)
+    const after = item(switching)
     expect(
       findProps(after, (props) => props['data-testid'] === 'plugin-operation-cancel')
     ).toBeUndefined()
-    expect(findProps(after, (props) => props.role === 'alert')?.children).toBe(
-      t('detail.plugin.operation.cancelRejected')
-    )
-    // Toolbar须继续挂载同一操作的control，不因快照不可取消而丢掉本地拒绝说明。
-    harness.current = { values: [], cursor: 0 }
-    const toolbar = PluginQueueToolbar({
-      t,
+    expect(JSON.stringify(after)).toContain(t('detail.plugin.operation.cancelRejected'))
+  })
+  it('opens the queue dialog from the card header without a separate cancel action', () => {
+    const operation: PluginOperationSnapshot = {
+      operationId: 'queued-A',
       instanceId: 'isolated',
-      operations: [switching],
+      name: 'A',
+      kind: 'upgrade',
+      targetVersion: '2.0.0',
+      phase: 'queued',
+      queuePosition: 1,
+      canCancel: true,
+      detail: null,
       error: null,
-      onChanged
-    })
-    harness.current = null
-    expect(findProps(toolbar, (props) => props.presentation === 'control')?.operationId).toBe(
+      result: null,
+      updatedAt: 'snapshot'
+    }
+    const state: NonNullable<typeof harness.current> = { values: [], cursor: 0 }
+    const render = (operations: PluginOperationSnapshot[]): ReactNode => {
+      state.cursor = 0
+      harness.current = state
+      const node = PluginQueueToolbar({
+        t,
+        instanceId: 'isolated',
+        operations,
+        error: null,
+        onChanged: vi.fn()
+      })
+      harness.current = null
+      return node
+    }
+    const header = render([operation])
+    expect(findProps(header, (props) => props.presentation === 'control')).toBeUndefined()
+    expect(
+      findProps(header, (props) => props['data-testid'] === 'plugin-operation-cancel')
+    ).toBeUndefined()
+    ;(field(header, 'plugin-queue-open').onClick as () => void)()
+    const dialog = field(render([operation]), 'plugin-queue-dialog')
+    expect(dialog.className).toContain('queue-modal')
+    expect(dialog.title).toBe(t('detail.plugin.queue.managerTitle'))
+    expect(dialog.footer).toBeDefined()
+    expect(findProps(dialog.children, (props) => props.presentation === 'queue')?.operationId).toBe(
       operation.operationId
     )
   })

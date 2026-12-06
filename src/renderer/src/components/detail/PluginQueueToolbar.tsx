@@ -6,7 +6,7 @@ import { Modal } from '../Modal'
 import PluginOperationPanel from './PluginOperationPanel'
 import PluginUpgradeQueueControls from './PluginUpgradeQueueControls'
 
-/** 卡头承接队列交互；状态沿用插件卡的观察结果，不发起独立轮询。 */
+/** 卡头承接队列入口；弹窗按执行顺序展开队列，状态与操作仍来自同一快照。 */
 export default function PluginQueueToolbar(props: {
   t: Translator
   instanceId: string
@@ -37,24 +37,24 @@ export default function PluginQueueToolbar(props: {
             {queue.paused.length > 0 && ` · ${t('detail.plugin.queue.paused')}`}
           </span>
         )}
-        {queue.primary && (
-          <PluginOperationPanel
-            key={queue.primary.operationId}
-            t={t}
-            instanceId={instanceId}
-            operation={queue.primary}
-            operationId={queue.primary.operationId}
-            presentation="control"
-            onChanged={onChanged}
-          />
-        )}
       </div>
       {showQueue && (
         <Modal
           title={t('detail.plugin.queue.managerTitle')}
           closeLabel={t('common.close')}
           onClose={() => setShowQueue(false)}
+          className="modal-plugin queue-modal"
           testId="plugin-queue-dialog"
+          footer={
+            <>
+              <span className="meta queue-foot-hint">{t('detail.plugin.queue.footHint')}</span>
+              <div className="right">
+                <button className="btn btn-secondary btn-sm" onClick={() => setShowQueue(false)}>
+                  {t('common.close')}
+                </button>
+              </div>
+            </>
+          }
         >
           {error && (
             <p className="meta err-text" role="alert">
@@ -67,17 +67,32 @@ export default function PluginQueueToolbar(props: {
             operations={operations}
             onChanged={onChanged}
           />
-          {queue.ordered.length === 0 && <p className="meta">{t('detail.plugin.queue.empty')}</p>}
-          {queue.ordered.map((item) => (
-            <PluginOperationPanel
-              key={item.operationId}
-              t={t}
-              instanceId={instanceId}
-              operation={item}
-              operationId={item.operationId}
-              onChanged={onChanged}
-            />
-          ))}
+          {queue.ordered.length === 0 ? (
+            <p className="queue-empty">{t('detail.plugin.queue.empty')}</p>
+          ) : (
+            <>
+              <div className="queue-list-head">
+                <span>{t('detail.plugin.queue.order')}</span>
+                <span className="meta">
+                  {t('detail.plugin.queue.total', { count: queue.ordered.length })}
+                </span>
+              </div>
+              <ol className="plugin-queue-list">
+                {queue.ordered.map((item) => (
+                  <li key={item.operationId} className="plugin-queue-entry">
+                    <PluginOperationPanel
+                      t={t}
+                      instanceId={instanceId}
+                      operation={item}
+                      operationId={item.operationId}
+                      presentation="queue"
+                      onChanged={onChanged}
+                    />
+                  </li>
+                ))}
+              </ol>
+            </>
+          )}
         </Modal>
       )}
     </>

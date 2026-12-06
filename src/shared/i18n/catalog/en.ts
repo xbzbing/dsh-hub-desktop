@@ -494,6 +494,18 @@ export const EN_MESSAGES = {
   'detail.plugin.queue.resume': 'Resume queue',
   'detail.plugin.queue.resuming': 'Revalidating…',
   'detail.plugin.queue.paused': 'Queue paused',
+  'detail.plugin.queue.running': 'In progress',
+  'detail.plugin.queue.pending': 'Waiting',
+  'detail.plugin.queue.runningNote': 'Running {name}; the rest continue in order when it finishes.',
+  'detail.plugin.queue.pendingNote': 'Starts in order after the current upgrade finishes.',
+  'detail.plugin.queue.order': 'Execution order',
+  'detail.plugin.queue.positionLabel': 'Queue position',
+  'detail.plugin.queue.total': '{count} total',
+  'detail.plugin.queue.technical': 'Technical details',
+  'detail.plugin.queue.operationId': 'Operation ID',
+  'detail.plugin.queue.positionShort': 'Item {position}',
+  'detail.plugin.queue.footHint':
+    'Resume processes the remaining entries in order; started upgrades are not rolled back.',
   'detail.plugin.queue.reconfirm':
     'Approval changed. Cancel this item and confirm version and risk again.',
   'detail.plugin.queue.quarantined': 'Profile is quarantined. Complete recovery before resuming.',

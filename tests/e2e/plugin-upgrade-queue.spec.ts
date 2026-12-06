@@ -195,7 +195,7 @@ test('活动升级期间可确认两个缓存目标入队，刷新后主进程�
   await expect(win.getByTestId('plugin-queue-summary')).toContainText('2')
   const header = win.getByTestId('plugins-card-header')
   await expect(header.getByTestId('plugin-queue-open')).toHaveText('安装队列（3）')
-  await expect(header.getByTestId('plugin-operation-cancel')).toBeVisible()
+  await expect(header.getByTestId('plugin-operation-cancel')).toHaveCount(0)
   await expect(win.getByTestId('detail-logbar').getByTestId('plugin-operation-cancel')).toHaveCount(
     0
   )
@@ -229,7 +229,23 @@ test('活动升级期间可确认两个缓存目标入队，刷新后主进程�
   await header.getByTestId('plugin-queue-open').click()
   await expect(win.getByTestId('plugin-queue-dialog')).toContainText('other-plugin')
   await expect(win.getByTestId('plugin-queue-dialog')).toContainText('third-plugin')
+  const dialogPanels = win.getByTestId('plugin-queue-dialog').getByTestId('plugin-operation-panel')
+  await expect(dialogPanels).toHaveCount(3)
+  await expect(
+    dialogPanels.filter({ hasText: 'demo-plugin' }).getByTestId('plugin-operation-cancel')
+  ).toBeVisible()
+  await expect(win.getByTestId('plugin-queue-dialog')).toHaveCSS('opacity', '1')
   await win.screenshot({ path: test.info().outputPath('two-queued-upgrades.png') })
+  await win.emulateMedia({ colorScheme: 'light' })
+  await expect(win.locator('html')).toHaveAttribute('data-theme', 'light')
+  await win.evaluate(() =>
+    Promise.all(
+      document.getAnimations().map((animation) => animation.finished.catch(() => undefined))
+    )
+  )
+  await win.screenshot({ path: test.info().outputPath('two-queued-upgrades-light.png') })
+  await win.emulateMedia({ colorScheme: 'dark' })
+  await expect(win.locator('html')).toHaveAttribute('data-theme', 'dark')
   await win.keyboard.press('Escape')
   await win.reload()
   await expect(win.getByTestId('view-detail')).toBeVisible({ timeout: E2E_TIMEOUT.operation })
@@ -276,7 +292,14 @@ test('未开始的排队项可以取消且不会预热、卸载或写入该插�
     )
     .toBe('cancelled')
   await win.keyboard.press('Escape')
-  await win.getByTestId('plugins-card-header').getByTestId('plugin-operation-cancel').click()
+  await win.getByTestId('plugins-card-header').getByTestId('plugin-queue-open').click()
+  await win
+    .getByTestId('plugin-queue-dialog')
+    .getByTestId('plugin-operation-panel')
+    .filter({ hasText: 'demo-plugin' })
+    .getByTestId('plugin-operation-cancel')
+    .click()
+  await win.keyboard.press('Escape')
   await expect
     .poll(async () => (await snapshots()).find((item) => item.name === 'demo-plugin')?.phase)
     .toBe('cancelled')
@@ -309,6 +332,8 @@ test('普通直接升级失败也暂停其后队列，手动继续只执行未�
   ])
   await win.getByTestId('plugins-card-header').getByTestId('plugin-queue-open').click()
   await expect(win.getByTestId('plugin-queue-resume')).toBeEnabled()
+  await expect(win.getByTestId('plugin-queue-dialog')).toHaveCSS('opacity', '1')
+  await win.screenshot({ path: test.info().outputPath('paused-queue.png') })
   await win.getByTestId('plugin-queue-resume').click()
   await win.keyboard.press('Escape')
   await expect
