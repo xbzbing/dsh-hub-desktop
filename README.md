@@ -213,12 +213,16 @@ ELECTRON_CACHE=/tmp/electron-cache node node_modules/electron/install.js  # post
 | `pnpm test:e2e`      | Playwright `_electron`                                                                                |
 | `pnpm test:contract` | 对本地 dsh-auth-gateway 源码运行认证契约测试；需设置 `DSH_AUTH_GATEWAY_SRC=/path/to/dsh-auth-gateway` |
 
-**测试说明**：E2E 用例使用 `DSH_HUB_DATA_DIR` 指向的隔离临时目录，实例与凭据均为测试环境构造的数据。CI 失败时收集的产物只包含 Playwright 错误上下文、trace、界面截图与审计日志；凭据保险库文件（`vault/credentials.json`）即使内容是密文也不上传。若未来某条测试必须预置保险库数据，必须使用测试环境构造的 mock 数据并在此处记录其构造方式。
+**测试说明**：E2E 用例使用 `DSH_HUB_DATA_DIR` 指向的隔离临时目录，实例与凭据均为测试环境构造的数据。每轮运行保存 JSON 结果与压缩的 Perfetto 步骤时间线，Linux / Windows CI 无论成功失败都会上传耗时报告；失败另收集 Playwright 错误上下文、trace、界面截图与审计日志。凭据保险库文件（`vault/credentials.json`）即使内容是密文也不上传。若未来某条测试必须预置保险库数据，必须使用测试环境构造的 mock 数据并在此处记录其构造方式。
 
 修改后至少执行相关测试；提交前运行 `CI=true pnpm typecheck`、`CI=true pnpm lint`、
 `CI=true pnpm format:check`、`CI=true pnpm test` 和一次 `CI=true pnpm test:e2e`。
 认证协议变更还需运行 `pnpm test:contract`。本机 E2E 可设置 `DSH_HUB_E2E_HIDDEN=1`，
 使用仓库内隔离数据且不抢占桌面焦点；不能用真实用户数据目录验证更新或恢复流程。
+
+查看耗时可读取 `test-results/e2e-results.json`；`test-results/e2e-timeline.json.gz` 可在 Perfetto 或 Chrome tracing 中查看每条测试的钩子、fixture 和操作步骤。失败详情会立即打印，不必等整套跑完。比较串行基线时使用 `DSH_HUB_E2E_WORKERS=1`，不要把不同平台或并发度的结果当作同环境提速。
+
+实例管理布局按桌面窗口范围和断点测试，不包含不可达的手机尺寸；完整行为流程、权限矩阵和提示输入另行覆盖，避免语言、主题、宽度组合重复所有操作。测试分层与受控中间态的约束见 [ADR-0026](docs/adr/0026-e2e-behavior-layout-and-timing.md)。
 
 发布相关命令分为“本地打包与验证”和“公开 Release”两类。公开 Release 支持两种分发模式，由发布说明的「分发方式」小节声明：`source-only`（只发布源码、tag 和 Release Note）与 `windows-unsigned`（额外附带构建的未签名 Windows 安装包 `DSH-Hub-Setup-<版本>.exe` 与 `SHA256SUMS.txt`）。任何模式都不上传 macOS 二进制（`.app`、`.dmg`、`.zip`）、自动更新元数据（`latest-*.yml`）或差分中间产物（`.blockmap`）；`scripts/release/lib.mjs` 做形态白名单校验。未签名 Windows 安装包首次运行会触发 SmartScreen「未知发布者」提示。
 
