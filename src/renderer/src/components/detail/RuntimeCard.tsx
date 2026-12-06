@@ -3,15 +3,19 @@ import type { InstanceRecord, InstanceStatusEvent } from '@shared/contracts'
 import type { Translator } from '@shared/i18n'
 import { Icon } from '../../lib/icons'
 import type { DisplayStatus } from '../../lib/format'
-import { DshVersionCheckButton, DshVersionPanel } from '../DshVersionControl'
+import { DshVersionPanel } from '../DshVersionControl'
 import type { DshVersionControl } from '../useDshVersionControl'
 
-/** 运行时操作回调集合（打开/启动、重启、关闭、编辑）。 */
+/** 运行时操作回调集合：工作区、目录、启停与编辑。 */
 export interface RuntimeActions {
   openOrStart: () => void
   restart: () => void
   stop: () => void
   edit: () => void
+  /** 仅本机实例提供目录入口。 */
+  openDirectory?: () => void
+  /** 可断开当前工作区时提供，不停止实例进程。 */
+  disconnect?: () => void
 }
 
 /** 运行时控制态：是否可控（hub 托管）、重启/关闭进行中。 */
@@ -28,113 +32,112 @@ export interface RuntimeCardProps {
   display: DisplayStatus
   version: string
   runCommand: string | null
-  localHome: string | undefined
   control: RuntimeControlState
   versionControl: DshVersionControl | null
   actions: RuntimeActions
 }
 
-/** 运行环境卡：版本/端口/数据目录/启动命令，打开工作区、重启、关闭、编辑与检查更新。 */
+/** 运行环境卡：版本与启动命令，提供工作区、目录、启停、编辑和版本更新操作。 */
 export default function RuntimeCard(props: RuntimeCardProps): ReactNode {
-  const {
-    t,
-    record,
-    status,
-    display,
-    version,
-    runCommand,
-    localHome,
-    control,
-    versionControl,
-    actions
-  } = props
+  const { t, record, status, display, version, runCommand, control, versionControl, actions } =
+    props
   const { canControl, restarting, stopping } = control
   return (
-    <div className="card runtime-card selectable">
-      <div className="card-head">
-        <h3>{t('detail.runtime')}</h3>
-        <span className="meta">
-          {record.transport === 'local' ? t('detail.localSide') : t('detail.remoteSide')}
-        </span>
-      </div>
-      <dl className="kv">
-        <dt>{t('detail.dshVersion')}</dt>
-        <dd className="num">{version}</dd>
-        {record.transport === 'local' && (
-          <>
-            <dt>{t('detail.port')}</dt>
-            {/* 已接管进程的运行端口优先使用状态事件中的端口。 */}
-            <dd className="num">{status?.port ?? record.port ?? t('detail.unassigned')}</dd>
-            <dt>{t('settings.dataDir')}</dt>
-            <dd className="num" title={t('detail.dataDirTitle')}>
-              {status?.runtimeSource === 'external'
-                ? t('detail.externalDataDir')
-                : (localHome ?? `…/homes/${record.id}`)}
-            </dd>
-            {/* 启动命令仅 hub 拉起的本机进程才有；尚未启动过的实例隐藏该行。 */}
-            {runCommand !== null && (
-              <>
-                <dt>{t('detail.runCommand')}</dt>
-                <dd className="num">{runCommand}</dd>
-              </>
-            )}
-          </>
-        )}
-      </dl>
-      {/* dsh 版本管理：检测结果与升级进度留在正文，检查更新按钮在下方操作行。 */}
-      <DshVersionPanel control={versionControl} />
-      {/*
-        分隔线上方 = 数据与检测结果（升级按钮/版本状态），下方 = 操作按钮；
-        整组仍贴卡底（贴底与线上的最小间距由 runtime-actions-wrap 提供）。
-      */}
-      <div className="runtime-actions-wrap">
-        <div className="runtime-actions-divider" aria-hidden="true" />
-        <div className="row mt12 runtime-actions">
-          <button
-            className="btn btn-primary btn-sm"
-            onClick={actions.openOrStart}
-            disabled={display === 'connecting'}
-            data-testid="open-view-btn"
-          >
-            <Icon name="external" />
-            {display === 'connecting'
-              ? t('detail.openingWorkspace')
-              : status?.status === 'running'
-                ? t('detail.openWorkspace')
-                : t('detail.startWorkspace')}
-          </button>
-          {/* 重启只针对 hub 拉起的运行中进程；外部接管的进程归用户所有。 */}
-          {canControl && (
+    <div className="card runtime-card management-card selectable" data-testid="runtime-card">
+      <div className="management-card-head">
+        <div className="management-heading">
+          <span className="management-icon">
+            <Icon name={record.transport === 'local' ? 'local' : 'remote'} />
+          </span>
+          <h3>{t('detail.runtime')}</h3>
+          <span className="badge">
+            {record.transport === 'local' ? t('detail.localSide') : t('detail.remoteSide')}
+          </span>
+        </div>
+        <div className="runtime-header-actions">
+          {actions.openDirectory && (
             <button
-              className="btn btn-danger btn-sm"
-              onClick={actions.restart}
-              disabled={restarting}
-              data-testid="restart-btn"
+              className="btn btn-ghost btn-sm btn-icon"
+              onClick={actions.openDirectory}
+              data-testid="open-instance-dir-btn"
+              title={t('detail.openDir')}
+              aria-label={t('detail.openDir')}
             >
-              <Icon name="refresh" /> {restarting ? t('detail.restarting') : t('detail.restart')}
+              <Icon name="folder" />
             </button>
           )}
-          {/* 关闭实例：断开工作区并停止 hub 托管的运行中进程；外部接管进程归用户所有，不提供。 */}
-          {canControl && (
-            <button
-              className="btn btn-danger btn-sm"
-              onClick={actions.stop}
-              disabled={stopping}
-              data-testid="stop-btn"
-            >
-              <Icon name="power" /> {stopping ? t('detail.stopping') : t('detail.stop')}
-            </button>
-          )}
-          {/* transport 不可修改；端口留空时自动分配，运行中修改在下次启动生效。 */}
-          <button
-            className="btn btn-secondary btn-sm"
-            onClick={actions.edit}
-            data-testid="edit-btn"
-          >
+          <button className="btn btn-ghost btn-sm" onClick={actions.edit} data-testid="edit-btn">
             <Icon name="edit" /> {t('edit.openButton')}
           </button>
-          {/* 检查更新与编辑同一行，放在编辑之后。 */}
-          <DshVersionCheckButton control={versionControl} />
+        </div>
+      </div>
+      <div className="runtime-version">
+        <span className="meta">{t('detail.dshVersion')}</span>
+        <span className="runtime-version-number num" data-testid="runtime-version">
+          {version}
+        </span>
+      </div>
+      <DshVersionPanel control={versionControl} />
+      {runCommand !== null && (
+        <details className="runtime-command" data-testid="runtime-command">
+          <summary>
+            <Icon name="doc" /> {t('detail.runCommand')}
+            <Icon name="chevron-down" />
+          </summary>
+          <pre>{runCommand}</pre>
+        </details>
+      )}
+      <div className="runtime-actions-wrap">
+        <div className="runtime-actions-divider" aria-hidden="true" />
+        <div className="row mt16 runtime-actions" data-testid="runtime-actions">
+          <div className="runtime-workspace-actions">
+            <button
+              className="btn btn-primary btn-sm"
+              onClick={actions.openOrStart}
+              disabled={display === 'connecting'}
+              data-testid="open-view-btn"
+            >
+              <Icon name="external" />
+              {display === 'connecting'
+                ? t('detail.openingWorkspace')
+                : status?.status === 'running'
+                  ? t('detail.openWorkspace')
+                  : t('detail.startWorkspace')}
+            </button>
+            {actions.disconnect && (
+              <button
+                className="btn btn-secondary btn-sm"
+                data-testid="disconnect-view-btn"
+                onClick={actions.disconnect}
+              >
+                <Icon name="close" /> {t('detail.disconnect')}
+              </button>
+            )}
+          </div>
+          <div className="runtime-actions-secondary">
+            {/* 重启只针对 hub 拉起的运行中进程；外部接管的进程归用户所有。 */}
+            {canControl && (
+              <button
+                className="btn btn-secondary btn-sm"
+                onClick={actions.restart}
+                disabled={restarting}
+                data-testid="restart-btn"
+              >
+                <Icon name="refresh" /> {restarting ? t('detail.restarting') : t('detail.restart')}
+              </button>
+            )}
+            {/* 关闭实例：断开工作区并停止 hub 托管的运行中进程；外部接管进程归用户所有，不提供。 */}
+            {canControl && (
+              <button
+                className="btn btn-danger btn-sm"
+                onClick={actions.stop}
+                disabled={stopping}
+                data-testid="stop-btn"
+              >
+                <Icon name="power" /> {stopping ? t('detail.stopping') : t('detail.stop')}
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </div>

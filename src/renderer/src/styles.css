@@ -501,13 +501,10 @@ h3,
   padding-bottom: 0;
   margin-bottom: 0;
 }
-.instance-restart-setting {
+.instance-setting-title {
   gap: 4px;
 }
-.instance-restart-setting > label {
-  line-height: 1;
-}
-.instance-restart-setting .info-tip-btn {
+.instance-setting-title .info-tip-btn {
   width: 18px;
   height: 19px;
   padding: 0;
@@ -559,6 +556,185 @@ h3,
 .runtime-card {
   display: flex;
   flex-direction: column;
+}
+.instance-management-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: var(--gap-md);
+  align-items: start;
+}
+.management-card {
+  min-width: 0;
+  padding: var(--gap-lg);
+}
+.management-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-sm);
+  margin-bottom: var(--gap-lg);
+}
+.management-heading {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-sm);
+  min-width: 0;
+}
+.management-heading h3 {
+  font-size: var(--fs-h3);
+  font-weight: 600;
+}
+.management-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--muted);
+  background: var(--bg);
+  flex: none;
+}
+.runtime-version {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-xs);
+  margin-bottom: var(--gap-md);
+}
+.runtime-version-number {
+  font-family: var(--font-mono);
+  font-size: var(--fs-h1);
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.03em;
+  overflow-wrap: anywhere;
+}
+.runtime-header-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-xs);
+  flex: none;
+}
+.runtime-command {
+  margin-top: var(--gap-md);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  font-size: 12px;
+}
+.runtime-command summary {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-xs);
+  padding: var(--gap-sm) 12px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--muted);
+}
+.runtime-command summary::-webkit-details-marker {
+  display: none;
+}
+.runtime-command summary > svg:last-child {
+  margin-left: auto;
+}
+.runtime-command[open] summary > svg:last-child {
+  transform: rotate(180deg);
+}
+.runtime-command pre {
+  margin: 0;
+  border-top: 1px solid var(--border);
+  padding: 12px;
+  font: 11.5px/1.7 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.connection-card .connection-endpoint {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-xs);
+  margin: 0;
+  padding: 12px var(--gap-md);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+.connection-endpoint-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.connection-endpoint dd {
+  font-size: var(--fs-lead);
+}
+.connection-card > .row {
+  flex-wrap: wrap;
+}
+.connection-card > .row > .btn {
+  white-space: nowrap;
+}
+.instance-settings {
+  margin-top: var(--gap-lg);
+  padding-top: var(--gap-md);
+  border-top: 1px solid var(--border);
+}
+.instance-settings-heading {
+  margin-bottom: var(--gap-xs);
+  color: var(--muted);
+}
+.instance-settings-heading h3 {
+  font-size: 12px;
+}
+.instance-setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-md);
+  padding: 12px 0;
+}
+.instance-setting + .instance-setting {
+  border-top: 1px solid var(--border);
+}
+.instance-setting-copy {
+  position: relative;
+  min-width: 0;
+  font-size: 12.5px;
+}
+.instance-setting-copy .row {
+  flex-wrap: wrap;
+}
+.instance-setting-title .info-tip {
+  position: static;
+}
+.instance-setting-title .info-tip-bubble {
+  max-width: 100%;
+}
+.instance-setting-title .info-tip-bubble::before {
+  display: none;
+}
+.instance-setting > .switch {
+  flex: none;
+}
+.runtime-actions-secondary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-sm);
+  max-width: 100%;
+  margin-left: auto;
+}
+.runtime-workspace-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-sm);
+  max-width: 100%;
+}
+.runtime-actions .btn {
+  white-space: nowrap;
 }
 /* 操作行整组贴卡底：贴底由 wrap 的 auto 边距承担，wrap 的 padding 保证分隔线上方至少 12px。 */
 .runtime-actions-wrap {
@@ -1507,19 +1683,114 @@ h3,
     transform: translateX(320%);
   }
 }
-/* dsh 版本管理：控件行、确定进度条（percent 已知）与不可升级原因。 */
+/* 更新状态与动作共用固定区域，长错误详情独立展开。 */
 .dsh-version-control {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  align-content: center;
+  gap: var(--gap-sm);
+  padding: 12px;
+  min-height: 88px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
 }
-.dsh-version-control__row {
+.dsh-version-control__status {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--gap-sm);
+  min-width: 0;
+  min-height: 54px;
+}
+.dsh-version-control__icon {
+  flex: none;
+  color: var(--muted);
+}
+.dsh-version-control__copy {
+  min-width: 0;
+  font-size: 12px;
+}
+.dsh-version-control__copy p {
+  overflow-wrap: anywhere;
+}
+.dsh-version-control__title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  line-height: 18px;
+  color: var(--fg);
+  font-weight: 500;
+}
+.dsh-version-control__description {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  overflow: hidden;
+  line-height: 18px;
+}
+.dsh-version-control__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--gap-xs);
+  width: 152px;
+}
+.dsh-version-control__actions > .btn {
+  white-space: nowrap;
+}
+.dsh-version-control__actions [hidden],
+.dsh-version-control__details[hidden] {
+  display: none;
+}
+.dsh-version-control__details {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.dsh-version-control__details summary {
+  cursor: pointer;
+}
+.dsh-version-control__details-body {
+  border-top: 1px solid var(--border);
+  margin-top: var(--gap-sm);
+  padding-top: 12px;
+}
+.dsh-version-control__details pre {
+  margin: 0;
+  font: 11.5px/1.7 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.dsh-version-control:has(details[open]:not([hidden])) {
+  align-items: start;
+}
+.dsh-version-control__status:has(details[open]:not([hidden])) {
+  align-items: flex-start;
+}
+.dsh-version-control__status:has(details[open]:not([hidden])) .dsh-version-control__copy {
+  padding-top: 8px;
+}
+.dsh-version-control__status:has(details[open]:not([hidden])) .dsh-version-control__icon {
+  margin-top: 8px;
+}
+.dsh-version-control--update {
+  border-color: color-mix(in oklch, var(--accent) 26%, var(--border));
+  background: color-mix(in oklch, var(--accent) 4%, var(--surface));
+}
+.dsh-version-control--update .dsh-version-control__icon,
+.dsh-version-control--active .dsh-version-control__icon {
+  color: var(--accent);
+}
+.dsh-version-control--error .dsh-version-control__icon {
+  color: var(--danger);
+}
+.dsh-version-control--success .dsh-version-control__icon {
+  color: var(--ok-ink);
 }
 .dsh-version-control__reason {
-  color: var(--muted, #6b7280);
+  color: var(--muted);
   font-size: 12px;
 }
 /* 实例详情底部信息栏：固定在内容区最底部，单行滚动展示最新日志，右侧「更多」查看历史。 */
@@ -2348,6 +2619,7 @@ details.adv[open] {
 }
 
 @media (max-width: 920px) {
+  .instance-management-grid,
   .grid-2,
   .grid-3,
   .type-cards {
@@ -2386,6 +2658,30 @@ details.adv[open] {
   }
   .modal-foot .right {
     flex-direction: column;
+  }
+}
+
+@media (max-width: 1100px) {
+  .instance-management-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 480px) {
+  .management-card {
+    padding: var(--gap-md);
+  }
+  .management-heading {
+    flex-wrap: wrap;
+  }
+  .dsh-version-control {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dsh-version-control__actions {
+    justify-content: flex-start;
+  }
+  .runtime-actions-secondary {
+    margin-left: 0;
   }
 }
 
