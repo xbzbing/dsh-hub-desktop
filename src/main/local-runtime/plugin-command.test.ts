@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { join } from 'node:path'
 import type { LocalInstance } from '@shared/contracts'
 import { createPluginCommandRunner } from './plugin-command'
 import type { CommandResult, CommandRunner } from './exec-file'
@@ -14,6 +15,89 @@ import type { CommandResult, CommandRunner } from './exec-file'
  */
 
 const INSTANCE = { id: 'inst-1', name: '本机实例', transport: 'local' } as LocalInstance
+
+describe('Native pnpm profile admission', () => {
+  const entry = { entry: '/dsh/bin.js', version: '0.2.0' }
+
+  it.each(['add', 'install', 'update', 'remove', 'rebuild', 'import', 'link', 'unlink'])(
+    'rejects %s before profile preparation or command dispatch',
+    async (command) => {
+      const error = new Error('legacy profile must be migrated manually')
+      const assertPnpmProfile = vi.fn(async () => {
+        throw error
+      })
+      const prepareProfile = vi.fn(async () => undefined)
+      const { runner, calls } = build({ assertPnpmProfile, prepareProfile })
+      await expect(runner.runPlugin(INSTANCE, [command, 'demo'], entry)).rejects.toMatchObject({
+        cause: error
+      })
+      expect(assertPnpmProfile).toHaveBeenCalledWith(
+        join('/homes/inst-1', 'profiles', 'web'),
+        entry.entry
+      )
+      expect(prepareProfile).not.toHaveBeenCalled()
+      expect(calls).toEqual([])
+    }
+  )
+
+  it.each([
+    ['list', '--json'],
+    ['view', 'demo'],
+    ['info', 'demo'],
+    ['config', 'get', 'store-dir'],
+    ['enable', 'demo'],
+    ['disable', 'demo'],
+    ['allow-version', 'demo@1.0.0'],
+    ['store', 'add', 'demo@1.0.0', '--ignore-scripts']
+  ])('does not block the read or selection command %j', async (...args) => {
+    const assertPnpmProfile = vi.fn(async () => {
+      throw new Error('legacy profile')
+    })
+    const { runner, calls } = build({ assertPnpmProfile })
+    await runner.runPlugin(INSTANCE, args, entry)
+    expect(assertPnpmProfile).not.toHaveBeenCalled()
+    expect(calls).toHaveLength(1)
+  })
+
+  it('rereads admission immediately before dispatch after asynchronous preparation', async () => {
+    const events: string[] = []
+    const { runner } = build({
+      assertPnpmProfile: async () => {
+        events.push('guard')
+      },
+      prepareProfile: async () => {
+        events.push('prepare')
+      },
+      loginPath: async () => {
+        events.push('environment')
+        return null
+      },
+      run: async () => {
+        events.push('run')
+        return { code: 0, stdout: '', stderr: '' }
+      }
+    })
+    await runner.runPlugin(INSTANCE, ['add', 'demo'], entry)
+    expect(events).toEqual(['guard', 'prepare', 'environment', 'guard', 'run'])
+  })
+
+  it('does not exempt store add when script flags conflict', async () => {
+    const error = new Error('legacy profile')
+    const { runner, calls } = build({
+      assertPnpmProfile: async () => {
+        throw error
+      }
+    })
+    await expect(
+      runner.runPlugin(
+        INSTANCE,
+        ['store', 'add', 'demo', '--ignore-scripts', '--config.ignore-scripts=false'],
+        entry
+      )
+    ).rejects.toMatchObject({ cause: error })
+    expect(calls).toEqual([])
+  })
+})
 
 /** 记录一次执行调用，便于断言命令形状、环境与超时。 */
 interface Call {

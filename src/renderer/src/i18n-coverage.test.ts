@@ -342,14 +342,6 @@ const NON_RENDERER_COPY_DEBT_USER_VISIBLE: readonly DebtEntry[] = [
     'src/main/ipc/version-handlers.ts',
     "throw new InstanceStoreError('invalid-input', '该实例不支持升级')"
   ),
-  debt(
-    'src/main/local-runtime/runtime-installer.ts',
-    "onProgress?.({ phase: 'installing', version, detail: '校验安装结果' })"
-  ),
-  debt(
-    'src/main/local-runtime/runtime-installer.ts',
-    "onProgress?.({ phase: 'installing', version, detail: '安装完成' })"
-  ),
 
   // —— 插件管理 IPC 信封 message（渲染层 toast 直接展示 result.message） ——
   debt('src/main/ipc/plugin-handlers.ts', ".regex(DSH_VERSION_PATTERN, '版本号含非法字符')"),
@@ -448,26 +440,6 @@ const NON_RENDERER_COPY_DEBT_USER_VISIBLE: readonly DebtEntry[] = [
   debt('src/main/transport/http-endpoint.ts', ": '按配置使用网关登录'"),
   debt('src/main/transport/http-endpoint.ts', "? '按配置跳过登录认证'"),
   debt('src/main/local-runtime/launch.ts', '? `分配端口并启动进程（端口 ${preferredPort}）`'),
-  debt(
-    'src/main/local-runtime/runtime-installer.ts',
-    "`安装 ${DSH_PACKAGE_NAME}@${version} 失败（exit ${result.code}）：${tail || '无 stderr'}`"
-  ),
-  debt(
-    'src/main/local-runtime/runtime-installer.ts',
-    "throw new Error('npm 不可用：系统 PATH 和常见安装位置均未找到 npm')"
-  ),
-  debt(
-    'src/main/local-runtime/npm-invocation.ts',
-    'timeoutError = new Error(`npm 执行超时（${COMMAND_TIMEOUT_MS} ms），已终止`)'
-  ),
-  debt(
-    'src/main/local-runtime/npm-invocation.ts',
-    "abortError = new Error('npm 执行已取消（应用退出）')"
-  ),
-  debt(
-    'src/main/local-runtime/npm-invocation.ts',
-    'reject(new Error(`npm 执行被信号终止（${signal}）`))'
-  ),
   debt('src/main/local-runtime/local-runtime.ts', "detail: '实例已在运行，忽略重复启动'"),
   debt('src/main/local-runtime/launch.ts', "detail: '实例已在运行，忽略重复启动'"),
   debt(
@@ -494,14 +466,6 @@ const NON_RENDERER_COPY_DEBT_USER_VISIBLE: readonly DebtEntry[] = [
   debt(
     'src/main/local-runtime/launch.ts',
     "detail: `启动超时（${Math.round(readyTimeoutMs / 1000)}s）：未解析到就绪 URL${entry.log.length > 0 ? `；日志 ${logTail(entry)}` : ''}`"
-  ),
-  debt(
-    'src/main/local-runtime/runtime-installer.ts',
-    'detail: `安装 ${DSH_PACKAGE_NAME}@${version}`'
-  ),
-  debt(
-    'src/main/local-runtime/runtime-installer.ts',
-    'const detail = `下载依赖 (${downloadedPaths.size})：${info.path}`'
   ),
   debt(
     'src/main/local-runtime/local-runtime-ready.ts',
@@ -537,22 +501,6 @@ const NON_RENDERER_COPY_DEBT_USER_VISIBLE: readonly DebtEntry[] = [
   debt(
     'src/main/local-runtime/launch.ts',
     ': `准备 dsh ${version} 运行时（首次需要安装，可能较慢）`'
-  ),
-  debt(
-    'src/main/local-runtime/local-runtime-upgrade.ts',
-    "throw new Error('未找到系统默认 dsh（PATH 上没有可用的 dsh），无法升级')"
-  ),
-  debt(
-    'src/main/local-runtime/local-runtime-upgrade.ts',
-    'throw new Error(`系统 dsh 不是 npm 全局安装（${system.command}），hub 无法代管升级`)'
-  ),
-  debt(
-    'src/main/local-runtime/runtime-installer.ts',
-    'detail: `全局安装 ${DSH_PACKAGE_NAME}@${version}（${prefix}）`'
-  ),
-  debt(
-    'src/main/local-runtime/runtime-installer.ts',
-    'throw new Error(`全局升级完成但未找到 dsh 入口：${entry}`)'
   ),
   debt(
     'src/main/transport/ssh-tunnel.ts',
@@ -670,10 +618,6 @@ const NON_RENDERER_COPY_DEBT_USER_VISIBLE: readonly DebtEntry[] = [
     'src/main/transport/ssh-tunnel.ts',
     "if (secret !== null) emit(entry.id, 'starting', { detail: '已收到口令，继续建立隧道' })"
   ),
-  debt(
-    'src/main/local-runtime/runtime-installer.ts',
-    "if (versions.length === 0) throw new Error('registry 中没有可用的 dsh 版本')"
-  ),
   debt('src/main/transport/attribution.ts', "label: '主机名解析失败'"),
   debt(
     'src/main/transport/attribution.ts',
@@ -703,11 +647,6 @@ const NON_RENDERER_COPY_DEBT_USER_VISIBLE: readonly DebtEntry[] = [
     'src/main/local-runtime/port-allocator.ts',
     'throw new Error(`端口段 ${start}-${end} 内没有可用端口`)'
   ),
-  debt(
-    'src/main/local-runtime/runtime-installer.ts',
-    'throw new Error(`读取可用版本失败：${result.stderr.trim() || `exit ${result.code}`}`)'
-  ),
-  debt('src/main/local-runtime/runtime-installer.ts', 'throw new Error(`非法版本号：${version}`)'),
 
   // —— 认证状态 message（AuthPanel 的 auth-message） ——
   debt('src/main/auth/gateway-client.ts', "'invalid-backup-code': '备份码无效',"),

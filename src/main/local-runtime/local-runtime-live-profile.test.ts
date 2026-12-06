@@ -620,10 +620,22 @@ describe('non-stopping plugin profile lease', () => {
       const latest = deferred<string>()
       const resolving = vi.fn(() => latest.promise)
       const h = harness(
-        { installer: makeFakeInstaller({ resolveLatestVersion: resolving }) },
-        { useDefaultSpace: true }
+        {
+          installer: makeFakeInstaller({
+            resolveLatestVersion: resolving,
+            listInstalled: async () => [
+              {
+                version: '0.1.5-rc.1',
+                dir: '/tmp/runtimes/dsh-0.1.5-rc.1',
+                entry: '/tmp/runtimes/dsh-0.1.5-rc.1/node_modules/@deepseek-ai/dsh/lib/bin.js',
+                installedAt: '2026-09-15T00:00:00.000Z'
+              }
+            ]
+          })
+        },
+        { useDefaultSpace: true, dshVersion: '0.1.5-rc.1' }
       )
-      const peer = localInstance({ useDefaultSpace: true })
+      const peer = localInstance({ useDefaultSpace: true, dshVersion: '0.1.5-rc.1' })
       h.records.set(peer.id, peer)
       const upgrading = h.manager.upgradeInstance(member === 'target' ? h.instance : peer)
       await vi.waitFor(() => expect(resolving).toHaveBeenCalledOnce())

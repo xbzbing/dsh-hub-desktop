@@ -2,9 +2,7 @@
  * 本机实例的 dsh 版本升级编排。
  *
  * 升级对象经 dsh-source-policy 判定，与版本检查、启动路径共用同一判据：
- * 结论为「系统默认 dsh」时升级全局 npm 安装，所有共用该 dsh 的实例与终端都会跟随，
- * 因此必须先二次确认。拒绝时直接返回，不产生任何进度事件、不改任何状态；
- * 探测与安装布局判定在确认之前完成，注定失败的升级不先打扰用户。
+ * 系统 dsh 不归 Hub 管理：拒绝安装、停止与版本回写，提示使用原安装器手动升级。
  * 其余情况（隔离空间，或公共空间实际跑 hub 副本）都升级 hub 自己的运行时。
  */
 import type { DshVersionProgressEvent, LocalInstance } from '@shared/contracts'
@@ -17,14 +15,13 @@ import { isExternalRuntime, resolveSystemDshUsage } from './dsh-source-policy'
 import { InstanceStoreError, type InstanceStore } from '../registry/instance-store'
 import type { PathProbe } from './runtime-source'
 import type { LocalRuntimeManager } from './local-runtime'
+import { pluginMessage } from './plugin-messages'
 
 export interface UpgradeOrchestratorDeps {
   installer: RuntimeInstaller
   pathProbe?: PathProbe
   /** 升级编排完成后回写 dshVersion。 */
   store: Pick<InstanceStore, 'update'>
-  /** 系统默认 dsh 的二次确认；缺省视为拒绝。 */
-  confirmSystemUpgrade?: (latest: string, current: string) => Promise<boolean>
   /** 升级进度发布。 */
   emitUpgrade(event: DshVersionProgressEvent): void
   /** 单飞守卫：同一实例的升级进行中重复触发直接忽略。 */
@@ -38,7 +35,7 @@ export interface UpgradeOrchestratorDeps {
 }
 
 export function createUpgradeOrchestrator(deps: UpgradeOrchestratorDeps) {
-  const { installer, pathProbe, store, confirmSystemUpgrade, emitUpgrade, upgradingIds, now } = deps
+  const { installer, pathProbe, store, emitUpgrade, upgradingIds, now } = deps
 
   return async function upgradeInstance(instance: LocalInstance): Promise<void> {
     const id = instance.id
@@ -48,8 +45,7 @@ export function createUpgradeOrchestrator(deps: UpgradeOrchestratorDeps) {
     const at = (): string => new Date(now()).toISOString()
     /**
      * 升级主序列：运行中先停 → 下载安装 → 回写版本 → 原样重启，末尾 done=100。
-     * 两条升级路径共用；`checking` 由各分支自行发出 —— 系统升级要等二次确认之后
-     * 才有进度，隔离升级则要在解析版本之前就给出反馈。
+     * 仅升级 Hub 自有运行时；系统 dsh 在进入此序列前拒绝。
      */
     const runUpgrade = async (
       version: string,
@@ -90,22 +86,10 @@ export function createUpgradeOrchestrator(deps: UpgradeOrchestratorDeps) {
         probePath: async () => (await pathProbe?.probe().catch(() => null)) ?? null
       })
       if (decision.usesSystemDsh) {
-        const newest = await installer.resolveLatestVersion()
-        const system = decision.pathRuntime
-        if (system === null) {
-          throw new Error('未找到系统默认 dsh（PATH 上没有可用的 dsh），无法升级')
-        }
-        const prefix = await installer.resolveGlobalPrefix(system.command)
-        if (prefix === null) {
-          throw new Error(`系统 dsh 不是 npm 全局安装（${system.command}），hub 无法代管升级`)
-        }
-        const confirmed = await confirmSystemUpgrade?.(newest, system.version)
-        if (confirmed !== true) return
-        emitUpgrade({ instanceId: id, phase: 'checking', at: at() })
-        await runUpgrade(newest, (onProgress) =>
-          installer.installGlobal(prefix, newest, onProgress)
+        throw new InstanceStoreError(
+          'invalid-state',
+          pluginMessage('detail.version.reason.globalUnmanaged')
         )
-        return
       }
       emitUpgrade({ instanceId: id, phase: 'checking', at: at() })
       const latest = await installer.resolveLatestVersion()

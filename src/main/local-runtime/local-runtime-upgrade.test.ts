@@ -213,12 +213,9 @@ describe('upgradeInstance 升级编排', () => {
           onProgress?.({ phase: 'installing', version, detail: '下载依赖 (10)：pkg' })
           return installedRuntime(version)
         }
-      ),
-      installGlobal: vi.fn(async () => {
-        throw new Error('计划为 hub 运行时，不应触发全局升级')
-      })
+      )
     })
-    const confirmSystemUpgrade = vi.fn(async () => true)
+    const confirmDownload = vi.fn(async () => true)
     const manager = createLocalRuntime({
       store,
       installer,
@@ -227,8 +224,7 @@ describe('upgradeInstance 升级编排', () => {
         throw new Error('停止态升级不应拉起进程')
       }) as never,
       probe: async () => true,
-      confirmDownload: async () => true,
-      confirmSystemUpgrade,
+      confirmDownload,
       readyTimeoutMs: 2000
     })
     const events: DshVersionProgressEvent[] = []
@@ -239,8 +235,7 @@ describe('upgradeInstance 升级编排', () => {
 
     await manager.upgradeInstance(instance)
 
-    expect(confirmSystemUpgrade).not.toHaveBeenCalled()
-    expect(installer.installGlobal).not.toHaveBeenCalled()
+    expect(confirmDownload).not.toHaveBeenCalled()
     expect(listInstalled).toHaveBeenCalled()
     expect(events.map((event) => event.phase)).toEqual([
       'checking',
@@ -258,14 +253,11 @@ describe('upgradeInstance 升级编排', () => {
       get: vi.fn(async () => null)
     }
     const installer = makeFakeInstaller({
-      installGlobal: vi.fn(async () => {
-        throw new Error('外部接管实例不应触发全局升级')
-      }),
       ensureInstalled: vi.fn(async () => {
         throw new Error('外部接管实例不应安装 hub 运行时')
       })
     })
-    const confirmSystemUpgrade = vi.fn(async () => true)
+    const confirmDownload = vi.fn(async () => true)
     const manager = createLocalRuntime({
       store,
       installer,
@@ -274,8 +266,7 @@ describe('upgradeInstance 升级编排', () => {
         throw new Error('不应拉起进程')
       }) as never,
       probe: async () => true,
-      confirmDownload: async () => true,
-      confirmSystemUpgrade,
+      confirmDownload,
       readyTimeoutMs: 2000
     })
     const events: DshVersionProgressEvent[] = []
@@ -289,71 +280,62 @@ describe('upgradeInstance 升级编排', () => {
       phase: 'error',
       error: expect.stringContaining('外部接管的 dsh 进程归用户所有')
     })
-    expect(confirmSystemUpgrade).not.toHaveBeenCalled()
-    expect(installer.installGlobal).not.toHaveBeenCalled()
+    expect(confirmDownload).not.toHaveBeenCalled()
+    expect(installer.install).not.toHaveBeenCalled()
     expect(installer.ensureInstalled).not.toHaveBeenCalled()
     expect(store.update).not.toHaveBeenCalled()
   })
 
-  it('公共空间 dsh/duush：二次确认通过后原位升级系统默认 dsh（npm 全局安装 + 回写）', async () => {
-    const store = {
-      update: vi.fn(async () => localInstance()),
-      get: vi.fn(async () => null)
+  it.each(['dush', 'duush'] as const)(
+    '公共空间 %s：系统 dsh 拒绝代管，不安装、不回写、不发确认',
+    async (launcher) => {
+      const store = {
+        update: vi.fn(async () => localInstance()),
+        get: vi.fn(async () => null)
+      }
+      const installer = makeFakeInstaller({
+        resolveLatestVersion: vi.fn(async () => '0.1.6')
+      })
+      const confirmDownload = vi.fn(async () => true)
+      const manager = createLocalRuntime({
+        store,
+        installer,
+        dataRoot: '/tmp/hub-data',
+        spawnImpl: vi.fn(() => {
+          throw new Error('停止态升级不应拉起进程')
+        }) as never,
+        confirmDownload,
+        pathProbe: {
+          probe: async () => ({ command: '/tmp/system/dsh', version: '0.1.5' }),
+          probeLauncher: async () => null
+        },
+        readyTimeoutMs: 2000
+      })
+      const events: DshVersionProgressEvent[] = []
+      manager.onUpgradeProgress((event) => events.push(event))
+
+      const instance = localInstance({ launcher, useDefaultSpace: true, dshVersion: '0.1.4' })
+      const stopSpy = vi.spyOn(manager, 'stop')
+      const startSpy = vi.spyOn(manager, 'start')
+      await manager.upgradeInstance(instance)
+
+      expect(confirmDownload).not.toHaveBeenCalled()
+      expect(installer.resolveLatestVersion).not.toHaveBeenCalled()
+      expect(installer.install).not.toHaveBeenCalled()
+      expect(installer.ensureInstalled).not.toHaveBeenCalled()
+      expect(store.update).not.toHaveBeenCalled()
+      expect(stopSpy).not.toHaveBeenCalled()
+      expect(startSpy).not.toHaveBeenCalled()
+      expect(instance.dshVersion).toBe('0.1.4')
+      expect(events.map((event) => event.phase)).toEqual(['error'])
+      expect(events.at(-1)).toMatchObject({
+        phase: 'error',
+        error: expect.stringContaining('请使用原安装器手动升级')
+      })
     }
-    const installer = makeFakeInstaller({
-      resolveLatestVersion: async () => '0.1.6',
-      resolveGlobalPrefix: async (command) => (command === '/tmp/system/dsh' ? '/usr/local' : null),
-      installGlobal: vi.fn(
-        async (
-          _prefix: string,
-          version: string,
-          onProgress?: (progress: InstallProgress) => void
-        ) => {
-          onProgress?.({ phase: 'installing', version, detail: '下载依赖 (10)：pkg' })
-        }
-      )
-    })
-    const confirmSystemUpgrade = vi.fn(async () => true)
-    const manager = createLocalRuntime({
-      store,
-      installer,
-      dataRoot: '/tmp/hub-data',
-      spawnImpl: vi.fn(() => {
-        throw new Error('停止态升级不应拉起进程')
-      }) as never,
-      confirmDownload: async () => true,
-      confirmSystemUpgrade,
-      pathProbe: {
-        probe: async () => ({ command: '/tmp/system/dsh', version: '0.1.5' }),
-        probeLauncher: async () => null
-      },
-      readyTimeoutMs: 2000
-    })
-    const events: DshVersionProgressEvent[] = []
-    manager.onUpgradeProgress((event) => events.push(event))
+  )
 
-    const instance = localInstance({ launcher: 'dush', useDefaultSpace: true, dshVersion: '0.1.4' })
-    await manager.upgradeInstance(instance)
-
-    // 二次确认带上目标版本与当前系统版本；确认后才出现进度事件。
-    expect(confirmSystemUpgrade).toHaveBeenCalledWith('0.1.6', '0.1.5')
-    expect(installer.installGlobal).toHaveBeenCalledWith(
-      '/usr/local',
-      '0.1.6',
-      expect.any(Function)
-    )
-    expect(installer.ensureInstalled).not.toHaveBeenCalled()
-    expect(store.update).toHaveBeenCalledWith(instance.id, { dshVersion: '0.1.6' })
-    expect(events.map((event) => event.phase)).toEqual([
-      'checking',
-      'downloading',
-      'installing',
-      'done'
-    ])
-    expect(events.at(-1)).toMatchObject({ phase: 'done', version: '0.1.6' })
-  })
-
-  it('公共空间 dsh/duush：升级前在运行则停 → 全局升级 → 重启', async () => {
+  it('公共空间 dsh/duush：运行中的系统 dsh 保持运行，不停止、不安装、不重启', async () => {
     const child = new EventEmitter() as unknown as FakeChild
     child.stdout = new PassThrough()
     child.stderr = new PassThrough()
@@ -366,18 +348,16 @@ describe('upgradeInstance 升级编排', () => {
       get: vi.fn(async () => null)
     }
     const installer = makeFakeInstaller({
-      resolveLatestVersion: async () => '0.1.6',
-      resolveGlobalPrefix: async () => '/usr/local',
-      installGlobal: vi.fn(async () => undefined)
+      resolveLatestVersion: async () => '0.1.6'
     })
+    const confirmDownload = vi.fn(async () => true)
     const manager = createLocalRuntime({
       store,
       installer,
       dataRoot: '/tmp/hub-data',
       spawnImpl: spawnImpl as never,
       probe: async () => true,
-      confirmDownload: async () => true,
-      confirmSystemUpgrade: async () => true,
+      confirmDownload,
       pathProbe: {
         probe: async () => ({ command: '/tmp/system/dsh', version: '0.1.5' }),
         probeLauncher: async () => ({ command: '/tmp/dush', version: '0.1.1-rc.3' })
@@ -391,48 +371,48 @@ describe('upgradeInstance 升级编排', () => {
     child.stdout.write(readyLine())
     await starting
     await waitForStatus(manager, instance.id, 'running')
+    expect(manager.statusOf(instance.id)?.runtimeSource).toBe('path')
 
     const stopSpy = vi.spyOn(manager, 'stop').mockResolvedValue(undefined)
     const startSpy = vi.spyOn(manager, 'start').mockResolvedValue(undefined)
-    installer.installGlobal.mockClear()
+    installer.ensureInstalled.mockClear()
+    store.update.mockClear()
+    confirmDownload.mockClear()
+    const events: DshVersionProgressEvent[] = []
+    manager.onUpgradeProgress((event) => events.push(event))
 
     await manager.upgradeInstance(instance)
 
-    expect(stopSpy).toHaveBeenCalledWith(instance.id)
-    expect(startSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ id: instance.id, dshVersion: '0.1.6' })
-    )
-    const stopOrder = stopSpy.mock.invocationCallOrder[0] as number
-    const installOrder = installer.installGlobal.mock.invocationCallOrder[0] as number
-    const startOrder = startSpy.mock.invocationCallOrder[0] as number
-    expect(stopOrder).toBeLessThan(installOrder)
-    expect(installOrder).toBeLessThan(startOrder)
+    expect(stopSpy).not.toHaveBeenCalled()
+    expect(startSpy).not.toHaveBeenCalled()
+    expect(installer.install).not.toHaveBeenCalled()
+    expect(installer.ensureInstalled).not.toHaveBeenCalled()
+    expect(store.update).not.toHaveBeenCalled()
+    expect(confirmDownload).not.toHaveBeenCalled()
+    expect(child.kill).not.toHaveBeenCalled()
+    expect(spawnImpl).toHaveBeenCalledTimes(1)
+    expect(manager.statusOf(instance.id)?.status).toBe('running')
+    expect(events.map((event) => event.phase)).toEqual(['error'])
+    expect(events.at(-1)?.error).toContain('请使用原安装器手动升级')
   })
 
-  it('公共空间 dsh/duush：拒绝二次确认 → 不产生进度、不安装、不回写', async () => {
+  it('公共空间 dsh/duush：未装配 PATH 探测仍拒绝升级，不安装、不回写、不发确认', async () => {
     const store = {
       update: vi.fn(async () => localInstance()),
       get: vi.fn(async () => null)
     }
     const installer = makeFakeInstaller({
-      resolveLatestVersion: async () => '0.1.6',
-      resolveGlobalPrefix: async () => '/usr/local',
-      installGlobal: vi.fn(async () => undefined)
+      resolveLatestVersion: async () => '0.1.6'
     })
-    const confirmSystemUpgrade = vi.fn(async () => false)
+    const confirmDownload = vi.fn(async () => true)
     const manager = createLocalRuntime({
       store,
       installer,
       dataRoot: '/tmp/hub-data',
       spawnImpl: vi.fn(() => {
-        throw new Error('拒绝确认后不应拉起进程')
+        throw new Error('系统升级不应拉起进程')
       }) as never,
-      confirmDownload: async () => true,
-      confirmSystemUpgrade,
-      pathProbe: {
-        probe: async () => ({ command: '/tmp/system/dsh', version: '0.1.5' }),
-        probeLauncher: async () => null
-      },
+      confirmDownload,
       readyTimeoutMs: 2000
     })
     const events: DshVersionProgressEvent[] = []
@@ -440,19 +420,21 @@ describe('upgradeInstance 升级编排', () => {
 
     await manager.upgradeInstance(localInstance({ launcher: 'duush', useDefaultSpace: true }))
 
-    expect(confirmSystemUpgrade).toHaveBeenCalledWith('0.1.6', '0.1.5')
-    expect(events).toEqual([])
-    expect(installer.installGlobal).not.toHaveBeenCalled()
+    expect(confirmDownload).not.toHaveBeenCalled()
+    expect(events.map((event) => event.phase)).toEqual(['error'])
+    expect(events.at(-1)?.error).toContain('请使用原安装器手动升级')
+    expect(installer.install).not.toHaveBeenCalled()
+    expect(installer.ensureInstalled).not.toHaveBeenCalled()
     expect(store.update).not.toHaveBeenCalled()
   })
 
-  it('公共空间 dsh/duush：探不到系统默认 dsh → error 相位且不弹二次确认', async () => {
+  it('公共空间 dsh/duush：探不到系统 dsh 仍提示原安装器手动升级，不弹确认', async () => {
     const store = {
       update: vi.fn(async () => localInstance()),
       get: vi.fn(async () => null)
     }
     const installer = makeFakeInstaller({ resolveLatestVersion: async () => '0.1.6' })
-    const confirmSystemUpgrade = vi.fn(async () => true)
+    const confirmDownload = vi.fn(async () => true)
     const manager = createLocalRuntime({
       store,
       installer,
@@ -460,8 +442,7 @@ describe('upgradeInstance 升级编排', () => {
       spawnImpl: vi.fn(() => {
         throw new Error('不应拉起进程')
       }) as never,
-      confirmDownload: async () => true,
-      confirmSystemUpgrade,
+      confirmDownload,
       pathProbe: {
         probe: async () => null,
         probeLauncher: async () => null
@@ -475,22 +456,24 @@ describe('upgradeInstance 升级编排', () => {
 
     expect(events.at(-1)).toMatchObject({
       phase: 'error',
-      error: expect.stringContaining('未找到系统默认 dsh')
+      error: expect.stringContaining('请使用原安装器手动升级')
     })
-    expect(confirmSystemUpgrade).not.toHaveBeenCalled()
-    expect(installer.installGlobal).not.toHaveBeenCalled()
+    expect(events.map((event) => event.phase)).toEqual(['error'])
+    expect(confirmDownload).not.toHaveBeenCalled()
+    expect(installer.install).not.toHaveBeenCalled()
+    expect(installer.ensureInstalled).not.toHaveBeenCalled()
+    expect(store.update).not.toHaveBeenCalled()
   })
 
-  it('公共空间 dsh/duush：系统 dsh 非 npm 全局安装 → error 相位说明无法代管升级', async () => {
+  it('公共空间 dsh/duush：Homebrew 路径系统 dsh 同样只提示手动升级', async () => {
     const store = {
       update: vi.fn(async () => localInstance()),
       get: vi.fn(async () => null)
     }
     const installer = makeFakeInstaller({
-      resolveLatestVersion: async () => '0.1.6',
-      resolveGlobalPrefix: async () => null
+      resolveLatestVersion: async () => '0.1.6'
     })
-    const confirmSystemUpgrade = vi.fn(async () => true)
+    const confirmDownload = vi.fn(async () => true)
     const manager = createLocalRuntime({
       store,
       installer,
@@ -498,8 +481,7 @@ describe('upgradeInstance 升级编排', () => {
       spawnImpl: vi.fn(() => {
         throw new Error('不应拉起进程')
       }) as never,
-      confirmDownload: async () => true,
-      confirmSystemUpgrade,
+      confirmDownload,
       pathProbe: {
         probe: async () => ({ command: '/opt/homebrew/bin/dsh', version: '0.1.5' }),
         probeLauncher: async () => null
@@ -513,10 +495,13 @@ describe('upgradeInstance 升级编排', () => {
 
     expect(events.at(-1)).toMatchObject({
       phase: 'error',
-      error: expect.stringContaining('不是 npm 全局安装')
+      error: expect.stringContaining('请使用原安装器手动升级')
     })
-    expect(confirmSystemUpgrade).not.toHaveBeenCalled()
-    expect(installer.installGlobal).not.toHaveBeenCalled()
+    expect(events.map((event) => event.phase)).toEqual(['error'])
+    expect(confirmDownload).not.toHaveBeenCalled()
+    expect(installer.install).not.toHaveBeenCalled()
+    expect(installer.ensureInstalled).not.toHaveBeenCalled()
+    expect(store.update).not.toHaveBeenCalled()
   })
 
   it('公共空间实例当前跑 hub 副本时，升级的是 hub 运行时而非系统默认 dsh', async () => {
@@ -546,20 +531,16 @@ describe('upgradeInstance 升级编排', () => {
             installedAt: ISO
           }
         }
-      ),
-      installGlobal: vi.fn(async () => {
-        throw new Error('公共空间跑 hub 副本时不应触发全局升级')
-      })
+      )
     })
-    const confirmSystemUpgrade = vi.fn(async () => true)
+    const confirmDownload = vi.fn(async () => true)
     const manager = createLocalRuntime({
       store,
       installer,
       dataRoot: '/tmp/hub-data',
       spawnImpl: spawnImpl as never,
       probe: async () => true,
-      confirmDownload: async () => true,
-      confirmSystemUpgrade,
+      confirmDownload,
       resolveNode: () => null,
       readyTimeoutMs: 2000
     })
@@ -575,11 +556,11 @@ describe('upgradeInstance 升级编排', () => {
     const startSpy = vi.spyOn(manager, 'start').mockResolvedValue(undefined)
     const events: DshVersionProgressEvent[] = []
     manager.onUpgradeProgress((event) => events.push(event))
+    confirmDownload.mockClear()
     await manager.upgradeInstance(instance)
 
-    // 升级对象是实例实际在用的 hub 副本：不弹全局升级确认，也不碰系统 dsh。
-    expect(confirmSystemUpgrade).not.toHaveBeenCalled()
-    expect(installer.installGlobal).not.toHaveBeenCalled()
+    // 升级对象是实例实际在用的 hub 副本，不碰系统 dsh。
+    expect(confirmDownload).not.toHaveBeenCalled()
     expect(installer.ensureInstalled).toHaveBeenCalledWith('0.1.6', expect.any(Function))
     expect(store.update).toHaveBeenCalledWith(instance.id, { dshVersion: '0.1.6' })
     expect(stopSpy).toHaveBeenCalledWith(instance.id)

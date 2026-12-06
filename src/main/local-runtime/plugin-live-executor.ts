@@ -15,7 +15,11 @@ import {
   type LivePluginClient,
   type LivePluginMethod
 } from './plugin-live-client'
-import { beginLivePluginMutation, ManagedPluginCommandError } from './plugin-managed-command'
+import {
+  assertPluginPnpmProfile,
+  beginLivePluginMutation,
+  ManagedPluginCommandError
+} from './plugin-managed-command'
 
 const changeSchema = z.object({
   changed: z.boolean(),
@@ -90,6 +94,8 @@ function decode<T>(schema: z.ZodType<T>, value: unknown): T {
 
 export interface LivePluginUpdateRequest {
   lease: Extract<PluginProfileLease, { mode: 'live' }>
+  /** 主进程解析并与运行态版本复核的 DSH 入口，仅用于包布局预检。 */
+  entry?: string
   name: string
   version: string
   registry: PluginRegistryOption
@@ -103,6 +109,7 @@ export interface LivePluginUpdateRequest {
 
 export type LivePluginAuxiliaryRequest = {
   lease: Extract<PluginProfileLease, { mode: 'live' }>
+  entry?: string
 } & (
   | {
       kind: 'source-install'
@@ -117,7 +124,21 @@ export type LivePluginAuxiliaryRequest = {
 interface LiveExecutorOptions {
   createClient?: typeof createLivePluginClient
   beginMutation?: typeof beginLivePluginMutation
+  assertPnpmProfile?: (profileDir: string, entry: string) => Promise<void>
 }
+
+async function assertPackageProfile(
+  options: LiveExecutorOptions,
+  request: { lease: PluginProfileLease; entry?: string }
+): Promise<void> {
+  if (!options.assertPnpmProfile) return
+  if (!request.entry)
+    throw new InstanceStoreError('invalid-state', pluginMessage('main.plugin.runtime.unknown'))
+  await assertPluginPnpmProfile(options.assertPnpmProfile, request.lease.profileDir, request.entry)
+}
+
+const isPackageMutation = (method: LivePluginMethod): boolean =>
+  method === 'installBundle' || method === 'updateBundle' || method === 'removeBundle'
 
 function rejectLiveFailure(
   mutation: ReturnType<typeof beginLivePluginMutation> | null,
@@ -149,6 +170,10 @@ export function createLivePluginAuxiliaryExecutor(options: LiveExecutorOptions =
     control: PluginOperationControl
   ): Promise<PluginMutationResult> => {
     const { lease } = request
+    if (options.assertPnpmProfile) {
+      await lease.assertCurrent()
+      await assertPackageProfile(options, request)
+    }
     const client = (options.createClient ?? createLivePluginClient)(lease, {
       assertCurrent: lease.assertCurrent,
       preparationSignal: control.signal
@@ -157,6 +182,7 @@ export function createLivePluginAuxiliaryExecutor(options: LiveExecutorOptions =
     const inventory = async () => decode(inventorySchema, await client.call('listBundles', {}))
     const invoke = async (method: LivePluginMethod, args: Record<string, unknown>) => {
       await lease.assertCurrent()
+      if (isPackageMutation(method)) await assertPackageProfile(options, request)
       const result = decode(changeSchema, await client.call(method, args))
       if (result.application === 'failed' || result.application === 'cancelled') {
         throw new InstanceStoreError(
@@ -184,6 +210,7 @@ export function createLivePluginAuxiliaryExecutor(options: LiveExecutorOptions =
         )
       }
       await lease.assertCurrent()
+      await assertPackageProfile(options, request)
       await control.closeCancellation()
       mutation = (options.beginMutation ?? beginLivePluginMutation)(lease.profileDir)
       let result: Change
@@ -300,6 +327,10 @@ export function createLivePluginExecutor(options: LiveExecutorOptions = {}) {
   ): Promise<PluginMutationResult> => {
     const { lease, name, version, previous } = request
     const spec = `${name}@${version}`
+    if (options.assertPnpmProfile) {
+      await lease.assertCurrent()
+      await assertPackageProfile(options, request)
+    }
     const client: LivePluginClient = (options.createClient ?? createLivePluginClient)(lease, {
       assertCurrent: lease.assertCurrent,
       preparationSignal: control.signal
@@ -319,6 +350,7 @@ export function createLivePluginExecutor(options: LiveExecutorOptions = {}) {
       args: Record<string, unknown>
     ): Promise<Change> => {
       await lease.assertCurrent()
+      if (isPackageMutation(method)) await assertPackageProfile(options, request)
       return decode(changeSchema, await client.call(method, args))
     }
     const failure = (result: Change, restore?: Change): never => {
@@ -363,6 +395,7 @@ export function createLivePluginExecutor(options: LiveExecutorOptions = {}) {
       control.checkCancelled()
       await request.validateConfirmation?.()
       await lease.assertCurrent()
+      await assertPackageProfile(options, request)
       await control.closeCancellation()
       mutation = (options.beginMutation ?? beginLivePluginMutation)(lease.profileDir)
       if (request.incompatible) {
@@ -386,6 +419,7 @@ export function createLivePluginExecutor(options: LiveExecutorOptions = {}) {
       if (previous && previous.version !== version) {
         selectionComplete = current?.enabled === request.enable
         await lease.assertCurrent()
+        await assertPackageProfile(options, request)
         const update = decode(
           updateSchema,
           await client.call('updateBundle', {

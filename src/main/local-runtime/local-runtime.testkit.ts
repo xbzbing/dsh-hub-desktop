@@ -70,7 +70,6 @@ export function makeFakeChild(
 export function makeFakeInstaller(overrides: Partial<RuntimeInstaller> = {}): RuntimeInstaller & {
   install: ReturnType<typeof vi.fn>
   ensureInstalled: ReturnType<typeof vi.fn>
-  installGlobal: ReturnType<typeof vi.fn>
 } {
   const installed = (): {
     version: string
@@ -93,15 +92,12 @@ export function makeFakeInstaller(overrides: Partial<RuntimeInstaller> = {}): Ru
     ensureInstalled: vi.fn(async () => installed()),
     resolveEntry: (version) => `/tmp/runtimes/dsh-${version}/lib/bin.js`,
     hasIncompleteInstall: async () => false,
-    resolveGlobalPrefix: async () => null,
-    installGlobal: vi.fn(async () => undefined),
     dispose: () => undefined,
     ...overrides
   }
   return base as RuntimeInstaller & {
     install: ReturnType<typeof vi.fn>
     ensureInstalled: ReturnType<typeof vi.fn>
-    installGlobal: ReturnType<typeof vi.fn>
   }
 }
 

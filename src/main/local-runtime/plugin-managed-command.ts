@@ -28,6 +28,32 @@ export interface PluginManagedCommandOptions extends PluginCommandOptions {
   ignoreScripts?: boolean
 }
 
+/** 只读查询与加载选择不修改包布局；禁脚本 store add 仅预热缓存。 */
+export function pluginCommandMutatesPackages(args: string[], ignoreScripts = false): boolean {
+  if (
+    [
+      'list',
+      'ls',
+      'view',
+      'info',
+      'help',
+      '--help',
+      '--version',
+      'enable',
+      'disable',
+      'allow-version'
+    ].includes(args[0] ?? '')
+  )
+    return false
+  if (args[0] === 'config' && ['get', 'list'].includes(args[1] ?? '')) return false
+  const scriptsDisabled =
+    (ignoreScripts ||
+      args.includes('--ignore-scripts') ||
+      args.includes('--config.ignore-scripts=true')) &&
+    !args.some((arg) => /^(?:--ignore-scripts|--config\.ignore-scripts)=false$/.test(arg))
+  return !(args[0] === 'store' && args[1] === 'add' && scriptsDisabled)
+}
+
 export interface PluginManagedCommandRunner {
   runManagedPlugin(
     instance: LocalInstance,
@@ -52,6 +78,27 @@ export class ManagedPluginCommandError extends InstanceStoreError {
     message: string
   ) {
     super('invalid-state', message)
+  }
+}
+
+/** 布局预检拒绝不是包执行失败，不能进入移除或恢复写路径。 */
+export class PnpmProfileAdmissionError extends InstanceStoreError {
+  constructor(cause: unknown) {
+    super('invalid-state', cause instanceof Error ? cause.message : String(cause))
+    this.cause = cause
+  }
+}
+
+export async function assertPluginPnpmProfile(
+  check: PluginCommandDeps['assertPnpmProfile'],
+  profileDir: string,
+  entry: string
+): Promise<void> {
+  try {
+    await check?.(profileDir, entry)
+  } catch (error) {
+    if (error instanceof PnpmProfileAdmissionError) throw error
+    throw new PnpmProfileAdmissionError(error)
   }
 }
 
@@ -524,6 +571,12 @@ export function createManagedPluginCommandRunner(
         'managed-protocol',
         pluginMessage('main.plugin.managed.previousUnknown')
       )
+    if (!probe && pluginCommandMutatesPackages(args, options.ignoreScripts))
+      await assertPluginPnpmProfile(
+        deps.assertPnpmProfile,
+        join(home, 'profiles', profile),
+        resolved.entry
+      )
     if (!probe && deps.prepareProfile) await deps.prepareProfile({ home, profile })
     if (options.signal?.aborted)
       throw new ManagedPluginCommandError(
@@ -564,6 +617,9 @@ export function createManagedPluginCommandRunner(
           ]
         : [])
     ]
+    // 只读预检不能替代官方 operations 的写锁；失败必须在 marker 与子进程之前透出。
+    if (!probe && pluginCommandMutatesPackages(args, options.ignoreScripts))
+      await assertPluginPnpmProfile(deps.assertPnpmProfile, request.dir, resolved.entry)
     let result: CommandResult
     try {
       result = await run(

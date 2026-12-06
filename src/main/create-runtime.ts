@@ -1,6 +1,6 @@
 import { app, BrowserWindow } from 'electron'
-import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { lstatSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
+import { delimiter, dirname, join } from 'node:path'
 import { homedir } from 'node:os'
 import { DSH_VERSION_PROGRESS_EVENT, INSTANCE_STATUS_EVENT } from '@shared/contracts'
 import type {
@@ -21,9 +21,16 @@ import { createLocalRuntime } from './local-runtime/local-runtime'
 import { createExternalDshScanner } from './local-runtime/external-dsh'
 import type { LocalRuntimeManager } from './local-runtime/local-runtime'
 import { createRuntimeInstaller } from './local-runtime/runtime-installer'
-import type { BundledNpm, RuntimeInstaller } from './local-runtime/runtime-installer'
+import type {
+  BundledPnpm,
+  RuntimeInstaller,
+  RuntimeInstallerOptions
+} from './local-runtime/runtime-installer'
+import { isNativePnpmExecutable, runCommand, spawnPnpm } from './local-runtime/pnpm-invocation'
+import { resolveE2ERuntimeRegistry } from './local-runtime/runtime-e2e-registry'
+import { assertNativePnpmProfile } from './local-runtime/pnpm-profile-compatibility'
 import { createPluginManager } from './local-runtime/plugin-manager'
-import { configurePluginMessages } from './local-runtime/plugin-messages'
+import { configurePluginMessages, pluginMessage } from './local-runtime/plugin-messages'
 import { acquirePluginMutationProfile } from './local-runtime/plugin-profile-admission'
 import { createPluginSecurityChecker } from './local-runtime/plugin-security'
 import { createPluginArtifactPreparer } from './local-runtime/plugin-artifacts'
@@ -33,7 +40,8 @@ import type { PackageInfoFetchers, ReleaseNotesInput } from './local-runtime/plu
 import type { PluginDownloads, PluginReleaseNotes, PluginSecurityReport } from '@shared/contracts'
 import { createPathProbe } from './local-runtime/runtime-source'
 import type { PathProbe } from './local-runtime/runtime-source'
-import { materializePnpmLauncher } from './shell/bundled-pnpm'
+import { materializeNodeCarrier } from './shell/node-carrier'
+import { nodeModeExecutable } from './node-mode'
 import type { InstanceStore } from './registry/instance-store'
 import { isEmptyPatch, runtimeWritebackPatch } from './registry/runtime-writeback'
 import { createPromptBroker } from './ssh/prompt-broker'
@@ -80,35 +88,15 @@ export interface RuntimeController {
   startAutoStart: () => void
 }
 
-/**
- * 定位随包分发的 npm-cli.js（electron-builder 经 extraResources 放在
- * `process.resourcesPath/npm/bin/npm-cli.js`）。开发期 npm 由系统提供，返回 undefined
- * 让安装器走系统探测；文件缺失时同样返回 undefined，退回系统 npm 兜底。
- */
-function resolveBundledNpm(): BundledNpm | undefined {
-  if (!app.isPackaged) return undefined
-  const npmCliJs = join(process.resourcesPath, 'npm', 'bin', 'npm-cli.js')
-  if (!existsSync(npmCliJs)) return undefined
-  return { npmCliJs }
-}
-
-/**
- * 物化随包分发的 pnpm 启动器并返回其目录，供运行时与插件管理器前置到 dsh 子进程 PATH。
- * 打包版 pnpm 在 `process.resourcesPath/pnpm-runtime/pnpm`；开发/E2E 在仓库
- * `build/pnpm-runtime/pnpm`（由 `pnpm bundle:pnpm` 生成）。缺失时返回 undefined，
- * dsh 退回系统 PATH 上的 pnpm（与捆绑前行为一致）。
- */
-function resolveBundledPnpmBinDir(dataRoot: string): string | undefined {
-  const pnpmCliJs = app.isPackaged
-    ? join(process.resourcesPath, 'pnpm-runtime', 'pnpm', 'bin', 'pnpm.cjs')
-    : join(app.getAppPath(), 'build', 'pnpm-runtime', 'pnpm', 'bin', 'pnpm.cjs')
-  if (!existsSync(pnpmCliJs)) return undefined
-  try {
-    return materializePnpmLauncher({ binDir: join(dataRoot, 'pnpm-bin'), pnpmCliJs })
-  } catch {
-    // 物化失败（只读目录等）不致命：退回系统 pnpm。
-    return undefined
-  }
+/** 打包版必须具备完整安装器；开发环境缺少暂存包时才允许探测系统 pnpm。 */
+function resolveBundledPnpm(): BundledPnpm | undefined {
+  const executable = process.platform === 'win32' ? 'pnpm.exe' : 'pnpm'
+  const pnpmExecutable = app.isPackaged
+    ? join(process.resourcesPath, 'pnpm-runtime', 'pnpm', executable)
+    : join(app.getAppPath(), 'build', 'pnpm-runtime', 'pnpm', executable)
+  if (isNativePnpmExecutable(pnpmExecutable)) return { pnpmExecutable }
+  if (app.isPackaged) throw new Error(pluginMessage('main.runtime.pnpmMissing'))
+  return undefined
 }
 
 /**
@@ -118,6 +106,54 @@ export function createRuntimeController(deps: RuntimeControllerDeps): RuntimeCon
   configurePluginMessages(() => resolveLanguage(deps.readSettings().language, systemLocale()))
   /** 运行时确认的应答代理；装配完成前收到确认一律按「取消」处理 */
   let promptBroker: PromptBroker | null = null
+  const bundledPnpm = resolveBundledPnpm()
+  mkdirSync(deps.dataRoot, { recursive: true })
+  const canonicalDataRoot = realpathSync(deps.dataRoot)
+  const nodeFallbackBinDir = dirname(
+    materializeNodeCarrier({
+      binDir: join(canonicalDataRoot, 'node-bin'),
+      nodeCommand: nodeModeExecutable()
+    })
+  )
+  if (bundledPnpm !== undefined) {
+    bundledPnpm.env = {
+      PATH: [process.env.PATH ?? '', dirname(nodeModeExecutable()), nodeFallbackBinDir]
+        .filter(Boolean)
+        .join(delimiter)
+    }
+  }
+  const pnpmBinDir = bundledPnpm === undefined ? undefined : dirname(bundledPnpm.pnpmExecutable)
+  const e2eRuntimeRegistry = resolveE2ERuntimeRegistry({
+    dataRoot: canonicalDataRoot,
+    dataDir: process.env.DSH_HUB_DATA_DIR,
+    projectRoot: app.getAppPath(),
+    packaged: app.isPackaged,
+    enabled: process.env.DSH_HUB_E2E_RUNTIME_REGISTRY === '1'
+  })
+  // 仅已校验的隔离 E2E 执行环境屏蔽系统 Node 候选；安装器与脚本执行仍是真实进程。
+  const e2eExecutionPath = [
+    pnpmBinDir,
+    dirname(nodeModeExecutable()),
+    nodeFallbackBinDir,
+    process.env.PATH
+  ]
+    .filter(Boolean)
+    .join(delimiter)
+  const runtimeCommands: Pick<RuntimeInstallerOptions, 'run' | 'runPnpm'> =
+    e2eRuntimeRegistry === undefined
+      ? {}
+      : {
+          run: (command, args, options) =>
+            runCommand(command, args, {
+              ...options,
+              env: { ...options?.env, PATH: e2eExecutionPath }
+            }),
+          runPnpm: (invocation, args, options) =>
+            spawnPnpm(invocation, args, {
+              ...options,
+              env: { ...options.env, PATH: e2eExecutionPath }
+            })
+        }
 
   // npm registry 可经环境变量覆盖：默认跟随系统 npm 配置；
   // 内网/海外网络慢时可指到镜像，如 DSH_HUB_NPM_REGISTRY=https://registry.npmmirror.com。
@@ -130,14 +166,15 @@ export function createRuntimeController(deps: RuntimeControllerDeps): RuntimeCon
   }
   /** 生效镜像地址：设置优先，其次环境变量；空串 = 跟随系统 npm 配置。 */
   const effectiveRegistry = (): string => deps.readSettings().npmRegistry || envNpmRegistry || ''
+  const runtimeRegistry = (): string => e2eRuntimeRegistry ?? effectiveRegistry()
   const installer = createRuntimeInstaller({
-    runtimesDir: join(deps.dataRoot, 'runtimes'),
-    cacheDir: join(deps.dataRoot, 'npm-cache'),
-    getRegistry: () => effectiveRegistry() || undefined,
-    // 随包分发 npm-cli.js（electron-builder extraResources），经应用自带 Node
-    // （ELECTRON_RUN_AS_NODE）运行：打包产物不再依赖目标机装有 Node/npm，Windows
-    // 「PATH 与常见安装位置均未找到 npm」自此不再阻断本机实例的运行时安装。
-    bundledNpm: resolveBundledNpm()
+    runtimesDir: join(canonicalDataRoot, 'runtimes'),
+    cacheDir: join(canonicalDataRoot, 'pnpm-cache'),
+    getRegistry: () => runtimeRegistry() || undefined,
+    ...runtimeCommands,
+    bundledPnpm,
+    confirmBuildScripts: (version, packages) =>
+      confirmViaRenderer({ kind: 'dsh-dependency-builds', version, packages: [...packages] })
   })
   // 运行时确认走 hub 风格的渲染层对话框（prompt broker 推送 + 渲染层挂载时快照补拉）。
   // 无窗口可应答、broker 未装配或用户拒绝/超时，一律按「取消」处理——绝不静默下载、
@@ -150,8 +187,6 @@ export function createRuntimeController(deps: RuntimeControllerDeps): RuntimeCon
     return promptBroker.requestConfirm(payload)
   }
   const pathProbe = createPathProbe()
-  // 随包分发的 pnpm 启动器目录：令 dsh 的插件管理用自带 pnpm，不依赖系统 pnpm。
-  const pnpmBinDir = resolveBundledPnpmBinDir(deps.dataRoot)
   // E2E 注入点：更新内容取数默认真连 GitHub，无头测试不该依赖外网。
   // `DSH_HUB_E2E_RELEASE_NOTES` 指向一个文件，路径读入的 Markdown 作为固定正文。
   const e2eReleaseNotesPath = process.env['DSH_HUB_E2E_RELEASE_NOTES']
@@ -200,6 +235,30 @@ export function createRuntimeController(deps: RuntimeControllerDeps): RuntimeCon
     dataRoot: deps.dataRoot,
     pathProbe,
     pnpmBinDir,
+    nodeFallbackBinDir,
+    assertPnpmProfile: async (profileDir, entry) => {
+      let hostModulesDir: string | undefined
+      try {
+        const packageDir = dirname(dirname(realpathSync(entry)))
+        const manifestPath = join(packageDir, 'package.json')
+        const info = lstatSync(manifestPath)
+        if (info.isFile() && !info.isSymbolicLink() && info.size <= 1024 * 1024) {
+          const manifest: unknown = JSON.parse(readFileSync(manifestPath, 'utf8'))
+          if (
+            manifest !== null &&
+            typeof manifest === 'object' &&
+            !Array.isArray(manifest) &&
+            (manifest as Record<string, unknown>).name === '@deepseek-ai/dsh'
+          ) {
+            const modules = join(packageDir, 'node_modules')
+            if (lstatSync(modules).isDirectory()) hostModulesDir = realpathSync(modules)
+          }
+        }
+      } catch {
+        // 没有可验证的 Host 提供目录时，既有链接按未知布局拒绝，空目录仍可首装。
+      }
+      await assertNativePnpmProfile(profileDir, { hostModulesDir })
+    },
     securityChecker,
     ...(artifactFetcher ? { registryMetadataFetcher: artifactFetcher } : {}),
     ...(artifactFetcher
@@ -235,14 +294,11 @@ export function createRuntimeController(deps: RuntimeControllerDeps): RuntimeCon
     store: deps.store,
     pathProbe,
     pnpmBinDir,
+    nodeFallbackBinDir,
     // 登录 shell 完整环境继承开关：运行中改设置即时生效（下次启动实例时读取）。
     inheritShellEnv: () => deps.readSettings().inheritShellEnv,
     confirmDownload: (version) =>
-      confirmViaRenderer({ kind: 'dsh-download', version, registry: effectiveRegistry() }),
-    // 公共空间实例的升级改写的是系统默认 dsh（对所有使用者全局生效），必须二次确认；
-    // 拒绝时本次升级不产生任何进度、不改任何状态。
-    confirmSystemUpgrade: (latest, current) =>
-      confirmViaRenderer({ kind: 'system-dsh-upgrade', latest, current }),
+      confirmViaRenderer({ kind: 'dsh-download', version, registry: runtimeRegistry() }),
     // dsh 运行时版本变更后的首次启动：核对已启用插件的 peer，自动禁用与新版不兼容的插件。
     beforeSpawn: async (instance, version) => {
       const result = await pluginManager.reconcileRuntime(instance, version)

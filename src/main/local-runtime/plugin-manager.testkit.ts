@@ -161,8 +161,6 @@ export function fakeInstaller(): PluginManagerOptions['installer'] {
     resolveEntry: () => '/runtimes/dsh-0.1.7-rc.2/bin.js',
     hasIncompleteInstall: async () => false,
     resolveLatestVersion: async () => '0.1.7-rc.2',
-    resolveGlobalPrefix: async () => null,
-    installGlobal: async () => undefined,
     dispose: () => undefined
   }
 }

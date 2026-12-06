@@ -127,7 +127,7 @@ export const DSH_VERSION_IPC = {
   upgrade: 'dsh-version:upgrade',
   /** 拉取版本目录（新建实例的版本下拉数据源）。 */
   list: 'dsh-version:list',
-  /** 运行时二次确认请求（主→渲染）：dsh 下载、系统默认 dsh 全局升级。 */
+  /** 运行时确认请求（主→渲染）：下载与具体依赖脚本批准。 */
   confirmRequest: 'dsh-version:confirmRequest',
   /** 回复运行时确认（渲染→主）；accepted=false 即取消本次动作。 */
   confirmReply: 'dsh-version:confirmReply',
@@ -138,12 +138,19 @@ export const DSH_VERSION_IPC = {
 /**
  * 运行时二次确认请求（主→渲染）：需要用户拍板的破坏性/耗流量动作。
  * - `dsh-download`：hub 与 PATH 都没有可用 dsh，需下载后才能启动；`registry` 为
- *   生效镜像地址（空串 = 跟随系统 npm 配置），对话框必须展示下载来源；
- * - `system-dsh-upgrade`：公共空间实例升级系统默认 dsh，全局生效。
+ *   生效镜像地址（空串 = 跟随安装器配置），对话框必须展示下载来源；
+ * - `dsh-dependency-builds`：只批准主进程列出的依赖脚本；客户端仅回答同意或拒绝；
+ * - `system-dsh-upgrade`：保留旧请求的展示兼容，不再由 Hub 生成。
  */
 export type RuntimeConfirmPromptPayload =
   | { requestId: string; kind: 'dsh-download'; version: string; registry: string }
   | { requestId: string; kind: 'system-dsh-upgrade'; latest: string; current: string }
+  | {
+      requestId: string
+      kind: 'dsh-dependency-builds'
+      version: string
+      packages: readonly string[]
+    }
 
 /** 逐分支去掉 requestId（Omit 会把联合压成公共字段，不能直接用在联合上）。 */
 type StripRequestId<T> = T extends { requestId: string } ? Omit<T, 'requestId'> : never
@@ -170,7 +177,7 @@ export interface DshVersionCheck {
   canUpgrade: boolean
   /**
    * 不可升级的原因代码：`runtime-external` = 外部接管的进程归用户所有；
-   * `global-unmanaged` = 公共空间实例的系统默认 dsh 缺失或非 npm 全局安装，hub 无法代管。
+   * `global-unmanaged` = 系统来源的 dsh 由原安装器管理，hub 不代管升级。
    */
   reason?: 'not-local' | 'runtime-external' | 'global-unmanaged'
 }

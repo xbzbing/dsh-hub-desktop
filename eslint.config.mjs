@@ -13,8 +13,10 @@ export default tseslint.config(
       'coverage',
       'hub-data',
       'docs/local/**',
-      'build/npm-runtime',
-      'build/pnpm-runtime'
+      'build/pnpm-runtime',
+      'build/pnpm-cache',
+      'build/.pnpm-runtime-*',
+      'build/.pnpm-legacy-10-*'
     ]
   },
   js.configs.recommended,
@@ -34,6 +36,7 @@ export default tseslint.config(
         clearInterval: 'readonly',
         setImmediate: 'readonly',
         Buffer: 'readonly',
+        AbortController: 'readonly',
         AbortSignal: 'readonly',
         __dirname: 'readonly',
         fetch: 'readonly',

@@ -112,7 +112,7 @@ describe('registerIpc：版本检查与升级编排', () => {
     expect(result.value).toMatchObject({ current: null, hasUpdate: true, canUpgrade: true })
   })
 
-  it('check：本地实例（含 dush/duush、path 来源）可升级；仅外部接管与非本地不可升级并给出原因', async () => {
+  it('check：隔离空间 path 来源可接管升级；公共空间系统 dsh 与外部接管不可升级', async () => {
     for (const launcher of ['dush', 'duush'] as const) {
       // 隔离空间：hub 代管自己的运行时（含 path 来源在升级时接管）
       const isolated = (await invoke('instances:create', {
@@ -132,7 +132,7 @@ describe('registerIpc：版本检查与升级编排', () => {
       expect(isolatedResult.value).toMatchObject({ canUpgrade: true })
       expect(isolatedResult.value.reason).toBeUndefined()
 
-      // 公共空间：升级对象是系统默认 dsh（默认装配不带 pathProbe 时跳过来源检测）
+      // 公共空间系统 dsh 不归 Hub 管理，未装配 pathProbe 也不能开放升级。
       const shared = (await invoke('instances:create', {
         ...VALID_LOCAL,
         launcher,
@@ -148,8 +148,10 @@ describe('registerIpc：版本检查与升级编排', () => {
       const sharedResult = (await invoke('dsh-version:check', shared.value.id)) as {
         value: { canUpgrade: boolean; reason?: string }
       }
-      expect(sharedResult.value).toMatchObject({ canUpgrade: true })
-      expect(sharedResult.value.reason).toBeUndefined()
+      expect(sharedResult.value).toMatchObject({
+        canUpgrade: false,
+        reason: 'global-unmanaged'
+      })
     }
 
     // 推广：默认 dsh 启动器的 path 来源同样可升级（升级时接管进 hub 隔离目录）
@@ -182,7 +184,7 @@ describe('registerIpc：版本检查与升级编排', () => {
     expect(externalResult.value).toMatchObject({ canUpgrade: false, reason: 'runtime-external' })
   })
 
-  it('check：公共空间实例的 current 取 PATH 实测版本；来源无法代管时主动给出原因', async () => {
+  it('check：公共空间系统 dsh 的 current 取 PATH 实测版本；只检测最新版本并提示手动升级', async () => {
     const probe = vi.fn(async (): Promise<{ command: string; version: string } | null> => ({
       command: '/Users/x/.local/bin/dsh',
       version: '0.1.6'
@@ -215,16 +217,22 @@ describe('registerIpc：版本检查与升级编排', () => {
       current: '0.1.6',
       latest: '0.1.5',
       hasUpdate: false,
-      canUpgrade: true
+      canUpgrade: false,
+      reason: 'global-unmanaged'
     })
-    expect(installerFake.resolveGlobalPrefix).toHaveBeenCalledWith('/Users/x/.local/bin/dsh')
+    expect(installerFake.resolveLatestVersion).toHaveBeenCalledTimes(1)
 
-    // 来源检测：系统 dsh 非 npm 全局安装 → 检查时就给出不可代管原因，不等用户点升级才失败
-    installerFake.resolveGlobalPrefix.mockResolvedValueOnce(null)
+    // 有更新也只提示手动升级，不开放安装入口。
+    probe.mockResolvedValueOnce({ command: '/opt/homebrew/bin/dsh', version: '0.1.4' })
     const unmanaged = (await invoke('dsh-version:check', created.value.id)) as {
-      value: { canUpgrade: boolean; reason?: string }
+      value: { latest: string; hasUpdate: boolean; canUpgrade: boolean; reason?: string }
     }
-    expect(unmanaged.value).toMatchObject({ canUpgrade: false, reason: 'global-unmanaged' })
+    expect(unmanaged.value).toMatchObject({
+      latest: '0.1.5',
+      hasUpdate: true,
+      canUpgrade: false,
+      reason: 'global-unmanaged'
+    })
 
     // 探不到系统 dsh：current 按未知，同样主动提示不可代管
     probe.mockResolvedValueOnce(null)
@@ -237,6 +245,12 @@ describe('registerIpc：版本检查与升级编排', () => {
       canUpgrade: false,
       reason: 'global-unmanaged'
     })
+    expect(installerFake.resolveLatestVersion).toHaveBeenCalledTimes(3)
+    expect(installerFake.install).not.toHaveBeenCalled()
+    expect(installerFake.ensureInstalled).not.toHaveBeenCalled()
+    expect(runtimeFake.upgradeInstance).not.toHaveBeenCalled()
+    expect(runtimeFake.stop).not.toHaveBeenCalled()
+    expect(await invoke('dsh-version:confirmList')).toEqual({ ok: true, value: [] })
   })
 
   it('check：公共空间默认启动器未启动时按启动计划判定，hub 已装固定版本不按 PATH 改写 current', async () => {
@@ -267,11 +281,69 @@ describe('registerIpc：版本检查与升级编排', () => {
     }
 
     // 计划 = 固定版本已在 hub → 下次启动跑 hub 副本：current 取注册表版本，
-    // 不被 PATH 实测版本改写，也不做系统 dsh 的安装来源检测。
+    // 不被 PATH 实测版本改写，仍可升级 Hub 副本。
     expect(result.value).toMatchObject({ current: '0.1.4', canUpgrade: true })
     expect(result.value.reason).toBeUndefined()
     expect(listInstalled).toHaveBeenCalled()
-    expect(installerFake.resolveGlobalPrefix).not.toHaveBeenCalled()
+    expect(installerFake.resolveLatestVersion).toHaveBeenCalledTimes(1)
+  })
+
+  it('check/upgrade：公共空间默认启动器未启动且计划复用 PATH 时，只检查更新，不代管系统安装', async () => {
+    const store = createInstanceStore({ dir })
+    const update = vi.spyOn(store, 'update')
+    const probe = vi.fn(async () => ({ command: '/usr/local/bin/dsh', version: '0.1.4' }))
+    registerIpc(store, {
+      ...ipcDeps,
+      pathProbe: { probe, probeLauncher: async () => null }
+    })
+    const created = (await invoke('instances:create', {
+      ...VALID_LOCAL,
+      useDefaultSpace: true,
+      dshVersion: '0.1.4'
+    })) as { ok: boolean; value: { id: string } }
+    if (!created.ok) throw new Error('创建失败')
+    currentStatus = null
+    update.mockClear()
+
+    const check = (await invoke('dsh-version:check', created.value.id)) as {
+      ok: boolean
+      value: {
+        current: string | null
+        latest: string
+        hasUpdate: boolean
+        canUpgrade: boolean
+        reason?: string
+      }
+    }
+    expect(check).toMatchObject({
+      ok: true,
+      value: {
+        current: '0.1.4',
+        latest: '0.1.5',
+        hasUpdate: true,
+        canUpgrade: false,
+        reason: 'global-unmanaged'
+      }
+    })
+    expect(await invoke('dsh-version:upgrade', created.value.id)).toMatchObject({
+      ok: false,
+      code: 'invalid-state',
+      message: expect.stringContaining('请使用原安装器手动升级')
+    })
+    expect(probe).toHaveBeenCalledTimes(2)
+    expect(installerFake.listInstalled).toHaveBeenCalledTimes(2)
+    expect(installerFake.resolveLatestVersion).toHaveBeenCalledTimes(1)
+    expect(installerFake.install).not.toHaveBeenCalled()
+    expect(installerFake.ensureInstalled).not.toHaveBeenCalled()
+    expect(runtimeFake.upgradeInstance).not.toHaveBeenCalled()
+    expect(runtimeFake.stop).not.toHaveBeenCalled()
+    expect(runtimeFake.start).not.toHaveBeenCalled()
+    expect(update).not.toHaveBeenCalled()
+    expect(await store.get(created.value.id)).toMatchObject({
+      transport: 'local',
+      dshVersion: '0.1.4'
+    })
+    expect(await invoke('dsh-version:confirmList')).toEqual({ ok: true, value: [] })
   })
 
   it('probeLocalDsh：按 LAUNCHERS 逐个探测，命中项含 duush、未命中项不出现', async () => {
@@ -386,7 +458,7 @@ describe('registerIpc：版本检查与升级编排', () => {
     )
   })
 
-  it('upgrade：本地实例（默认/dush/duush 启动器 × 公共/隔离空间、path 来源）都转交升级编排', async () => {
+  it('upgrade：隔离空间 path 来源转交 Hub 升级；公共空间系统 dsh 拒绝且不发确认', async () => {
     for (const launcher of [null, 'dush', 'duush'] as const) {
       for (const useDefaultSpace of [false, true]) {
         const created = (await invoke('instances:create', {
@@ -404,16 +476,33 @@ describe('registerIpc：版本检查与升级编排', () => {
 
         const result = (await invoke('dsh-version:upgrade', created.value.id)) as {
           ok: boolean
-          value: null
+          value?: null
+          code?: string
+          message?: string
         }
 
-        expect(result).toEqual({ ok: true, value: null })
-        expect(runtimeFake.upgradeInstance).toHaveBeenCalledWith(
-          expect.objectContaining({ id: created.value.id, launcher, useDefaultSpace })
-        )
+        if (useDefaultSpace) {
+          expect(result).toMatchObject({
+            ok: false,
+            code: 'invalid-state',
+            message: expect.stringContaining('请使用原安装器手动升级')
+          })
+          expect(runtimeFake.upgradeInstance).not.toHaveBeenCalledWith(
+            expect.objectContaining({ id: created.value.id })
+          )
+        } else {
+          expect(result).toEqual({ ok: true, value: null })
+          expect(runtimeFake.upgradeInstance).toHaveBeenCalledWith(
+            expect.objectContaining({ id: created.value.id, launcher, useDefaultSpace })
+          )
+        }
       }
     }
-    expect(runtimeFake.upgradeInstance).toHaveBeenCalledTimes(6)
+    expect(runtimeFake.upgradeInstance).toHaveBeenCalledTimes(3)
+    expect(runtimeFake.stop).not.toHaveBeenCalled()
+    expect(installerFake.install).not.toHaveBeenCalled()
+    expect(installerFake.ensureInstalled).not.toHaveBeenCalled()
+    expect(await invoke('dsh-version:confirmList')).toEqual({ ok: true, value: [] })
   })
 
   it('dsh-version:confirmList/confirmReply：待答快照补拉与回答经 broker，入参走 zod 边界', async () => {

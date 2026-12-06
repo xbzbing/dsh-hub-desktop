@@ -135,6 +135,18 @@ Windows 进程树停止的相关边界目前由单元测试模拟覆盖，尚未
 运行中生命周期见 [ADR-0025](docs/adr/0025-live-plugin-management-without-instance-stop.md)，
 仍保留的版本策略、准备与未知结果隔离见 [ADR-0023](docs/adr/0023-plugin-update-lifecycle.md)。
 
+## 本地运行时安装
+
+- Hub 自有 dsh 安装、更新和版本查询使用随包的原生 pnpm 12.26.0，不携带 npm CLI，也不借用系统 npm。
+  已有完整运行时入口保持不变；系统全局安装的 dsh 仍可启动、连接和检查新版本，但须用原安装器手动更新。
+- 构建使用固定官方 wrapper 和平台二进制，校验来源、SRI 与目标架构；缓存每次重验，不执行发布包安装脚本。
+  原生程序与 node-gyp 配套资源一起分发，Node 仅在需要执行脚本时使用，真实系统 Node 优先于应用兜底。
+- 依赖脚本要求精确包版本确认。授权保存在当前运行时目录；同一精确依赖在重试或修复时可能再次执行，
+  不会自动授权其它版本或全局安装，切换下载来源需重新批准。拒绝或无法确认完成时保留未完成标记，不把忽略脚本当成功。
+- 不自动清理或重建旧 profile store。已知不兼容或无法确认的布局在包变更前阻止，需备份并用原安装器手动迁移。
+- 移除 npm 解包链不是全 App 漏洞清零；原生编译仍可能需要 Python、编译器及受支持 ABI。
+  选择与边界见 [ADR-0027](docs/adr/0027-native-pnpm-runtime-installer.md)。
+
 ## 技术栈
 
 | 层       | 选型                                                                    |
@@ -147,6 +159,8 @@ Windows 进程树停止的相关边界目前由单元测试模拟覆盖，尚未
 | 工具链   | ESLint 10 flat + Prettier 3 · pnpm 12 · Node 22                         |
 
 > TypeScript 7 暂缓：typescript-eslint 8 的 peer 上限为 `<6.1.0`；版本线与升级依据见 `AGENTS.md` 与 ADR-0022。
+
+React 构建插件使用 `@vitejs/plugin-react` 6，沿用 `react()` 默认配置，不启用 React Compiler；升级取舍见 [ADR-0022](docs/adr/0022-vite8-react19-upgrade.md)。
 
 ## 架构
 
@@ -190,6 +204,7 @@ design/             UI 视觉基线（HTML 原型）+ 品牌 token
 
 ```bash
 pnpm install
+pnpm bundle:pnpm    # 校验并准备当前 host 的原生安装器
 pnpm dev            # 启动 dev server + Electron 窗口
 ```
 
@@ -199,6 +214,10 @@ pnpm dev            # 启动 dev server + Electron 窗口
 pnpm install --store-dir=/tmp/pnpm-store --cache-dir=/tmp/pnpm-cache
 ELECTRON_CACHE=/tmp/electron-cache node node_modules/electron/install.js  # postinstall 偶发跳过时
 ```
+
+原生安装器从固定官方 HTTPS 源准备，仓库内下载缓存仍按固定 SRI 校验。
+若构建环境设置 HTTP(S) 代理，需在启动 Node 前显式设置 `NODE_USE_ENV_PROXY=1`，
+并使用 Node 22.21+、24.5+ 或更新的受支持版本；不能关闭 TLS 校验绕过代理或证书问题。
 
 ## 常用命令
 

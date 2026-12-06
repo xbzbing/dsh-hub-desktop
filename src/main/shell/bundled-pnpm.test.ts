@@ -1,66 +1,134 @@
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { execFileSync } from 'node:child_process'
+import {
+  constants,
+  copyFileSync,
+  existsSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync
+} from 'node:fs'
+import { delimiter, join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { materializePnpmLauncher, withBundledPnpmPath } from './bundled-pnpm'
+import { withBundledPnpmPath, withPnpmVersionPin } from './bundled-pnpm'
 
-const dirs: string[] = []
+const roots: string[] = []
 function workDir(): string {
-  const d = mkdtempSync(join(tmpdir(), 'pnpm-launcher-'))
-  dirs.push(d)
-  return d
+  const base = resolve('hub-data')
+  mkdirSync(base, { recursive: true })
+  const root = mkdtempSync(join(realpathSync(base), 'e2e-bundled-pnpm-path-'))
+  roots.push(root)
+  return root
 }
+
+function nativeTestProgram(path: string): void {
+  try {
+    linkSync(process.execPath, path)
+  } catch (error) {
+    if (
+      !['EXDEV', 'EPERM', 'EACCES', 'ENOTSUP'].includes((error as NodeJS.ErrnoException).code ?? '')
+    )
+      throw error
+    copyFileSync(process.execPath, path, constants.COPYFILE_FICLONE)
+  }
+}
+
 afterEach(() => {
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
+  for (const root of roots.splice(0)) {
+    if (realpathSync(root) !== root) throw new Error(`Unsafe test cleanup: ${root}`)
+    rmSync(root, { recursive: true, force: true })
+  }
 })
 
-describe('materializePnpmLauncher', () => {
-  it('写出 pnpm 启动器，内容指向传入的 pnpm.cjs 并钉住版本自管理为关闭', () => {
-    const binDir = join(workDir(), 'pnpm-bin')
-    const cliJs = '/opt/app/resources/pnpm-runtime/pnpm/bin/pnpm.cjs'
-    const result = materializePnpmLauncher({ binDir, pnpmCliJs: cliJs })
-    expect(result).toBe(binDir)
-
-    const launcher = process.platform === 'win32' ? join(binDir, 'pnpm.cmd') : join(binDir, 'pnpm')
-    const text = readFileSync(launcher, 'utf8')
-    expect(text).toContain(cliJs)
-    // 阻止自带 pnpm 因项目 packageManager 字段改用其它（可能是 Rust 原生 + shim 的）版本。
-    expect(text.toLowerCase()).toContain('npm_config_manage_package_manager_versions')
-    // 默认用裸 node（从继承 PATH 解析）。
-    expect(text).toContain('node')
-
-    if (process.platform !== 'win32') {
-      // POSIX 启动器须可执行。
-      expect((statSync(launcher).mode & 0o111) !== 0).toBe(true)
-    }
+describe('withPnpmVersionPin', () => {
+  it('pins pnpm 12 with pmOnFail ignore, not the removed legacy manage flag', () => {
+    expect(withPnpmVersionPin({ PATH: '/native:/node', CUSTOM: 'yes' })).toEqual({
+      PATH: '/native:/node',
+      CUSTOM: 'yes',
+      pnpm_config_pm_on_fail: 'ignore',
+      PNPM_SHIM_BYPASS: '1'
+    })
   })
 
-  it('可指定运行 pnpm.cjs 的 node 命令', () => {
-    const binDir = join(workDir(), 'pnpm-bin')
-    materializePnpmLauncher({ binDir, pnpmCliJs: '/x/pnpm.cjs', nodeCommand: '/custom/node' })
-    const launcher = process.platform === 'win32' ? join(binDir, 'pnpm.cmd') : join(binDir, 'pnpm')
-    expect(readFileSync(launcher, 'utf8')).toContain('/custom/node')
+  it('removes conflicting case variants before setting the native guard', () => {
+    const env = withPnpmVersionPin({
+      pnpm_config_pm_on_fail: 'download',
+      PNPM_CONFIG_PM_ON_FAIL: 'error',
+      PnPm_Config_Pm_On_Fail: 'warn',
+      PNPM_SHIM_BYPASS: '0',
+      pnpm_shim_bypass: '0',
+      ELECTRON_RUN_AS_NODE: '1'
+    })
+    expect(env).toEqual({
+      ELECTRON_RUN_AS_NODE: '1',
+      pnpm_config_pm_on_fail: 'ignore',
+      PNPM_SHIM_BYPASS: '1'
+    })
   })
 })
 
 describe('withBundledPnpmPath', () => {
-  it('Windows 前置自带 pnpm（系统全局 shim 已损坏，自带必须胜出）', () => {
-    expect(withBundledPnpmPath('C:\\node;C:\\sys', 'C:\\pnpm-bin', 'win32')).toBe(
-      'C:\\pnpm-bin;C:\\node;C:\\sys'
+  it('prepends the native pnpm directory on Windows without reordering Node or carrier', () => {
+    expect(withBundledPnpmPath('C:\\node;C:\\sys;C:\\carrier', 'C:\\native-pnpm', 'win32')).toBe(
+      'C:\\native-pnpm;C:\\node;C:\\sys;C:\\carrier'
     )
   })
 
-  it('非 Windows 后置自带 pnpm（系统 pnpm 优先，自带仅兜底）', () => {
-    expect(withBundledPnpmPath('/node:/usr/bin', '/pnpm-bin', 'darwin')).toBe(
-      '/node:/usr/bin:/pnpm-bin'
+  it.each(['darwin', 'linux'] as const)(
+    'prepends native pnpm on %s while keeping real Node first',
+    (platform) => {
+      expect(withBundledPnpmPath('/real-node:/usr/bin:/carrier', '/native-pnpm', platform)).toBe(
+        '/native-pnpm:/real-node:/usr/bin:/carrier'
+      )
+    }
+  )
+
+  it('does not add duplicates or an empty PATH entry', () => {
+    expect(withBundledPnpmPath('/real-node:/native-pnpm:/carrier', '/native-pnpm', 'linux')).toBe(
+      '/native-pnpm:/real-node:/carrier'
     )
-    expect(withBundledPnpmPath('/node:/usr/bin', '/pnpm-bin', 'linux')).toBe(
-      '/node:/usr/bin:/pnpm-bin'
-    )
+    expect(withBundledPnpmPath('', '/native-pnpm', 'linux')).toBe('/native-pnpm')
   })
 
-  it('pnpmBinDir 为空时原样返回 basePath', () => {
+  it('returns basePath unchanged when there is no bundled directory', () => {
     expect(withBundledPnpmPath('/node:/usr/bin', undefined, 'darwin')).toBe('/node:/usr/bin')
     expect(withBundledPnpmPath('/node:/usr/bin', '', 'win32')).toBe('/node:/usr/bin')
+  })
+
+  it('actually selects native pnpm and preserves a real Node ahead of the carrier', () => {
+    const root = workDir()
+    const nativeDir = join(root, 'native-pnpm')
+    const realNodeDir = join(root, 'real-node')
+    const carrierDir = join(root, 'carrier')
+    for (const dir of [nativeDir, realNodeDir, carrierDir]) mkdirSync(dir)
+    const extension = process.platform === 'win32' ? '.exe' : ''
+    // Native test programs only inspect their environment; no installation or lifecycle scripts.
+    const native = join(nativeDir, `pnpm${extension}`)
+    const realNode = join(realNodeDir, `node${extension}`)
+    nativeTestProgram(native)
+    nativeTestProgram(realNode)
+    nativeTestProgram(join(carrierDir, `node${extension}`))
+    expect(existsSync(join(nativeDir, `node${extension}`))).toBe(false)
+    const env = withPnpmVersionPin({
+      ...process.env,
+      PATH: withBundledPnpmPath([realNodeDir, carrierDir].join(delimiter), nativeDir),
+      ELECTRON_RUN_AS_NODE: '1'
+    })
+    const options = { env, encoding: 'utf8' as const, windowsHide: true }
+    const selectedNode = execFileSync('node', ['-p', 'process.execPath'], options).trim()
+    const selectedPnpm = JSON.parse(
+      execFileSync(
+        'pnpm',
+        [
+          '-p',
+          'JSON.stringify({executable:process.execPath,pin:process.env.pnpm_config_pm_on_fail})'
+        ],
+        options
+      )
+    )
+    expect(realpathSync(selectedNode)).toBe(realpathSync(realNode))
+    expect(realpathSync(selectedPnpm.executable)).toBe(realpathSync(native))
+    expect(selectedPnpm.pin).toBe('ignore')
   })
 })

@@ -12,6 +12,10 @@ import {
   seedManagedPluginFixture
 } from './plugins-fixture'
 import { pluginArtifactIntegrity } from './plugins-artifacts-fixture'
+import {
+  seedInstalledRuntimeFixture,
+  seedNativePnpmProfileFixture
+} from './installed-runtime-fixture'
 import { E2E_TIMEOUT } from './timeouts'
 
 /**
@@ -226,8 +230,7 @@ async function launch(
   extraEnv: Record<string, string> = {}
 ): Promise<void> {
   if (!preserveData) await rm(DATA_DIR, { recursive: true, force: true })
-  await mkdir(ENTRY_DIR, { recursive: true })
-  await writeFile(join(ENTRY_DIR, 'bin.js'), FAKE_BIN, 'utf8')
+  await seedInstalledRuntimeFixture(ENTRY_DIR, VERSION, FAKE_BIN)
   await seedManagedPluginFixture(DATA_DIR, ENTRY_DIR)
   process.env.DSH_E2E_SECURITY_ADD_LOG = MUTATION_LOG
   app = await electron.launch({
@@ -277,6 +280,7 @@ async function launch(
     await mkdir(packageDir, { recursive: true })
     await writeFile(join(packageDir, 'package.json'), JSON.stringify(FAKE_PLUGIN_MANIFEST))
   }
+  await seedNativePnpmProfileFixture(DATA_DIR, profileDir)
   await win.reload()
   await expect(win.getByTestId('view-home')).toBeVisible({ timeout: E2E_TIMEOUT.operation })
 }

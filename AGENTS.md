@@ -13,6 +13,7 @@ DSH Hub Desktop 是用于管理多个 dsh 实例的 Electron 桌面应用，支�
 ## 技术栈
 
 - Electron 45、electron-vite 6、Vite 8、React 19、TypeScript 5.9
+- React 构建插件使用 `@vitejs/plugin-react` 6，保持 `react()` 默认配置，不启用 React Compiler（见 ADR-0022）
 - Vitest 5、Playwright `_electron`、ESLint 10、Prettier 3、pnpm 12、Node 22
 - zod 4.6.7 是唯一新增的运行时依赖，用于数据校验
 - 保持 TypeScript 5 的版本线（typescript-eslint 8 的 peer 上限是 `<6.1.0`，TS 7 暂不可用）；Vite 8 与 React 19 已按 ADR-0022 升级，跨大版本仍须人工评估并附 ADR
@@ -22,6 +23,9 @@ DSH Hub Desktop 是用于管理多个 dsh 实例的 Electron 桌面应用，支�
 - Electron 锁定精确补丁版本（`package.json` 不写 `^`），跨大版本仍按 ADR 人工评估。
 - `.github/workflows/electron-check.yml` 每周一检查同 major 的最新补丁：落后自动开 issue，追平后自动关闭；本地可跑 `pnpm check:electron`。
 - 升级后核对 `process.versions`（Electron/Chromium/Node/undici），并跑完整门禁、一次 E2E 和一次打包。
+- 本地 dsh 安装与插件包管理使用随包原生 pnpm 12.26.0，不分发 npm CLI；构建/E2E 先运行 `pnpm bundle:pnpm`。
+  固定平台/SRI、精确依赖脚本批准及旧 profile store 保护见 ADR-0027；不得以 force、purge 或忽略脚本解决迁移失败。
+  系统全局 dsh 只启动、连接和检查版本，由原安装器手动更新；移除 npm 不等于安全审计清零。
 
 ## 架构
 

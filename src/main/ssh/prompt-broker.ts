@@ -32,7 +32,7 @@ export interface PromptBroker {
   requestHostKey(request: Omit<HostKeyPromptPayload, 'requestId'>): Promise<HostKeyDecision>
   /** SSH 口令输入（tunnel manager 注入用）；null = 取消 */
   requestAskpass(request: Omit<AskpassPromptPayload, 'requestId'>): Promise<string | null>
-  /** 运行时二次确认（装配层的 confirmDownload / confirmSystemUpgrade 注入用）；false = 拒绝 */
+  /** 运行时下载与具体依赖脚本批准；false = 拒绝。 */
   requestConfirm(request: RuntimeConfirmRequest): Promise<boolean>
   /** 渲染层回复（IPC 通道） */
   replyHostKey(requestId: string, decision: HostKeyDecision): boolean

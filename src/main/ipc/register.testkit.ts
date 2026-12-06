@@ -103,8 +103,6 @@ export interface InstallerFake {
   ensureInstalled: MockFn
   resolveEntry: MockFn
   hasIncompleteInstall: MockFn
-  resolveGlobalPrefix: MockFn
-  installGlobal: MockFn
   dispose: MockFn
 }
 
@@ -211,8 +209,6 @@ export async function setupRegister(
     })),
     resolveEntry: vi.fn((v: string) => `/tmp/${v}`),
     hasIncompleteInstall: vi.fn(async () => false),
-    resolveGlobalPrefix: vi.fn(async () => '/usr/local'),
-    installGlobal: vi.fn(async () => undefined),
     dispose: vi.fn(() => undefined)
   }
 

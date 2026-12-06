@@ -6,6 +6,7 @@ import type { LocalInstance } from '@shared/contracts'
 import { createPluginCommandRunner, type PluginCommandDeps } from './plugin-command'
 import type { CommandRunner } from './exec-file'
 import { isManagedProfileQuarantined, waitManagedProfileSettled } from './plugin-managed-command'
+import { assertNativePnpmProfile } from './pnpm-profile-compatibility'
 
 const INSTANCE = { id: 'inst-1', transport: 'local' } as LocalInstance
 const RESOLVED = { entry: '/target/dsh/bin.js', version: '0.2.3' }
@@ -57,7 +58,8 @@ async function withTarget(
     runner: ReturnType<typeof createPluginCommandRunner>,
     resolved: { entry: string; version: string },
     root: string
-  ) => Promise<void>
+  ) => Promise<void>,
+  overrides: Partial<PluginCommandDeps> = {}
 ): Promise<void> {
   const root = await mkdtemp(join(tmpdir(), 'hub-managed-'))
   try {
@@ -78,7 +80,8 @@ async function withTarget(
       runManaged: undefined,
       resolveNode: () => process.execPath,
       nodeInvocation: { command: process.execPath, args: [], env: {} },
-      homeAndProfile: () => ({ home: join(root, 'home'), profile: 'web' })
+      homeAndProfile: () => ({ home: join(root, 'home'), profile: 'web' }),
+      ...overrides
     })
     await runTest(runner, { entry, version: '0.2.3' }, root)
   } finally {
@@ -87,6 +90,95 @@ async function withTarget(
 }
 
 describe('托管插件命令', () => {
+  it('real legacy metadata stays byte-identical and no quarantine marker or package process is created', async () => {
+    const runManaged = vi.fn<CommandRunner>(async () => {
+      throw new Error('package process must not start')
+    })
+    await withTarget(
+      '',
+      async (runner, resolved, root) => {
+        const dir = join(root, 'home', 'profiles', 'web')
+        const modules = join(dir, 'node_modules')
+        await mkdir(modules, { recursive: true })
+        const metadata = join(modules, '.modules.yaml')
+        const manifest = join(dir, 'package.json')
+        const source =
+          'packageManager: pnpm@10.30.0\nlayoutVersion: 5\nstoreDir: /legacy/store/v10\nnodeLinker: isolated\n'
+        const packageJson = '{"dependencies":{"demo":"1.0.0"},"bundles":["demo"]}\n'
+        await writeFile(metadata, source)
+        await writeFile(manifest, packageJson)
+        const before = await stat(metadata)
+        await expect(
+          runner.runManagedPlugin(INSTANCE, ['remove', 'demo'], resolved)
+        ).rejects.toMatchObject({ code: 'invalid-state' })
+        expect(await readFile(metadata, 'utf8')).toBe(source)
+        expect(await readFile(manifest, 'utf8')).toBe(packageJson)
+        const after = await stat(metadata)
+        expect({ ino: after.ino, size: after.size, mtimeMs: after.mtimeMs }).toEqual({
+          ino: before.ino,
+          size: before.size,
+          mtimeMs: before.mtimeMs
+        })
+        await expect(access(join(dir, '.dsh-hub-plugin-quarantine.json'))).rejects.toMatchObject({
+          code: 'ENOENT'
+        })
+        expect(runManaged).not.toHaveBeenCalled()
+        expect(isManagedProfileQuarantined(dir)).toBe(false)
+      },
+      { runManaged, assertPnpmProfile: (dir) => assertNativePnpmProfile(dir) }
+    )
+  })
+
+  it.each(['add', 'install', 'update', 'remove', 'rebuild'])(
+    'rejects legacy profile %s before preparation, marker or dispatch',
+    async (command) => {
+      const error = new Error('legacy profile must be migrated manually')
+      const assertPnpmProfile = vi.fn(async () => {
+        throw error
+      })
+      const prepareProfile = vi.fn(async () => undefined)
+      const { runner, run, runManaged } = build({ assertPnpmProfile, prepareProfile })
+      await expect(
+        runner.runManagedPlugin(INSTANCE, [command, 'demo'], RESOLVED)
+      ).rejects.toMatchObject({ cause: error })
+      expect(assertPnpmProfile).toHaveBeenCalledWith(
+        join('/owned/home', 'profiles', 'web'),
+        RESOLVED.entry
+      )
+      expect(prepareProfile).not.toHaveBeenCalled()
+      expect(runManaged).not.toHaveBeenCalled()
+      expect(run).not.toHaveBeenCalled()
+    }
+  )
+
+  it('managed probe and script-free store preparation do not inspect the profile layout', async () => {
+    const assertPnpmProfile = vi.fn(async () => {
+      throw new Error('legacy profile')
+    })
+    const probe = build({
+      assertPnpmProfile,
+      runManaged: fakeManaged({ kind: 'probe', supported: true })
+    })
+    await expect(probe.runner.supportsManagedProbe(INSTANCE, RESOLVED)).resolves.toBe(true)
+    const { runner, runManaged } = build({ assertPnpmProfile })
+    await runner.runManagedPlugin(INSTANCE, ['store', 'add', 'demo'], RESOLVED, 'npmjs', {
+      ignoreScripts: true
+    })
+    expect(assertPnpmProfile).not.toHaveBeenCalled()
+    expect(runManaged).toHaveBeenCalledOnce()
+  })
+
+  it('rereads layout after preparation and never wraps rejection as an unknown package result', async () => {
+    const error = new Error('profile changed during preparation')
+    const assertPnpmProfile = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(error)
+    const { runner, runManaged } = build({ assertPnpmProfile })
+    await expect(
+      runner.runManagedPlugin(INSTANCE, ['remove', 'demo'], RESOLVED)
+    ).rejects.toMatchObject({ cause: error })
+    expect(assertPnpmProfile).toHaveBeenCalledTimes(2)
+    expect(runManaged).not.toHaveBeenCalled()
+  })
+
   it('缓存命令兼容 pnpm 10 的配置型禁脚本参数，并强制 scoped 来源', async () => {
     const { runner, runManaged } = build()
     await runner.runManagedPlugin(

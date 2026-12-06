@@ -345,7 +345,7 @@ export const EN_MESSAGES = {
   'wizard.registryNpmmirror': 'npmmirror (China)',
   'wizard.registryNpmjs': 'npmjs (Global)',
   'wizard.registryCustom': 'Custom',
-  'wizard.registrySystem': 'Follow system npm config',
+  'wizard.registrySystem': 'Follow installer configuration',
 
   // —— 实例详情 ——
   'detail.loggedOut': 'Signed out',
@@ -412,7 +412,7 @@ export const EN_MESSAGES = {
   'detail.version.reason.notLocal': 'Only local instances support version management',
   'detail.version.reason.runtimeExternal': 'Externally managed dsh is maintained by you',
   'detail.version.reason.globalUnmanaged':
-    'The system default dsh is missing or not npm-managed; hub cannot upgrade it',
+    'System dsh is not managed by Hub; upgrade it manually with its original installer',
   'detail.plugin.title': 'Plugins',
   'detail.plugin.install': 'Install plugin',
   'detail.plugin.refresh': 'Refresh',
@@ -697,12 +697,21 @@ export const EN_MESSAGES = {
   'runtime.confirm.downloadAccept': 'Download & start',
   'runtime.confirm.downloadHint': 'Cancelling skips the download and stops this start.',
   'runtime.confirm.downloadRegistry': 'Download from: {registry}',
-  'runtime.confirm.downloadRegistryDefault': 'Download from: default npm configuration',
-  'runtime.confirm.upgradeTitle': 'Upgrade the system default dsh?',
+  'runtime.confirm.downloadRegistryDefault': 'Download from: default installer configuration',
+  'runtime.confirm.upgradeTitle': 'Upgrade system dsh manually',
   'runtime.confirm.upgradeBody':
-    'This instance uses the shared ~/.dsh space and runs the system default dsh from PATH (currently {current}). The upgrade updates it globally to @deepseek-ai/dsh@{latest}; every instance and terminal using the system default dsh will follow. Continue?',
-  'runtime.confirm.upgradeAccept': 'Upgrade',
-  'runtime.confirm.upgradeHint': 'Declining performs no upgrade.',
+    'This instance uses the shared ~/.dsh space and runs system dsh from PATH (current {current}, latest {latest}). Hub does not modify the system installation; upgrade it manually with its original installer.',
+  'runtime.confirm.upgradeAccept': 'Got it',
+  'runtime.confirm.upgradeHint': 'Hub does not upgrade system dsh.',
+  'runtime.confirm.buildTitle': 'Allow dsh dependency install scripts?',
+  'runtime.confirm.buildBody':
+    'Installing @deepseek-ai/dsh@{version} requires install scripts from the following dependency packages. Review each package. Approval is saved for each exact dependency version in this dsh version’s private workspace, not for other dsh versions or global installations.',
+  'runtime.confirm.buildWarning':
+    'These scripts will run with your current user permissions and can access your files and the network. Later retries or repairs may run the same approved exact version again without asking if the source is unchanged. Changing registry sources requires approval again. Allow them only if you trust these packages.',
+  'runtime.confirm.buildPackages': 'Dependency packages requesting install scripts',
+  'runtime.confirm.buildAccept': 'Allow these scripts & continue',
+  'runtime.confirm.buildHint':
+    'Approval is saved for this version. Cancelling stops this installation.',
   'detail.log.title': 'Install & runtime log',
   'detail.log.empty': 'No log yet',
   'detail.log.clear': 'Clear',
@@ -1274,6 +1283,88 @@ export const EN_MESSAGES = {
     'The plugin operation was cancelled and the official package operation has finished',
   'main.plugin.managed.exitFailed': 'The managed plugin operation failed (exit {code}): {reason}',
   'main.plugin.managed.noOutput': 'No diagnostic output',
+
+  // —— Main process: runtime installer ——
+  'main.runtime.pnpmMissing': 'The bundled pnpm installer is missing; reinstall Hub',
+  'main.runtime.pnpmCancelled': 'pnpm was cancelled because the application is exiting',
+  'main.runtime.pnpmTimeout': 'pnpm timed out after {milliseconds} ms and was terminated',
+  'main.runtime.pnpmSignal': 'pnpm was terminated by signal {signal}',
+  'main.runtime.pnpmShellDenied': 'pnpm cannot execute a Windows shell or .cmd/.bat entry',
+  'main.runtime.invalidVersion': 'Invalid version: {version}',
+  'main.runtime.pathSymlinkDenied': 'Private runtime paths cannot contain symbolic links',
+  'main.runtime.pathOwnerMismatch': 'The private runtime path is not owned by the current user',
+  'main.runtime.pendingBuildsInvalid': 'The dependency build approval list is invalid',
+  'main.runtime.pendingRecoveryInvalid':
+    'Pending dependency builds cannot be safely recovered; prepare the private runtime again',
+  'main.runtime.packageIdentityMismatch':
+    'The private runtime package identity does not match the target version',
+  'main.runtime.pnpmUnavailable':
+    'pnpm is unavailable on PATH and in common installation locations',
+  'main.runtime.versionsFailed': 'Failed to read available versions: {reason}',
+  'main.runtime.versionsResponseInvalid':
+    'The registry returned an invalid available-version response',
+  'main.runtime.distTagsResponseInvalid': 'The registry returned an invalid dist-tags response',
+  'main.runtime.noVersions': 'The registry has no available dsh versions',
+  'main.runtime.dependencyDownload': 'Downloading dependencies ({count}): {path}',
+  'main.runtime.dependencyBuildFailed':
+    'Installation of {packageName}@{version} failed: a dependency build script failed',
+  'main.runtime.installFailed':
+    'Installation of {packageName}@{version} failed (exit {code}): {reason}',
+  'main.runtime.entryOutsidePrivate': 'The dsh entry is outside the private runtime directory',
+  'main.runtime.manifestInvalid': 'The private runtime package.json is invalid',
+  'main.runtime.rootScriptsDenied': 'Build scripts are not allowed in the private runtime root',
+  'main.runtime.workspaceInvalid': 'The private runtime workspace configuration is invalid',
+  'main.runtime.workspaceChanged': 'The private runtime workspace configuration has changed',
+  'main.runtime.markerInvalid': 'The private runtime installation marker is invalid',
+  'main.runtime.buildsDenied':
+    'Installation of {packageName}@{version} failed: build scripts were not approved ({packages})',
+  'main.runtime.buildsUnconfirmed':
+    'Installation of {packageName}@{version} failed: dependency build completion could not be confirmed',
+  'main.runtime.verifyInstall': 'Verifying the installation',
+  'main.runtime.installComplete': 'Installation complete',
+  'main.runtime.installing': 'Installing {packageName}@{version}',
+  'main.runtime.markerChanged': 'The private runtime installation marker has changed',
+  'main.runtime.profile.denied':
+    'Hub cannot safely modify this profile with bundled pnpm 12.26.0: {reason}. Back up and migrate it manually with its original installer; Hub will not automatically clean, purge, force or rebuild the existing profile store.',
+  'main.runtime.profile.reason.metadataInvalid':
+    'The installation metadata is not a verifiable regular file or exceeds the read limit',
+  'main.runtime.profile.reason.metadataChanged':
+    'The installation metadata changed during verification',
+  'main.runtime.profile.reason.metadataChangedOrTooLarge':
+    'The installation metadata changed during verification or exceeds the read limit',
+  'main.runtime.profile.reason.metadataRootObject':
+    'The installation metadata must be a root object',
+  'main.runtime.profile.reason.metadataTooDeep': 'The installation metadata is nested too deeply',
+  'main.runtime.profile.reason.metadataDuplicateFields':
+    'The installation metadata contains duplicate fields',
+  'main.runtime.profile.reason.metadataNestedFields':
+    'The installation metadata contains nested compatibility fields',
+  'main.runtime.profile.reason.yamlStructureUnsupported':
+    'The YAML structure is unsupported; the installation layout cannot be confirmed',
+  'main.runtime.profile.reason.yamlScalarUnsupported':
+    'The YAML scalar is unsupported; the installation layout cannot be confirmed',
+  'main.runtime.profile.reason.packageManagerUnconfirmed':
+    'The existing packageManager is not a verified compatible pnpm 12 version',
+  'main.runtime.profile.reason.layoutVersionUnconfirmed':
+    'The existing layoutVersion is not the verified compatible version 5',
+  'main.runtime.profile.reason.nodeLinkerUnconfirmed':
+    'Compatibility of the existing nodeLinker cannot be confirmed',
+  'main.runtime.profile.reason.storeVersionUnconfirmed':
+    'The existing store version is not the verified compatible v11',
+  'main.runtime.profile.reason.modulesTooMany':
+    'The node_modules contents without installation metadata exceed the inspection limit',
+  'main.runtime.profile.reason.modulesUnknownContent':
+    'The node_modules directory without installation metadata contains unknown contents',
+  'main.runtime.profile.reason.modulesNonHostLinks':
+    'The node_modules directory without installation metadata contains contents other than Host links',
+  'main.runtime.profile.reason.metadataMissingNonEmpty':
+    'The existing node_modules directory has no installation metadata and is not empty',
+  'main.runtime.profile.reason.scopeChangedOrEmpty':
+    'A scope directory without installation metadata is empty or changed during verification',
+  'main.runtime.profile.reason.modulesNotDirectory': 'node_modules is not a regular directory',
+  'main.runtime.profile.reason.modulesChanged': 'node_modules changed during verification',
+  'main.runtime.profile.reason.layoutUnreadable':
+    'The existing installation layout could not be read or confirmed',
 
   // —— 设置：插件安全检查 ——
   'settings.security': 'Security',

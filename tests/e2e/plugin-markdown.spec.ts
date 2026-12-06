@@ -6,6 +6,7 @@ import type { ElectronApplication, Page } from '@playwright/test'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { openUpgradeConfirmation } from './plugins-fixture'
+import { seedInstalledRuntimeFixture } from './installed-runtime-fixture'
 import { E2E_TIMEOUT } from './timeouts'
 
 /**
@@ -115,8 +116,7 @@ const rendererErrors: string[] = []
 
 test.beforeAll(async () => {
   await rm(DATA_DIR, { recursive: true, force: true })
-  await mkdir(ENTRY_DIR, { recursive: true })
-  await writeFile(join(ENTRY_DIR, 'bin.js'), FAKE_BIN, 'utf8')
+  await seedInstalledRuntimeFixture(ENTRY_DIR, VERSION, FAKE_BIN)
   const pluginDir = join(DATA_DIR, 'fake-plugin')
   await mkdir(pluginDir, { recursive: true })
   await writeFile(
