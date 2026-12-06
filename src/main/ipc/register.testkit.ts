@@ -121,6 +121,9 @@ export interface PluginManagerFake {
   securityCheck: MockFn
   packageInfo: MockFn
   upgrade: MockFn
+  previewUpgradeQueueApproval: MockFn
+  enqueueUpgrade: MockFn
+  resumeUpgradeQueue: MockFn
   remove: MockFn
   setEnabled: MockFn
 }
@@ -333,6 +336,11 @@ export async function setupRegister(
     })),
     setVersionLocked: vi.fn(async () => null),
     operations: vi.fn(async () => []),
+    previewUpgradeQueueApproval: vi.fn(async () => ({
+      approvalId: 'dc2b5b96-9a8c-4b5e-8a7a-37d4e5d69547'
+    })),
+    enqueueUpgrade: vi.fn(async () => ({ phase: 'queued' })),
+    resumeUpgradeQueue: vi.fn(async () => []),
     cancelOperation: vi.fn(async () => ({ cancelled: false })),
     check: vi.fn(async () => ({
       name: 'p',

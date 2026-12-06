@@ -65,23 +65,36 @@ describe('plugin card operation visibility', () => {
       expect(html).not.toMatch(/disabled=""[^>]*data-testid="plugins-install-btn"/)
     }
   )
-  it('keeps active preparation progress, cancellation and profile write blocking', () => {
+  it('keeps profile write blocking but does not render preparation logs in the plugin card', () => {
     const html = card([
       { ...operation, operationId: 'old-failed-operation', phase: 'error', canCancel: false },
       operation
     ])
-    expect(html.match(/data-testid="plugin-operation-panel"/g)).toHaveLength(1)
-    expect(html).toContain('registry download')
+    expect(html).not.toContain('plugin-operation-panel')
+    expect(html).not.toContain('registry download')
     expect(html).toContain('plugin-operation-cancel')
+    expect(html).toContain('plugin-queue-open')
+    expect(html.indexOf('plugin-queue-open')).toBeLessThan(html.indexOf('plugins-refresh-btn'))
     expect(html).not.toContain('old-failed-operation')
     expect(html).toMatch(/disabled=""[^>]*data-testid="plugins-install-btn"/)
   })
-  it('keeps non-cancellable mutation progress without offering cancellation', () => {
+  it('does not repeat mutation logs while retaining profile write blocking', () => {
     const html = card([{ ...operation, phase: 'installing', canCancel: false }])
-    expect(html).toContain('plugin-operation-panel')
-    expect(html).toContain('安装精确版本')
+    expect(html).not.toContain('plugin-operation-panel')
+    expect(html).not.toContain('安装精确版本')
     expect(html).not.toContain('plugin-operation-cancel')
     expect(html).toMatch(/disabled=""[^>]*data-testid="plugins-install-btn"/)
+  })
+  it('puts the queue count in the card header and removes it once all operations end', () => {
+    const waiting = {
+      ...operation,
+      operationId: 'queued-B',
+      phase: 'queued' as const,
+      queuePosition: 1
+    }
+    expect(card([operation, waiting])).toContain('安装队列（2）')
+    expect(card([operation, waiting])).toContain('1 项待执行')
+    expect(card([{ ...operation, phase: 'done' }])).not.toContain('plugin-queue-open')
   })
 })
 

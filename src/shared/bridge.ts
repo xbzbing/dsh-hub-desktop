@@ -40,6 +40,9 @@ import type {
   PluginEnableResult,
   PluginUpdateCheck,
   PluginUpgradeOptions,
+  PluginQueuePreviewOptions,
+  PluginEnqueueUpgradeInput,
+  PluginUpgradeQueueApproval,
   PluginVersionCatalog,
   PluginVersionLock,
   PluginOperationSnapshot,
@@ -289,6 +292,17 @@ export interface DshHubBridge {
       version: string,
       options?: PluginUpgradeOptions
     ) => Promise<IpcResult<PluginMutationResult>>
+    previewUpgradeQueueApproval: (
+      id: string,
+      name: string,
+      version: string,
+      options?: PluginQueuePreviewOptions
+    ) => Promise<IpcResult<PluginUpgradeQueueApproval>>
+    enqueueUpgrade: (
+      id: string,
+      input: PluginEnqueueUpgradeInput
+    ) => Promise<IpcResult<PluginOperationSnapshot>>
+    resumeUpgradeQueue: (id: string) => Promise<IpcResult<PluginOperationSnapshot[]>>
     /** 卸载插件。 */
     remove: (
       id: string,

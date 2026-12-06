@@ -1566,6 +1566,27 @@ h3,
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.plugin-operation-logbar {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-sm);
+  min-width: 0;
+}
+.plugin-operation-logbar .plugin-operation-body {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+.plugin-operation-logbar .plugin-operation-body > * {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--fs-meta);
+  font-weight: normal;
+}
+.plugin-operation-logbar .btn {
+  flex: none;
+}
 /* 「更多」弹层：全量日志纵向滚动；覆盖 body 的 user-select:none 以支持选中复制。 */
 .detail-logmore {
   max-height: 52vh;
@@ -1708,6 +1729,10 @@ h3,
   flex: none;
 }
 @media (max-width: 920px) {
+  .detail-logbar,
+  .app-shell.rail .detail-logbar {
+    left: 0;
+  }
   .app-shell.workspace-auth-scope .overlay-workspace {
     inset: 46px 0 0;
   }
@@ -2686,6 +2711,30 @@ details.adv[open] {
 .plugin-last-checked {
   white-space: nowrap;
 }
+.plugins-card > .card-head {
+  flex-wrap: wrap;
+}
+.plugins-card > .card-head > .row:first-child {
+  flex: none;
+}
+.plugins-card > .card-head h3 {
+  white-space: nowrap;
+}
+.plugins-card-head-actions,
+.plugin-queue-toolbar,
+.plugin-operation-control {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--gap-sm);
+}
+.plugins-card-head-actions {
+  justify-content: flex-end;
+}
+.plugin-operation-control .err-text {
+  max-width: 240px;
+  overflow-wrap: anywhere;
+}
 /* 插件列表搜索框：卡头标题右侧，固定宽度不随内容伸缩；窄窗下不挤压右侧按钮组。 */
 .plugin-search {
   width: 200px;
@@ -2821,6 +2870,9 @@ details.adv[open] {
 }
 .modal-upgrade .modal-foot-copy {
   flex: 1 1 220px;
+}
+.modal-upgrade .modal-foot-copy > .plugin-operation-status {
+  margin-bottom: 0;
 }
 .modal-upgrade .modal-foot .right {
   flex-direction: row;
@@ -3136,4 +3188,33 @@ details.adv[open] {
 .security-evidence li {
   list-style: disc;
   overflow-wrap: anywhere;
+}
+
+.plugin-queue-summary {
+  flex: none;
+  white-space: nowrap;
+}
+.plugin-queue-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.plugin-queue-controls .err-text {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+}
+.plugin-queue-confirm-fields {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+@media (max-width: 480px) {
+  .plugin-queue-summary {
+    max-width: 110px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 }

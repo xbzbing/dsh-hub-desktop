@@ -39,6 +39,9 @@ export function PluginRow(props: {
   batchChecking: boolean
   policyBusy: boolean
   profileBusy: boolean
+  queueAvailable?: boolean
+  operationBusy?: boolean
+  unresolvedQueueIntent?: boolean
   onVersionLock: () => void
   onCheck: () => void
   onSelectVersion: () => void
@@ -56,6 +59,9 @@ export function PluginRow(props: {
     batchChecking,
     policyBusy,
     profileBusy,
+    queueAvailable = false,
+    operationBusy = false,
+    unresolvedQueueIntent = false,
     onVersionLock,
     onCheck,
     onSelectVersion,
@@ -74,6 +80,17 @@ export function PluginRow(props: {
     : policyBusy
       ? t('detail.plugin.lockSaving')
       : null
+  const checkLabel = t(
+    check.status === 'queued'
+      ? 'detail.plugin.checkQueued'
+      : check.status === 'checking'
+        ? 'detail.plugin.checking'
+        : check.status === 'error'
+          ? 'detail.plugin.retryCheck'
+          : check.status === 'done'
+            ? 'detail.plugin.recheck'
+            : 'detail.plugin.checkUpdate'
+  )
   // 图标解码失败（data-uri 的 MIME 与内容不符等）时回落到默认图标，不留破图占位。
   const iconSrc = plugin.iconDataUri
   const [failedIconSrc, setFailedIconSrc] = useState<string | null>(null)
@@ -198,7 +215,7 @@ export function PluginRow(props: {
             testId={`plugin-toggle-${plugin.name}`}
           />
           {plugin.updateCheckable && !versionLocked ? (
-            <button
+            <ButtonTip
               className="btn btn-secondary btn-sm plugin-check-btn"
               onClick={onCheck}
               disabled={
@@ -208,26 +225,14 @@ export function PluginRow(props: {
                 profileBusy ||
                 policyBusy
               }
-              title={
-                profileBusy
-                  ? t('detail.plugin.profileBusy')
-                  : batchChecking
-                    ? t('detail.plugin.checkLocked')
-                    : undefined
+              text={
+                actionBlockedHint ?? (batchChecking ? t('detail.plugin.checkLocked') : checkLabel)
               }
               data-testid={`plugin-check-${plugin.name}`}
             >
               <Icon name="sync" />
-              {check.status === 'queued'
-                ? t('detail.plugin.checkQueued')
-                : check.status === 'checking'
-                  ? t('detail.plugin.checking')
-                  : check.status === 'error'
-                    ? t('detail.plugin.retryCheck')
-                    : check.status === 'done'
-                      ? t('detail.plugin.recheck')
-                      : t('detail.plugin.checkUpdate')}
-            </button>
+              {checkLabel}
+            </ButtonTip>
           ) : !plugin.updateCheckable ? (
             <span
               className="plugin-source-state"
@@ -242,21 +247,47 @@ export function PluginRow(props: {
               )}
             </span>
           ) : null}
-          {hasCandidates && !versionLocked && (
+          {((hasCandidates && !versionLocked) || unresolvedQueueIntent) && (
             <ButtonTip
               className="btn btn-secondary btn-sm plugin-version-btn"
               onClick={onSelectVersion}
-              disabled={profileBusy || policyBusy}
-              aria-label={t('detail.plugin.selectVersionLabel', { count: candidateCount })}
+              disabled={
+                !unresolvedQueueIntent &&
+                ((profileBusy && !queueAvailable) || policyBusy || operationBusy)
+              }
+              aria-label={
+                unresolvedQueueIntent
+                  ? t('detail.plugin.queue.verifySubmission')
+                  : queueAvailable
+                    ? t('detail.plugin.queue.action')
+                    : t('detail.plugin.selectVersionLabel', { count: candidateCount })
+              }
               text={
-                actionBlockedHint ?? t('detail.plugin.selectVersionHint', { count: candidateCount })
+                unresolvedQueueIntent
+                  ? t('detail.plugin.queue.uncertain')
+                  : operationBusy
+                    ? t('detail.plugin.queue.busy')
+                    : queueAvailable
+                      ? t('detail.plugin.queue.cachedCatalog')
+                      : (actionBlockedHint ??
+                        t('detail.plugin.selectVersionHint', { count: candidateCount }))
               }
               data-testid={`plugin-upgrade-${plugin.name}`}
             >
-              <span>{t('detail.plugin.selectVersion')}</span>
-              <span className="plugin-version-count" aria-hidden="true">
-                {candidateCount}
+              <span>
+                {t(
+                  unresolvedQueueIntent
+                    ? 'detail.plugin.queue.verifySubmission'
+                    : queueAvailable
+                      ? 'detail.plugin.queue.action'
+                      : 'detail.plugin.selectVersion'
+                )}
               </span>
+              {!unresolvedQueueIntent && (
+                <span className="plugin-version-count" aria-hidden="true">
+                  {candidateCount}
+                </span>
+              )}
               <Icon name="chevron-down" />
             </ButtonTip>
           )}
@@ -282,9 +313,6 @@ export function PluginRow(props: {
             >
               <Icon name="lock" />
             </ButtonTip>
-          )}
-          {profileBusy && (
-            <span className="meta plugin-status-inline">{t('detail.plugin.profileBusy')}</span>
           )}
           <button
             className="btn btn-danger btn-sm btn-icon plugin-remove-btn"

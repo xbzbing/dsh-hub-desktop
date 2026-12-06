@@ -33,9 +33,18 @@ import InstallPluginDialog from './InstallPluginDialog'
 import type { InstallConfirmation } from './InstallPluginDialog'
 import UpgradeConfirmDialog from './UpgradeConfirmDialog'
 import PluginVersionDialog from './PluginVersionDialog'
-import PluginOperationPanel from './PluginOperationPanel'
-import { isActivePluginOperation, usePluginOperations } from '../../lib/use-plugin-operations'
+import QueueUpgradeConfirmDialog from './QueueUpgradeConfirmDialog'
+import PluginQueueToolbar from './PluginQueueToolbar'
+import { canQueuePluginUpgrade } from '../../lib/plugin-upgrade-queue-ui'
+import { usePluginQueueCompletion } from '../../lib/plugin-queue-completion'
+import { pluginQueueIntents } from '../../lib/plugin-queue-intents'
+import {
+  isActivePluginOperation,
+  usePluginOperations,
+  type PluginOperationsActivity
+} from '../../lib/use-plugin-operations'
 import { pluginOperationFeedback } from '../../lib/plugin-operation-feedback'
+import { pluginOperationActivity } from '../../lib/plugin-operation-activity'
 import type { UpgradeOutcome } from './UpgradeConfirmDialog'
 import {
   PluginRow,
@@ -69,8 +78,12 @@ interface RestartPrompt {
 }
 
 /** 实例详情的插件管理卡：列表、检查、安装与官方回执对应的生效提醒。 */
-export default function PluginsCard(props: { t: Translator; instanceId: string }): ReactNode {
-  const { t, instanceId } = props
+export default function PluginsCard(props: {
+  t: Translator
+  instanceId: string
+  onOperationState?: (state: PluginOperationsActivity) => void
+}): ReactNode {
+  const { t, instanceId, onOperationState } = props
   const toast = useAppStore((state) => state.toast)
   const language = useAppStore((state) => state.language)
   const setPendingOpen = useAppStore((state) => state.setPendingOpen)
@@ -96,9 +109,11 @@ export default function PluginsCard(props: { t: Translator; instanceId: string }
   const [showInstall, setShowInstall] = useState(false)
   const [removeTarget, setRemoveTarget] = useState<RemoveTarget | null>(null)
   const [upgradeTarget, setUpgradeTarget] = useState<UpgradeTarget | null>(null)
+  const [queueTarget, setQueueTarget] = useState<UpgradeTarget | null>(null)
   const [versionTarget, setVersionTarget] = useState<{
     plugin: PluginInfo
     catalog?: PluginVersionCatalog
+    queued?: boolean
   } | null>(null)
   const [policyBusy, setPolicyBusy] = useState<Record<string, boolean>>({})
   const policyRevision = useRef(new Map<string, number>())
@@ -116,6 +131,9 @@ export default function PluginsCard(props: { t: Translator; instanceId: string }
   /** 按关键词过滤后的列表，再把已禁用插件沉到末尾；两者都不改变组内的包名升序。 */
   const visiblePlugins =
     plugins === null ? null : orderPluginsForDisplay(filterPluginNames(plugins, filter))
+  const inventorySnapshotAt = plugins?.find(
+    (plugin) => plugin.inventorySnapshotAt
+  )?.inventorySnapshotAt
 
   /**
    * 拉取插件列表与持久化的检查状态。keepChecks=true 时保留内存里的检查结果（只按最新列表
@@ -197,6 +215,9 @@ export default function PluginsCard(props: { t: Translator; instanceId: string }
   const backgroundInstalls = useSyncExternalStore(subscribePluginInstalls, () =>
     pendingPluginInstalls(instanceId)
   )
+  const unresolvedQueueIntents = useSyncExternalStore(pluginQueueIntents.subscribe, () =>
+    pluginQueueIntents.list(instanceId)
+  )
   /**
    * 上一次次渲染的在飞安装数量：减少说明有一次安装收尾，刷新列表以取到最新状态
    * （对话框收起后本卡是唯一收尾方）。计数不变时不再触发，不会自激刷新。
@@ -255,33 +276,56 @@ export default function PluginsCard(props: { t: Translator; instanceId: string }
   const checkOf = (name: string): PluginCheckState => checks[name] ?? initialCheckState
   const localMutationPending =
     backgroundInstalls.length > 0 ||
+    unresolvedQueueIntents.length > 0 ||
     Object.values(busy).some((row) => row.upgrading || row.removing || row.toggling)
-  const { operations, error: operationError } = usePluginOperations(
-    instanceId,
-    localMutationPending,
-    (operation) => {
-      const msg = operation.error ?? t('detail.plugin.operation.error')
-      const logKey =
-        operation.kind === 'install'
-          ? 'detail.plugin.log.installFailed'
-          : operation.kind === 'upgrade'
-            ? 'detail.plugin.log.upgradeFailed'
-            : 'detail.plugin.log.removeFailed'
-      const toastKey =
-        operation.kind === 'install'
-          ? 'detail.plugin.installFailed'
-          : operation.kind === 'upgrade'
-            ? 'detail.plugin.upgradeFailed'
-            : 'detail.plugin.removeFailed'
-      const spec = operation.targetVersion
+  const {
+    operations,
+    error: operationError,
+    refresh: refreshOperations
+  } = usePluginOperations(instanceId, localMutationPending, (operation) => {
+    const msg = operation.error ?? t('detail.plugin.operation.error')
+    const logKey =
+      operation.kind === 'install'
+        ? 'detail.plugin.log.installFailed'
+        : operation.kind === 'upgrade'
+          ? 'detail.plugin.log.upgradeFailed'
+          : 'detail.plugin.log.removeFailed'
+    const toastKey =
+      operation.kind === 'install'
+        ? 'detail.plugin.installFailed'
+        : operation.kind === 'upgrade'
+          ? 'detail.plugin.upgradeFailed'
+          : 'detail.plugin.removeFailed'
+    const spec = operation.targetVersion
+      ? `${operation.name}@${operation.targetVersion}`
+      : operation.name
+    logActivity(t(logKey, { name: operation.name, spec, msg }))
+    toast('err', t(toastKey, { msg }))
+  })
+  const activeOperations = operations.filter(isActivePluginOperation)
+  useEffect(() => {
+    pluginQueueIntents.observe(operations)
+    onOperationState?.({
+      instanceId,
+      operations,
+      error: operationError,
+      onChanged: refreshOperations
+    })
+    for (const operation of operations.filter(isActivePluginOperation)) {
+      const target = operation.targetVersion
         ? `${operation.name}@${operation.targetVersion}`
         : operation.name
-      logActivity(t(logKey, { name: operation.name, spec, msg }))
-      toast('err', t(toastKey, { msg }))
+      pluginOperationActivity.observe(operation, () =>
+        logActivity(
+          [target, t(`detail.plugin.operation.${operation.phase}`), operation.detail]
+            .filter(Boolean)
+            .join(' · ')
+        )
+      )
     }
-  )
-  const activeOperations = operations.filter(isActivePluginOperation)
+  }, [instanceId, operations, operationError, onOperationState, logActivity, t, refreshOperations])
   const previousActiveOperations = useRef(new Set<string>())
+  const inventoryRefreshPending = useRef(false)
   useEffect(() => {
     const active = new Set(
       operations.filter(isActivePluginOperation).map((operation) => operation.operationId)
@@ -292,7 +336,15 @@ export default function PluginsCard(props: { t: Translator; instanceId: string }
         !active.has(operation.operationId)
     )
     previousActiveOperations.current = active
-    if (completed) void load({ keepChecks: true })
+    if (completed) inventoryRefreshPending.current = true
+    const executing = operations.some(
+      (operation) =>
+        isActivePluginOperation(operation) && !['queued', 'paused'].includes(operation.phase)
+    )
+    if (inventoryRefreshPending.current && !executing) {
+      inventoryRefreshPending.current = false
+      void load({ keepChecks: true })
+    }
   }, [operations, load])
   const profileBusy = localMutationPending || activeOperations.length > 0
   const eligibility = (plugin: PluginInfo): ReturnType<typeof pluginCheckEligibility> =>
@@ -539,6 +591,21 @@ export default function PluginsCard(props: { t: Translator; instanceId: string }
     toast('ok', t('detail.plugin.mutationDone'), t('detail.plugin.appliedHint', { name }))
   }
 
+  usePluginQueueCompletion(operations, (operation) => {
+    logActivity(
+      t('detail.plugin.log.upgraded', {
+        name: operation.name,
+        version: operation.targetVersion ?? '—'
+      })
+    )
+    setChecks((prev) => {
+      const next = { ...prev }
+      delete next[operation.name]
+      return next
+    })
+    afterMutation(operation.name, operation.result!.application, operation.result!.refreshWarning)
+  })
+
   /**
    * 升级执行与收尾：留痕、清掉该插件的检查标记、刷新列表，最后按生效口径提示。
    * 失败把 message 交回二次确认对话框就地显示，对话框据此保持打开。
@@ -701,7 +768,7 @@ export default function PluginsCard(props: { t: Translator; instanceId: string }
 
   return (
     <div className="card plugins-card selectable" data-testid="plugins-card">
-      <div className="card-head">
+      <div className="card-head" data-testid="plugins-card-header">
         <div className="row" style={{ gap: 10 }}>
           <h3>{t('detail.plugin.title')}</h3>
           {/* 名称/包名搜索：过滤当前列表（含批量检查范围），数据不重新拉取。 */}
@@ -718,7 +785,14 @@ export default function PluginsCard(props: { t: Translator; instanceId: string }
             />
           </label>
         </div>
-        <div className="row" style={{ gap: 8 }}>
+        <div className="row plugins-card-head-actions">
+          <PluginQueueToolbar
+            t={t}
+            instanceId={instanceId}
+            operations={operations}
+            error={operationError}
+            onChanged={refreshOperations}
+          />
           {/* 后台安装：对话框已收起、安装仍在执行时显示在装规格；结束后自动消失并刷新列表。 */}
           {backgroundInstalls.length > 0 && (
             <span className="meta" data-testid="plugins-background-install">
@@ -768,22 +842,11 @@ export default function PluginsCard(props: { t: Translator; instanceId: string }
           {batchSummary}
         </p>
       )}
-      {operationError && (
-        <p className="meta err-text" role="status">
-          {t('detail.plugin.operation.queryFailed', { msg: operationError })}
+      {inventorySnapshotAt && (
+        <p className="meta" role="status" data-testid="plugins-inventory-cached">
+          {t('detail.plugin.queue.inventoryCached', { time: fmtLogTime(inventorySnapshotAt) })}
         </p>
       )}
-      {activeOperations.map((operation) => (
-        <PluginOperationPanel
-          key={operation.operationId}
-          t={t}
-          instanceId={instanceId}
-          operation={operation}
-          operationId={operation.operationId}
-          error={operationError}
-        />
-      ))}
-
       {autoDisabled !== null && (
         <div className="plugin-auto-disabled" data-testid="plugins-auto-disabled">
           <Icon name="alert" />
@@ -843,11 +906,40 @@ export default function PluginsCard(props: { t: Translator; instanceId: string }
               batchChecking={checkingAll}
               policyBusy={policyBusy[plugin.name] ?? false}
               profileBusy={profileBusy}
+              queueAvailable={canQueuePluginUpgrade({
+                name: plugin.name,
+                hasCatalog: Boolean(checkOf(plugin.name).result?.catalog?.versions.length),
+                profileBusy,
+                policyBusy:
+                  (policyBusy[plugin.name] ?? false) ||
+                  Object.values(rowBusy(plugin.name)).some(Boolean),
+                locked: Boolean(plugin.versionLock),
+                operations
+              })}
+              operationBusy={
+                Object.values(rowBusy(plugin.name)).some(Boolean) ||
+                activeOperations.some((operation) => operation.name === plugin.name)
+              }
+              unresolvedQueueIntent={unresolvedQueueIntents.some(
+                (intent) => intent.name === plugin.name
+              )}
               onVersionLock={() => void toggleVersionLock(plugin)}
               onCheck={() => void runCheck(plugin.name)}
-              onSelectVersion={() =>
-                setVersionTarget({ plugin, catalog: checkOf(plugin.name).result?.catalog })
-              }
+              onSelectVersion={() => {
+                const intent = pluginQueueIntents.get(instanceId, plugin.name)
+                if (intent)
+                  setQueueTarget({
+                    name: intent.name,
+                    version: intent.version,
+                    registry: intent.registry
+                  })
+                else
+                  setVersionTarget({
+                    plugin,
+                    catalog: checkOf(plugin.name).result?.catalog,
+                    queued: profileBusy
+                  })
+              }}
               onToggleEnabled={(enabled) => void runToggle(plugin.name, enabled)}
               onRemove={() => setRemoveTarget({ name: plugin.name })}
               onOpenLink={openLink}
@@ -873,10 +965,36 @@ export default function PluginsCard(props: { t: Translator; instanceId: string }
           instanceId={instanceId}
           plugin={versionTarget.plugin}
           catalog={versionTarget.catalog}
+          cachedOnly={versionTarget.queued}
           onClose={() => setVersionTarget(null)}
           onSelect={(version, registry) => {
             setVersionTarget(null)
-            setUpgradeTarget({ name: versionTarget.plugin.name, version, registry })
+            if (versionTarget.queued)
+              setQueueTarget({ name: versionTarget.plugin.name, version, registry })
+            else setUpgradeTarget({ name: versionTarget.plugin.name, version, registry })
+          }}
+        />
+      )}
+
+      {queueTarget !== null && (
+        <QueueUpgradeConfirmDialog
+          key={`${instanceId}:${queueTarget.name}:${queueTarget.version}`}
+          t={t}
+          instanceId={instanceId}
+          name={queueTarget.name}
+          version={queueTarget.version}
+          registry={queueTarget.registry}
+          queueBusy={profileBusy}
+          onChanged={refreshOperations}
+          onClose={() => setQueueTarget(null)}
+          onAccepted={(operation) => {
+            logActivity(
+              t('detail.plugin.queue.accepted', {
+                name: operation.name,
+                version: operation.targetVersion ?? queueTarget.version
+              })
+            )
+            refreshOperations()
           }}
         />
       )}

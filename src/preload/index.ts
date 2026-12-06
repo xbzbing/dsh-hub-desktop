@@ -145,6 +145,10 @@ const bridge: DshHubBridge = {
       ipcRenderer.invoke(PLUGIN_IPC.packageInfo, id, name, version),
     upgrade: (id: string, name: string, version: string, options?: PluginUpgradeOptions) =>
       ipcRenderer.invoke(PLUGIN_IPC.upgrade, id, name, version, options),
+    previewUpgradeQueueApproval: (id, name, version, options) =>
+      ipcRenderer.invoke(PLUGIN_IPC.previewUpgradeQueueApproval, id, name, version, options ?? {}),
+    enqueueUpgrade: (id, input) => ipcRenderer.invoke(PLUGIN_IPC.enqueueUpgrade, id, input),
+    resumeUpgradeQueue: (id) => ipcRenderer.invoke(PLUGIN_IPC.resumeUpgradeQueue, id),
     remove: (id: string, name: string, options?: PluginRemoveOptions) =>
       ipcRenderer.invoke(PLUGIN_IPC.remove, id, name, options),
     setEnabled: (id: string, name: string, enabled: boolean) =>

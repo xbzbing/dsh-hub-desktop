@@ -3,10 +3,17 @@ import type { Translator } from '@shared/i18n'
 import { Modal } from '../Modal'
 import { formatActivity } from '../../lib/activity-format'
 import type { ActivityLine } from '../../store'
+import {
+  isActivePluginOperation,
+  type PluginOperationsActivity
+} from '../../lib/use-plugin-operations'
+import PluginOperationPanel from './PluginOperationPanel'
+import { pluginQueuePresentation } from '../../lib/plugin-upgrade-queue-ui'
 
 export interface ActivityLogBarProps {
   t: Translator
   activity: ActivityLine[] | undefined
+  pluginActivity?: PluginOperationsActivity
   showMore: boolean
   setShowMore: (value: boolean) => void
   onCopy: () => void
@@ -21,6 +28,14 @@ export default function ActivityLogBar(props: ActivityLogBarProps): ReactNode {
   const logBodyRef = useRef<HTMLDivElement | null>(null)
   const logMoreRef = useRef<HTMLDivElement | null>(null)
   const latestLine = activity?.at(-1)
+  const operations =
+    props.pluginActivity?.operations.filter(
+      (item) => isActivePluginOperation(item) && item.phase !== 'queued' && item.phase !== 'paused'
+    ) ?? []
+  const queue = pluginQueuePresentation(operations)
+  const operation = queue.primary
+  const operationError = props.pluginActivity?.error
+  const operationInstanceId = props.pluginActivity?.instanceId
 
   // 信息栏固定单行：最新一条若本身含多行（如带换行的错误），只取最后一个非空行；
   // 过长再由 CSS 截断省略，不换行、不出滚动条。完整内容去「更多」弹层看。
@@ -43,13 +58,38 @@ export default function ActivityLogBar(props: ActivityLogBarProps): ReactNode {
     <>
       <div className="detail-logbar" data-testid="detail-logbar">
         <div className="detail-logbar__body" ref={logBodyRef} data-testid="detail-logbar-body">
-          <p className="detail-logbar__line num" title={singleLine}>
-            {singleLine}
-          </p>
+          {operation && props.pluginActivity ? (
+            <PluginOperationPanel
+              key={operation.operationId}
+              t={t}
+              instanceId={props.pluginActivity.instanceId}
+              operation={operation}
+              operationId={operation.operationId}
+              error={operationError}
+              presentation="logbar"
+              readOnly
+            />
+          ) : (
+            <p
+              className={`detail-logbar__line num${operationError ? ' err-text' : ''}`}
+              title={
+                operationError
+                  ? t('detail.plugin.operation.queryFailed', { msg: operationError })
+                  : singleLine
+              }
+            >
+              {operationError
+                ? t('detail.plugin.operation.queryFailed', { msg: operationError })
+                : singleLine}
+            </p>
+          )}
         </div>
         <button
           className="btn btn-ghost btn-sm"
-          onClick={() => setShowMore(true)}
+          onClick={() => {
+            props.pluginActivity?.onChanged?.()
+            setShowMore(true)
+          }}
           data-testid="detail-logbar-more"
         >
           {t('detail.log.more')}
@@ -106,6 +146,18 @@ export default function ActivityLogBar(props: ActivityLogBarProps): ReactNode {
                 </p>
               ))
             )}
+            {operationInstanceId &&
+              queue.ordered.map((item) => (
+                <PluginOperationPanel
+                  key={item.operationId}
+                  t={t}
+                  instanceId={operationInstanceId}
+                  operation={item}
+                  operationId={item.operationId}
+                  error={operationError}
+                  readOnly
+                />
+              ))}
           </div>
         </Modal>
       )}

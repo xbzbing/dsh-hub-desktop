@@ -224,6 +224,12 @@ export const PLUGIN_IPC = {
   securityCheck: 'plugin:securityCheck',
   /** 升级到指定版本（显式版本，非 latest；可从所选安装源取该版本）。 */
   upgrade: 'plugin:upgrade',
+  /** 等待安全只读窗口，生成单项精确升级的主进程确认快照。 */
+  previewUpgradeQueueApproval: 'plugin:previewUpgradeQueueApproval',
+  /** 将独立确认的升级意图加入串行队列；返回接受回执而非完成结果。 */
+  enqueueUpgrade: 'plugin:enqueueUpgrade',
+  /** 普通失败暂停后重新预检剩余项，不重试失败项或解除隔离。 */
+  resumeUpgradeQueue: 'plugin:resumeUpgradeQueue',
   /** 卸载插件。 */
   remove: 'plugin:remove',
   /** 启用/禁用插件（改 profile 加载清单，保留依赖）。 */
@@ -294,6 +300,23 @@ export const PLUGIN_UPGRADE_OPTIONS_SCHEMA = z.object({
 })
 
 export type PluginUpgradeOptions = z.infer<typeof PLUGIN_UPGRADE_OPTIONS_SCHEMA>
+
+export const PLUGIN_QUEUE_PREVIEW_OPTIONS_SCHEMA = z.object({
+  registry: PLUGIN_REGISTRY_SCHEMA.optional(),
+  /** 可通过 cancelOperation 取消尚在等待或准备的预览。 */
+  requestId: z.string().uuid().optional()
+})
+export type PluginQueuePreviewOptions = z.infer<typeof PLUGIN_QUEUE_PREVIEW_OPTIONS_SCHEMA>
+
+export const PLUGIN_ENQUEUE_UPGRADE_SCHEMA = z
+  .object({
+    approvalId: z.string().uuid(),
+    operationId: z.string().uuid(),
+    securityAcknowledged: z.boolean(),
+    compatibilityAcknowledged: z.boolean()
+  })
+  .strict()
+export type PluginEnqueueUpgradeInput = z.infer<typeof PLUGIN_ENQUEUE_UPGRADE_SCHEMA>
 
 /** 卸载的操作标识用于关联回执，不授予额外操作权限。 */
 export const PLUGIN_REMOVE_OPTIONS_SCHEMA = z.object({
@@ -471,6 +494,8 @@ export type { PluginRegistryOption }
 export interface PluginInfo {
   name: string
   version: string
+  /** 繁忙时返回的最近稳定清单快照时刻；缺省表示本次读取。 */
+  inventorySnapshotAt?: string
   /** 本地化标题（locale/<lang>.json 的 meta.title）；null 时渲染层回落包名。 */
   title: string | null
   description: string | null
@@ -554,6 +579,8 @@ export interface PluginVersionCatalog {
 }
 
 export type PluginOperationPhase =
+  | 'queued'
+  | 'paused'
   | 'preparing'
   | 'stopping'
   | 'removing'
@@ -564,6 +591,23 @@ export type PluginOperationPhase =
   | 'done'
   | 'error'
   | 'cancelled'
+
+export interface PluginQueuePauseReason {
+  code: 'failure' | 'confirmation-changed' | 'quarantined' | 'shutdown'
+  /** 已脱敏的说明；不包含连接凭据或执行路径。 */
+  message: string
+}
+
+/** 主进程内存中的确认只在本次 Hub 运行中有效，不可用于跨重启重放。 */
+export interface PluginUpgradeQueueApproval {
+  approvalId: string
+  expiresAt: string
+  previewSource: 'fresh' | 'cached'
+  /** 目标与已装清单的稳定快照时刻，不是缓存报告重新取数的时刻。 */
+  baselineAt: string
+  plan: PluginInstallPlan
+  report: PluginSecurityReport
+}
 
 export interface PluginOperationSnapshot {
   operationId: string
@@ -577,6 +621,9 @@ export interface PluginOperationSnapshot {
   error: string | null
   result: PluginMutationResult | null
   updatedAt: string
+  /** 同 canonical profile 的待执行顺序；运行中与终态为 null。 */
+  queuePosition?: number | null
+  pauseReason?: PluginQueuePauseReason | null
 }
 
 /** 插件检查升级结果。 */

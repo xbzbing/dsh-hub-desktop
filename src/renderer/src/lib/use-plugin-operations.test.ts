@@ -22,6 +22,8 @@ describe('plugin operation observer', () => {
     for (const phase of ['done', 'error', 'cancelled'] as const)
       expect(isActivePluginOperation({ ...operation, phase })).toBe(false)
     expect(isActivePluginOperation({ ...operation, phase: 'restoring' })).toBe(true)
+    expect(isActivePluginOperation({ ...operation, phase: 'queued' })).toBe(true)
+    expect(isActivePluginOperation({ ...operation, phase: 'paused' })).toBe(true)
   })
   it('idle mount queries once without starting a timer', async () => {
     vi.useFakeTimers()
@@ -186,5 +188,47 @@ describe('plugin operation observer', () => {
     expect(onSnapshot).not.toHaveBeenCalled()
     expect(onError).toHaveBeenLastCalledWith('disconnected')
     stopError()
+  })
+  it('resets the finite tracking budget only for actual operation/phase progress', async () => {
+    vi.useFakeTimers()
+    const snapshots = [
+      operation,
+      { ...operation, detail: 'more bytes', updatedAt: 'new timestamp' },
+      { ...operation, phase: 'installing' },
+      { ...operation, phase: 'validating' },
+      { ...operation, phase: 'done' }
+    ]
+    const query = vi.fn().mockImplementation(async () => ({ ok: true, value: [snapshots.shift()] }))
+    const onError = vi.fn()
+    const stop = observePluginOperations({
+      query,
+      pending: false,
+      onSnapshot: vi.fn(),
+      onError,
+      maxPolls: 3
+    })
+    await vi.runAllTimersAsync()
+    expect(query).toHaveBeenCalledTimes(5)
+    expect(onError).not.toHaveBeenCalledWith('Operation tracking limit reached')
+    stop()
+  })
+  it('stops idle paused polling but continues tracking queued work behind active execution', async () => {
+    vi.useFakeTimers()
+    const paused = { ...operation, phase: 'paused' }
+    const queued = { ...operation, operationId: 'B', phase: 'queued' }
+    const query = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, value: [operation, queued] })
+      .mockResolvedValueOnce({ ok: true, value: [{ ...operation, phase: 'error' }, paused] })
+    const stop = observePluginOperations({
+      query,
+      pending: false,
+      onSnapshot: vi.fn(),
+      onError: vi.fn()
+    })
+    await vi.runAllTimersAsync()
+    expect(query).toHaveBeenCalledTimes(2)
+    expect(vi.getTimerCount()).toBe(0)
+    stop()
   })
 })

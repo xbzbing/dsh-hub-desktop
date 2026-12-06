@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import { pluginMessage } from './plugin-messages'
+import { PluginUpdateRecoveryError } from './plugin-update-errors'
 import type {
   LocalInstance,
   PluginInfo,
@@ -95,6 +96,8 @@ interface UpdateRequest {
   enable: boolean
   securityAcknowledged: boolean
   compatibilityAcknowledged: boolean
+  /** 主进程排队授权的最终复核；不接受 renderer 提供的回调或执行选项。 */
+  validateConfirmation?(integrity: string): Promise<void>
 }
 
 function object(value: unknown): Record<string, unknown> {
@@ -290,7 +293,10 @@ export function createPluginUpdateExecutor(deps: PluginUpdateExecutorDeps) {
               previous,
               enable: request.enable,
               incompatible: !compatibility,
-              hasHostSide: Boolean(meta.dsh && object(meta.dsh).bundle)
+              hasHostSide: Boolean(meta.dsh && object(meta.dsh).bundle),
+              validateConfirmation: request.validateConfirmation
+                ? () => request.validateConfirmation!(artifact.integrity)
+                : undefined
             },
             control
           )
@@ -312,6 +318,7 @@ export function createPluginUpdateExecutor(deps: PluginUpdateExecutorDeps) {
           pluginMessage('main.plugin.update.managedRequired')
         )
       }
+      await request.validateConfirmation?.(artifact.integrity)
       await control.closeCancellation()
       // 旧的注入接口只用于离线适配；不得授予停止运行实例的许可。
       release ??= await deps.prepareRuntime(instance, false, () =>
@@ -370,8 +377,7 @@ export function createPluginUpdateExecutor(deps: PluginUpdateExecutorDeps) {
         } catch (restoreError) {
           const restoreReason =
             restoreError instanceof Error ? restoreError.message : String(restoreError)
-          throw new InstanceStoreError(
-            'invalid-state',
+          throw new PluginUpdateRecoveryError(
             pluginMessage('main.plugin.update.restoreFailed', { reason, restoreReason })
           )
         }

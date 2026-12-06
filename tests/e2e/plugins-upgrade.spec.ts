@@ -103,19 +103,21 @@ test('升级二次确认：弹窗给出目标版本，取消不执行、确认�
   await factsToggle.click()
   await expect(versionRow).toBeVisible()
 
-  // 更新说明默认收起；查看正文不改动版本、安全检查或升级授权。
+  // 非空更新说明返回后自动展开；手动收起/重开不改动版本、安全检查或升级授权。
   const notesToggle = win.getByTestId('install-confirm-notes-toggle')
   const notes = win.getByTestId('install-confirm-notes')
-  await expect(notesToggle).toHaveAttribute('aria-expanded', 'false')
-  await expect(notes).toBeHidden()
-  await notesToggle.click()
-  await expect(notesToggle).toHaveAttribute('aria-expanded', 'true')
+  await expect(notesToggle).toHaveAttribute('aria-expanded', 'true', {
+    timeout: E2E_TIMEOUT.operation
+  })
   await expect(notes.locator('h1')).toHaveText('Fixture release', {
     timeout: E2E_TIMEOUT.operation
   })
   await notesToggle.click()
   await expect(notesToggle).toHaveAttribute('aria-expanded', 'false')
   await expect(notes).toBeHidden()
+  await notesToggle.click()
+  await expect(notesToggle).toHaveAttribute('aria-expanded', 'true')
+  await expect(notes.locator('h1')).toHaveText('Fixture release')
   expect((await readMutations(fixture.mutationLog)).length).toBe(before)
 
   // 无风险时安全检查默认收起；展开它会让安装源自动收起，把纵向空间让给检查结果。

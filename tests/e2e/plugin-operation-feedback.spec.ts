@@ -87,8 +87,10 @@ async function errorToasts(): Promise<string[]> {
   return win.evaluate(() => (window as unknown as { __errorToasts: string[] }).__errorToasts)
 }
 
-const listPanels = () =>
-  win.getByTestId('plugins-card').locator(':scope > [data-testid="plugin-operation-panel"]')
+// 升级/安装对话框也渲染在卡片根节点内，列表日志只能按列表容器统计。
+const listPanels = () => win.getByTestId('plugin-list').getByTestId('plugin-operation-panel')
+
+const logPanel = () => win.getByTestId('detail-logbar').getByTestId('plugin-operation-panel')
 
 test('foreground installation keeps dialog and log feedback without an extra toast, including after reload', async () => {
   await trackFeedback()
@@ -131,26 +133,59 @@ for (const recovery of ['renderer reload', 'page remount'] as const) {
       win.getByTestId('upgrade-confirm-dialog').getByTestId('plugin-operation-panel')
     ).toContainText('准备资源与核验')
     await win.getByTestId('upgrade-confirm-background').click()
-    await expect(listPanels()).toHaveCount(1)
-    const operationId = (await listPanels().locator('.num').textContent())!.trim()
+    await expect(listPanels()).toHaveCount(0)
+    await expect(logPanel()).toContainText('demo-plugin@1.2.0 · 准备资源与核验')
+    const snapshots = await win.evaluate((id) => window.dshHub.plugin.operations(id), instanceId)
+    expect(snapshots.ok).toBe(true)
+    if (!snapshots.ok) throw new Error('Operation snapshots are required for in-flight recovery')
+    const operation = snapshots.value.find(
+      (item) => item.name === 'demo-plugin' && item.targetVersion === '1.2.0' && item.canCancel
+    )
+    expect(operation?.phase).toBe('preparing')
+    const operationId = operation!.operationId
+    await expect(logPanel().locator('.num')).toHaveCount(0)
+    await expect(logPanel()).not.toContainText(operationId)
     if (recovery === 'renderer reload') await win.reload()
     else {
       await win.getByTestId('brand').click()
       await expect(win.getByTestId('view-home')).toBeVisible()
     }
     await openDetail(win)
-    await expect(listPanels()).toContainText(operationId)
+    await expect(listPanels()).toHaveCount(0)
+    await expect(logPanel()).toContainText('demo-plugin@1.2.0 · 准备资源与核验')
+    await expect(logPanel()).not.toContainText(operationId)
+    await win.getByTestId('detail-logbar-more').click()
+    const fullPanel = win.getByTestId('log-more-body').getByTestId('plugin-operation-panel')
+    await expect(fullPanel.locator('.num')).toHaveText(operationId)
+    await expect(fullPanel).toContainText('demo-plugin')
+    await expect(fullPanel).toContainText('1.2.0')
+    if (operation!.detail) await expect(fullPanel).toContainText(operation!.detail)
+    await expect(
+      win
+        .getByTestId('log-more-body')
+        .locator('.detail-logmore__line')
+        .filter({ hasText: 'demo-plugin@1.2.0 · 准备资源与核验' })
+    ).toHaveCount(1)
+    await win.keyboard.press('Escape')
+    await expect(win.getByTestId('log-more')).toBeHidden()
     await expect(win.getByTestId('plugins-install-btn')).toBeDisabled()
     await expect(win.getByTestId('detail-logbar-body')).toContainText('已恢复旧版本', {
       timeout: E2E_TIMEOUT.operation
     })
     await expect.poll(errorToasts).toEqual([expect.stringContaining('已恢复旧版本')])
     await expect(listPanels()).toHaveCount(0)
+    await expect(logPanel()).toHaveCount(0)
     await expect(win.getByTestId('plugins-install-btn')).toBeEnabled()
     await expect(win.getByTestId('plugin-row-demo-plugin')).toContainText('1.0.0')
     await win.getByTestId('detail-logbar-more').click()
     await expect(
       win.getByTestId('log-more-body').locator('p').filter({ hasText: '升级失败' })
+    ).toHaveCount(1)
+    await expect(
+      win
+        .getByTestId('log-more-body')
+        .locator('.detail-logmore__line')
+        .filter({ hasText: 'demo-plugin@1.2.0 · 准备资源与核验' })
     ).toHaveCount(1)
     await win.keyboard.press('Escape')
     await win.getByTestId('brand').click()

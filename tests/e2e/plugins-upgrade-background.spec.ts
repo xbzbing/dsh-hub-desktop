@@ -90,7 +90,10 @@ test('升级开始后不可取消：只能放到后台，切走再回来仍显�
   await background.click()
   await expect(dialog).toBeHidden()
   await expect(win.getByTestId('plugin-upgrade-demo-plugin')).toBeDisabled()
-  await expect(win.getByTestId('plugin-operation-panel')).toContainText('demo-plugin')
+  const logPanel = win.getByTestId('detail-logbar').getByTestId('plugin-operation-panel')
+  await expect(logPanel).toContainText(`demo-plugin@${LATEST_VERSION}`)
+  await expect(logPanel.locator('.num')).toHaveCount(0)
+  await expect(win.getByTestId('plugins-card').getByTestId('plugin-operation-panel')).toHaveCount(0)
   await expect(win.getByTestId('plugin-remove-demo-plugin')).toBeDisabled()
 
   // 回总览再进详情：插件卡重新挂载后仍按登记表认出这行在升级。
@@ -100,7 +103,8 @@ test('升级开始后不可取消：只能放到后台，切走再回来仍显�
   await expect(win.getByTestId('plugin-row-demo-plugin')).toBeVisible({
     timeout: E2E_TIMEOUT.operation
   })
-  await expect(win.getByTestId('plugin-operation-panel')).toContainText('demo-plugin')
+  await expect(logPanel).toContainText(`demo-plugin@${LATEST_VERSION}`)
+  await expect(win.getByTestId('plugins-card').getByTestId('plugin-operation-panel')).toHaveCount(0)
   await expect(win.getByTestId('plugin-remove-demo-plugin')).toBeDisabled()
 
   // 后台升级按 remove → add 完成；列表刷新后升级标记消失，信息栏留有升级记录。
@@ -120,7 +124,7 @@ test('升级开始后不可取消：只能放到后台，切走再回来仍显�
   await expect(win.getByTestId('log-more')).toBeHidden()
 })
 
-test('同 profile 后台升级互斥：期间不能确认另一插件，完成后可独立打开确认框', async () => {
+test('同 profile 后台升级期间另一插件只能排队，完成后可独立打开确认框', async () => {
   // 两个插件 + 慢速变更：制造「后台升级尚未完成时又打开另一个插件确认框」的窗口。
   await relaunch({ DSH_E2E_PLUGIN_MUTATION_DELAY_MS: '3000', DSH_E2E_PLUGIN_SECOND: '1' })
 
@@ -144,9 +148,26 @@ test('同 profile 后台升级互斥：期间不能确认另一插件，完成�
   await win.getByTestId('upgrade-confirm-background').click()
   await expect(dialog).toBeHidden()
 
-  // 同 profile 更新写操作必须互斥，不能在运行中开启另一个安装授权。
-  await expect(win.getByTestId('plugin-upgrade-other-plugin')).toBeDisabled()
+  // 同一 profile 的写入仍然互斥：忙碌时不能新开安装，另一个插件只能进入排队确认。
   await expect(win.getByTestId('plugins-install-btn')).toBeDisabled()
+  const queued = win.getByTestId('plugin-upgrade-other-plugin')
+  await expect(queued).toBeEnabled()
+  await expect(queued).toHaveAttribute('aria-label', '排队升级')
+  await queued.click()
+  const versions = win.getByTestId('plugin-version-dialog')
+  await expect(versions).toBeVisible()
+  await versions.locator('input[type="radio"][value="1.1.0"]').check()
+  await win.getByTestId('plugin-version-continue').click()
+  const queueDialog = win.getByTestId('queue-upgrade-confirm-dialog')
+  await expect(queueDialog).toBeVisible()
+  await expect(win.getByTestId('queue-upgrade-baseline')).toContainText('已检查快照', {
+    timeout: E2E_TIMEOUT.operation
+  })
+  // 只打开排队确认不会下发任何变更。
+  expect((await readMutations(fixture.mutationLog)).length).toBe(before)
+  await win.getByTestId('queue-upgrade-close').click()
+  await expect(queueDialog).toBeHidden()
+  expect((await readMutations(fixture.mutationLog)).length).toBe(before)
 
   // 等 demo-plugin 的后台升级跑完（变更日志凑满 remove + add），再留出收尾窗口：
   // 收尾不得作用到此刻打开的确认框上（修复前会把它关掉，表现为「点谁的升级都被放到后台」）。
@@ -155,9 +176,20 @@ test('同 profile 后台升级互斥：期间不能确认另一插件，完成�
       timeout: E2E_TIMEOUT.operation
     })
     .toBe(before + 2)
-  await expect(win.getByTestId('plugin-upgrade-other-plugin')).toBeEnabled({
-    timeout: E2E_TIMEOUT.operation
-  })
+  // 变更日志先于操作收尾：等 demo-plugin 真正结束，否则此时点开仍是排队确认。
+  await expect
+    .poll(
+      async () =>
+        win.evaluate(async (id) => {
+          const result = await window.dshHub.plugin.operations(id)
+          return result.ok
+            ? (result.value.find((row) => row.name === 'demo-plugin' && row.phase === 'done')
+                ?.operationId ?? null)
+            : null
+        }, instanceId),
+      { timeout: E2E_TIMEOUT.operation }
+    )
+    .not.toBeNull()
   await openUpgradeConfirmation(win, 'other-plugin')
   await expect(dialog).toBeVisible()
   await expect(win.getByTestId('install-confirm-name')).toHaveText('other-plugin')
@@ -212,7 +244,9 @@ async function assertModalFocusTrap(): Promise<void> {
   }
 }
 
-async function assertModalReachable(): Promise<Awaited<ReturnType<typeof modalGeometry>>> {
+async function assertModalReachable(
+  expectedButtons = 2
+): Promise<Awaited<ReturnType<typeof modalGeometry>>> {
   const geometry = await modalGeometry()
   const { modal, footer, viewport } = geometry
   expect(modal.x).toBeGreaterThanOrEqual(0)
@@ -230,17 +264,19 @@ async function assertModalReachable(): Promise<Awaited<ReturnType<typeof modalGe
       await win.getByTestId('upgrade-confirm-dialog').getByTestId(button.id).click({ trial: true })
     }
   }
-  const actions = geometry.buttons.filter((button) => button.id !== 'plugin-operation-cancel')
-  expect(actions).toHaveLength(2)
-  expect(Math.abs(actions[0]!.y - actions[1]!.y)).toBeLessThanOrEqual(1)
+  expect(geometry.buttons).toHaveLength(expectedButtons)
+  const centers = geometry.buttons.map((button) => button.y + button.height / 2)
+  expect(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(1)
+  const tops = geometry.buttons.map((button) => button.y)
+  expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(1)
   await assertModalFocusTrap()
   return geometry
 }
 
-test('升级 modal 小窗口双主题保持紧凑：默认隐藏说明，准备状态只在页脚且键盘可达', async () => {
+test('升级 modal 双主题自动展开说明且页脚可达，手动收起保持紧凑并严格对齐三个准备按钮', async () => {
   // 延长准备窗口以完成布局检查；检查后取消，不等待人为延迟的预热命令跑完。
   await relaunch({
-    DSH_E2E_PLUGIN_PREPARE_DELAY_MS: '20000',
+    DSH_E2E_PLUGIN_PREPARE_DELAY_MS: '60000',
     DSH_E2E_PLUGIN_MUTATION_DELAY_MS: '3000'
   })
   await win.getByTestId('plugin-check-demo-plugin').click()
@@ -251,9 +287,12 @@ test('升级 modal 小窗口双主题保持紧凑：默认隐藏说明，准备�
   const dialog = win.getByTestId('upgrade-confirm-dialog')
   const submit = win.getByTestId('upgrade-confirm-submit')
   const notesToggle = win.getByTestId('install-confirm-notes-toggle')
+  const notes = win.getByTestId('install-confirm-notes')
   await expect(submit).toBeEnabled({ timeout: E2E_TIMEOUT.operation })
-  await expect(notesToggle).toHaveAttribute('aria-expanded', 'false')
-  await expect(win.getByTestId('install-confirm-notes')).toBeHidden()
+  await expect(notesToggle).toHaveAttribute('aria-expanded', 'true', {
+    timeout: E2E_TIMEOUT.operation
+  })
+  await expect(notes.locator('h1')).toHaveText('Fixture release')
   await expect(win.getByTestId('plugin-security-panel')).toHaveAttribute('data-verdict', 'pass')
   await expect(win.getByTestId('plugin-security-toggle')).toHaveAttribute('aria-expanded', 'false')
 
@@ -265,6 +304,7 @@ test('升级 modal 小窗口双主题保持紧凑：默认隐藏说明，准备�
     theme: string
     width: number
     height: number
+    expanded: Awaited<ReturnType<typeof modalGeometry>>
     idle: Awaited<ReturnType<typeof modalGeometry>>
     preparing?: Awaited<ReturnType<typeof modalGeometry>>
   }[] = []
@@ -273,19 +313,39 @@ test('升级 modal 小窗口双主题保持紧凑：默认隐藏说明，准备�
     await expect(win.locator('html')).toHaveAttribute('data-theme', theme)
     for (const size of sizes) {
       await win.setViewportSize(size)
+      await expect(notesToggle).toHaveAttribute('aria-expanded', 'true')
+      await expect(notes).toBeVisible()
+      const expanded = await assertModalReachable()
+      await notes.scrollIntoViewIfNeeded()
+      await expect(notes.locator('h1')).toBeInViewport()
+      expect((await modalGeometry()).footer).toEqual(expanded.footer)
+      await win.screenshot({
+        path: test
+          .info()
+          .outputPath(`upgrade-notes-open-${theme}-${size.width}x${size.height}.png`),
+        animations: 'disabled'
+      })
+      await notesToggle.click()
+      await expect(notesToggle).toHaveAttribute('aria-expanded', 'false')
+      await expect(notes).toBeHidden()
       const idle = await assertModalReachable()
       expect(idle.modal.height).toBeLessThanOrEqual(480)
-      evidence.push({ theme, ...size, idle })
+      evidence.push({ theme, ...size, expanded, idle })
       await win.screenshot({
         path: test.info().outputPath(`upgrade-idle-${theme}-${size.width}x${size.height}.png`),
         animations: 'disabled'
       })
+      await notesToggle.click()
+      await expect(notesToggle).toHaveAttribute('aria-expanded', 'true')
+      await expect(notes).toBeVisible()
     }
   }
   expect(evidence.find((item) => item.theme === 'light')!.idle.background).not.toBe(
     evidence.find((item) => item.theme === 'dark')!.idle.background
   )
 
+  await notesToggle.click()
+  await expect(notes).toBeHidden()
   await submit.click()
   const panel = dialog.locator('.modal-foot-copy').getByTestId('plugin-operation-panel')
   const cancelPreparation = panel.getByTestId('plugin-operation-cancel')
@@ -301,7 +361,12 @@ test('升级 modal 小窗口双主题保持紧凑：默认隐藏说明，准备�
     await expect(win.locator('html')).toHaveAttribute('data-theme', item.theme)
     await win.setViewportSize({ width: item.width, height: item.height })
     await expect(panel.locator('strong')).toHaveText('准备资源与核验')
-    item.preparing = await assertModalReachable()
+    item.preparing = await assertModalReachable(3)
+    expect(item.preparing.buttons.map((button) => button.id).sort()).toEqual([
+      'plugin-operation-cancel',
+      'upgrade-confirm-background',
+      'upgrade-confirm-submit'
+    ])
     expect(item.preparing.bodyScrollHeight).toBe(item.idle.bodyScrollHeight)
     expect(item.preparing.modal.height).toBeLessThanOrEqual(item.idle.modal.height + 8)
     expect(item.preparing.footerText.length).toBeLessThan(120)
@@ -312,6 +377,16 @@ test('升级 modal 小窗口双主题保持紧凑：默认隐藏说明，准备�
       animations: 'disabled'
     })
   }
+  await notesToggle.click()
+  await expect(notes).toBeVisible()
+  const preparingExpanded = await assertModalReachable(3)
+  await notes.scrollIntoViewIfNeeded()
+  await expect(notes.locator('h1')).toBeInViewport()
+  expect((await modalGeometry()).footer).toEqual(preparingExpanded.footer)
+  await win.screenshot({
+    path: test.info().outputPath('upgrade-preparing-notes-open.png'),
+    animations: 'disabled'
+  })
   const preparing = await win.evaluate((id) => window.dshHub.plugin.operations(id), instanceId)
   expect(preparing.ok).toBe(true)
   await cancelPreparation.click()
@@ -350,7 +425,7 @@ test('升级 modal 小窗口双主题保持紧凑：默认隐藏说明，准备�
   const path = test.info().outputPath('upgrade-modal-geometry.json')
   await writeFile(
     path,
-    JSON.stringify({ evidence, preparing, removing, rendererErrors }, null, 2),
+    JSON.stringify({ evidence, preparingExpanded, preparing, removing, rendererErrors }, null, 2),
     'utf8'
   )
   await test.info().attach('upgrade-modal-geometry', { path, contentType: 'application/json' })
