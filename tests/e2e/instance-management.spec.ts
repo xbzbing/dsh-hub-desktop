@@ -14,6 +14,14 @@ import {
   launchManagementFixture
 } from './instance-management-fixture'
 import type { ManagementFixtureControl } from './instance-management-fixture'
+import {
+  assertManagementGeometry,
+  assertNoOverflow,
+  managementGeometry,
+  MANAGEMENT_LAYOUT_CASES,
+  resizeManagementContent
+} from './instance-management-layout'
+import type { ManagementLayoutState, VersionGeometry } from './instance-management-layout'
 import type { DshVersionCheck } from '../../src/shared/contracts'
 import { createTranslator } from '../../src/shared/i18n'
 
@@ -25,156 +33,6 @@ const UPDATE: DshVersionCheck = {
   latest: FIXTURE_LATEST,
   hasUpdate: true,
   canUpgrade: true
-}
-
-async function resize(app: ElectronApplication, width: number): Promise<void> {
-  await app.evaluate(({ BrowserWindow }, width) => {
-    const window = BrowserWindow.getAllWindows()[0]
-    if (!window) throw new Error('Missing fixture window')
-    window.setMinimumSize(0, 0)
-    window.setContentSize(width, 960)
-  }, width)
-}
-
-async function assertNoOverflow(win: Page): Promise<void> {
-  const result = await win.getByTestId('view-detail').evaluate((detail) => {
-    const grid = detail.querySelector('.instance-management-grid') ?? detail
-    const bounds = grid.getBoundingClientRect()
-    const runtime = grid.querySelector('[data-testid="runtime-card"]')?.getBoundingClientRect()
-    const connection = grid
-      .querySelector('[data-testid="connection-card"]')
-      ?.getBoundingClientRect()
-    if (!runtime || !connection) throw new Error('Missing management cards for layout check')
-    const alignmentError =
-      window.innerWidth > 1100
-        ? Math.max(
-            Math.abs(runtime.top - connection.top),
-            Math.abs(runtime.bottom - connection.bottom)
-          )
-        : Math.max(
-            Math.abs(runtime.left - connection.left),
-            Math.abs(runtime.right - connection.right),
-            runtime.bottom - connection.top
-          )
-    const escaped = Array.from(
-      grid.querySelectorAll<HTMLElement>('.card, button, dd, summary, input')
-    )
-      .filter((element) => element.getClientRects().length > 0)
-      .filter((element) => {
-        const rect = element.getBoundingClientRect()
-        return rect.left < bounds.left - 1 || rect.right > bounds.right + 1
-      })
-      .map((element) => element.dataset.testid ?? element.tagName)
-    return {
-      escaped,
-      alignmentError,
-      cards: { runtime: runtime.toJSON(), connection: connection.toJSON() },
-      gridOverflow: grid.scrollWidth - grid.clientWidth,
-      pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-      bounds: { left: bounds.left, right: bounds.right, width: bounds.width },
-      overflowNodes: Array.from(grid.querySelectorAll<HTMLElement>('*'))
-        .filter((element) => {
-          const rect = element.getBoundingClientRect()
-          return (
-            element.getClientRects().length > 0 &&
-            (rect.left < bounds.left - 1 ||
-              rect.right > bounds.right + 1 ||
-              element.scrollWidth > element.clientWidth + 1)
-          )
-        })
-        .map((element) => {
-          const rect = element.getBoundingClientRect()
-          const style = getComputedStyle(element)
-          return {
-            tag: element.tagName,
-            testId: element.dataset.testid,
-            className: element.getAttribute('class'),
-            card: element.closest('.card')?.getAttribute('data-testid'),
-            left: rect.left,
-            right: rect.right,
-            width: rect.width,
-            clientWidth: element.clientWidth,
-            scrollWidth: element.scrollWidth,
-            display: style.display,
-            visibility: style.visibility,
-            opacity: style.opacity,
-            position: style.position,
-            overflowX: style.overflowX
-          }
-        })
-        .slice(0, 30)
-    }
-  })
-  if (
-    result.escaped.length ||
-    result.alignmentError > 1 ||
-    result.gridOverflow > 1 ||
-    result.pageOverflow > 1
-  ) {
-    await test.info().attach('management-overflow-dom', {
-      body: JSON.stringify(result, null, 2),
-      contentType: 'application/json'
-    })
-    await test.info().attach('management-overflow-screenshot', {
-      body: await win.screenshot(),
-      contentType: 'image/png'
-    })
-  }
-  expect(result.escaped).toEqual([])
-  expect(result.alignmentError, JSON.stringify(result.cards, null, 2)).toBeLessThanOrEqual(1)
-  expect(result.gridOverflow, JSON.stringify(result, null, 2)).toBeLessThanOrEqual(1)
-  expect(result.pageOverflow).toBeLessThanOrEqual(1)
-}
-
-async function layout(
-  win: Page
-): Promise<{ height: number; actionsTop: number; buttonTop: number }> {
-  return win.getByTestId('runtime-card').evaluate((card) => {
-    const version = card.querySelector('[data-testid="version-manage"]')
-    const actions = card.querySelector('[data-testid="runtime-actions"]')
-    const button = card.querySelector('[data-testid="open-view-btn"]')
-    if (!version || !actions || !button) throw new Error('Missing management geometry selectors')
-    const top = card.getBoundingClientRect().top
-    return {
-      height: version.getBoundingClientRect().height,
-      actionsTop: actions.getBoundingClientRect().top - top,
-      buttonTop: button.getBoundingClientRect().top - top
-    }
-  })
-}
-
-async function assertStable(
-  win: Page,
-  baseline: Awaited<ReturnType<typeof layout>>
-): Promise<void> {
-  await expect
-    .poll(async () => {
-      const current = await layout(win)
-      return Math.max(
-        Math.abs(current.height - baseline.height),
-        Math.abs(current.actionsTop - baseline.actionsTop),
-        Math.abs(current.buttonTop - baseline.buttonTop)
-      )
-    })
-    .toBeLessThanOrEqual(1)
-  const centers = await win.getByTestId('version-manage').evaluate((control) => {
-    if (window.innerWidth <= 480) return null
-    const icon = control.querySelector('.dsh-version-control__icon')
-    const primary = control.querySelector('.dsh-version-control__actions > button:first-child')
-    if (!icon || !primary) throw new Error('Missing version icon or primary action')
-    const bounds = control.getBoundingClientRect()
-    const center = bounds.top + bounds.height / 2
-    const centerOf = (element: Element): number => {
-      const rect = element.getBoundingClientRect()
-      return rect.top + rect.height / 2
-    }
-    return { icon: centerOf(icon) - center, primary: centerOf(primary) - center }
-  })
-  if (centers) {
-    expect(Math.abs(centers.icon), JSON.stringify(centers)).toBeLessThanOrEqual(1)
-    expect(Math.abs(centers.primary), JSON.stringify(centers)).toBeLessThanOrEqual(1)
-  }
-  await assertNoOverflow(win)
 }
 
 async function assertSettingHints(win: Page, language: 'zh' | 'en'): Promise<void> {
@@ -199,14 +57,22 @@ async function assertSettingHints(win: Page, language: 'zh' | 'en'): Promise<voi
     const bubbleId = await bubble.getAttribute('id')
     if (!bubbleId) throw new Error('Tooltip must have an accessible description id')
     await expect(trigger).toHaveAttribute('aria-describedby', bubbleId)
+    const toggles = await Promise.all(
+      [win.getByTestId('detail-autostart'), win.getByTestId('detail-autorestart')].map(
+        async (toggle) => ({ toggle, checked: await toggle.isChecked() })
+      )
+    )
     for (const input of ['hover', 'keyboard'] as const) {
       if (input === 'hover') {
         await trigger.hover()
+        await trigger.click()
       } else {
         await win.getByTestId('runtime-version').hover()
-        await win.keyboard.press('Tab')
-        await trigger.focus()
+        await row.getByRole('switch').focus()
+        await win.keyboard.press('Shift+Tab')
         await expect(trigger).toBeFocused()
+        await win.keyboard.press('Enter')
+        await win.keyboard.press('Space')
       }
       await expect(bubble).toHaveCSS('opacity', '1')
       const bounds = await bubble.boundingBox()
@@ -216,6 +82,9 @@ async function assertSettingHints(win: Page, language: 'zh' | 'en'): Promise<voi
         connectionBounds.x + connectionBounds.width + 1
       )
       await assertNoOverflow(win)
+      for (const { toggle, checked } of toggles) {
+        await expect(toggle).toBeChecked({ checked })
+      }
       await win.getByTestId('edit-btn').focus()
       await win.getByTestId('runtime-version').hover()
       await expect(bubble).toHaveCSS('opacity', '0')
@@ -311,7 +180,7 @@ test.describe('compiled application + isolated real IPC', () => {
 
   test.beforeAll(async () => {
     await seedPluginFixture(DATA_DIR)
-    ;({ app, win } = await launchPluginApp(DATA_DIR, { DSH_HUB_E2E_HIDDEN: '1' }))
+    ;({ app, win } = await launchPluginApp(DATA_DIR))
     win.on('pageerror', (error) => pageErrors.push(error.message))
     id = await seedInstance(win, DATA_DIR)
     await openDetail(win)
@@ -355,7 +224,6 @@ test.describe('compiled application + isolated real IPC', () => {
       await toggle.click()
       await expect(toggle).not.toBeChecked()
     }
-    await assertSettingHints(win, 'zh')
     await assertNoOverflow(win)
     expect(pageErrors).toEqual([])
   })
@@ -364,7 +232,7 @@ test.describe('compiled application + isolated real IPC', () => {
     await win.evaluate(() => window.dshHub.settings.update({ language: 'en' }))
     await win.reload()
     await expect(win.getByTestId('runtime-card')).toBeVisible()
-    await resize(app, 1101)
+    await resizeManagementContent(app, win, 1101)
     const shell = win.getByTestId('app-shell')
     if (await shell.evaluate((element) => element.classList.contains('rail'))) {
       await win.getByTestId('sidebar-collapse-btn').click()
@@ -397,10 +265,9 @@ test.describe('compiled application + isolated real IPC', () => {
       await win.keyboard.press('Enter')
       await expect(command).not.toHaveAttribute('open', '')
       await win.evaluate(() => window.dshHub.settings.update({ language: 'zh', theme: 'light' }))
-      await resize(app, 1280)
+      await resizeManagementContent(app, win, 1280)
       await win.reload()
       await expect(win.getByTestId('stop-btn')).toBeEnabled()
-      await assertCardActions(win, { folder: true, disconnect: true, connectionButtons: 3 })
       for (const action of [
         'open-in-browser-btn',
         'copy-token-btn',
@@ -431,11 +298,10 @@ test.describe('compiled application + isolated real IPC', () => {
   })
 
   test('compiled renderer captures light, dark and narrow layouts in its isolated profile', async () => {
-    await resize(app, 1280)
+    await resizeManagementContent(app, win, 1280)
     await win.evaluate(() => window.dshHub.settings.update({ theme: 'light', language: 'zh' }))
     await win.reload()
     await expect(win.getByTestId('runtime-card')).toBeVisible()
-    await assertCardActions(win, { folder: true, disconnect: false, connectionButtons: 1 })
     await assertNoOverflow(win)
     await win.screenshot({
       path: join(SHOT_DIR, 'instance-management-light.png'),
@@ -448,12 +314,40 @@ test.describe('compiled application + isolated real IPC', () => {
       path: join(SHOT_DIR, 'instance-management-dark.png'),
       animations: 'disabled'
     })
-    await resize(app, 760)
+    await resizeManagementContent(app, win, 900)
     await assertNoOverflow(win)
     await win.screenshot({
       path: join(SHOT_DIR, 'instance-management-narrow.png'),
       animations: 'disabled'
     })
+    expect(pageErrors).toEqual([])
+  })
+
+  test('native minimum remains a 900×600 outer window, separate from content breakpoints', async () => {
+    await test.step('inspect the real native minimum and resize the outer frame', async () => {
+      const native = await app.evaluate(({ BrowserWindow }) => {
+        const window = BrowserWindow.getAllWindows()[0]
+        if (!window) throw new Error('Missing compiled management window')
+        const minimum = window.getMinimumSize()
+        window.setSize(900, 600)
+        return {
+          minimum,
+          outer: window.getSize(),
+          content: window.getContentSize(),
+          visible: window.isVisible()
+        }
+      })
+      expect(native.minimum).toEqual([900, 600])
+      expect(native.outer).toEqual([900, 600])
+      expect(native.visible).toBe(process.env.DSH_HUB_E2E_HIDDEN !== '1')
+      await expect
+        .poll(() => win.evaluate(() => [window.innerWidth, window.innerHeight]))
+        .toEqual(native.content)
+      expect(native.content[0]).toBeLessThanOrEqual(900)
+      expect(native.content[1]).toBeLessThanOrEqual(600)
+      await assertNoOverflow(win)
+    })
+    await resizeManagementContent(app, win, 1180)
     expect(pageErrors).toEqual([])
   })
 })
@@ -483,120 +377,234 @@ test.describe('fixture-layer renderer regression: real DetailView, hooks, store 
     await app?.close()
   })
 
-  for (const language of ['zh', 'en'] as const) {
-    for (const theme of ['light', 'dark'] as const) {
-      for (const width of [1440, 1101, 1024, 768, 320]) {
-        test(`${language}/${theme}/${width}: all version phases preserve update area and action geometry`, async () => {
-          await fixtureAction(win, 'configure', [language, theme])
-          await resize(app, width)
-          await assertCardActions(win, { folder: true, disconnect: true, connectionButtons: 3 })
-          await assertSettingHints(win, language)
-          await expect(win.getByTestId('version-manage')).toBeVisible()
-          await expect(win.getByTestId('runtime-card')).not.toContainText('/isolated/long-path/')
-          await expect(
-            win.getByTestId('connection-card').locator('.connection-endpoint dd')
-          ).toHaveText('127.0.0.1:3080')
-          const baseline = await layout(win)
-          expect(baseline.height).toBeGreaterThan(0)
-          await assertStable(win, baseline)
-          await win.getByTestId('check-version-btn').click()
+  test('real clicks preserve version state machine, request locks, retries and keyboard error disclosure', async () => {
+    await fixtureAction(win, 'configure', ['en', 'light'])
+    await resizeManagementContent(app, win, 1180)
+    const baseline = (await managementGeometry(win)).version
+    if (!baseline) throw new Error('Missing version geometry')
+    const stable = async (): Promise<void> => {
+      await assertManagementGeometry(win, await managementGeometry(win), baseline)
+    }
+    const initialCalls = await win.evaluate(() => {
+      const { check, upgrade } = (
+        window as unknown as { managementFixture: ManagementFixtureControl }
+      ).managementFixture.calls
+      return { check, upgrade }
+    })
+    await test.step('check request locks immediately; available and latest results', async () => {
+      await win.getByTestId('check-version-btn').click()
+      await expect(win.getByTestId('check-version-btn')).toBeDisabled()
+      await expect(win.getByTestId('version-manage').getByRole('status')).toHaveAttribute(
+        'aria-busy',
+        'true'
+      )
+      await stable()
+      await fixtureAction(win, 'finishCheck', [UPDATE])
+      await expect(win.getByTestId('upgrade-btn')).toBeEnabled()
+      await expect(win.getByTestId('check-version-btn')).toBeEnabled()
+      await stable()
+      await win.getByTestId('check-version-btn').click()
+      await fixtureAction(win, 'finishCheck', [{ ...UPDATE, hasUpdate: false }])
+      await expect(win.getByTestId('version-check-result')).toBeVisible()
+      await expect(win.getByTestId('upgrade-btn')).toHaveCount(0)
+      await stable()
+      await win.getByTestId('version-manage').screenshot({
+        path: join(SHOT_DIR, 'instance-management-version-latest.png'),
+        animations: 'disabled'
+      })
+    })
+    await test.step('failed check reveals complete error with keyboard and retries', async () => {
+      await win.getByTestId('check-version-btn').click()
+      await fixtureAction(win, 'finishCheck', [FIXTURE_ERROR])
+      await expect(win.getByTestId('check-retry-btn')).toBeEnabled()
+      await expect(win.getByTestId('version-manage').getByRole('alert')).toHaveAttribute(
+        'aria-live',
+        'assertive'
+      )
+      await stable()
+      const details = win.getByTestId('version-manage').locator('details')
+      const body = details.locator('.dsh-version-control__details-body')
+      await expect(details).not.toHaveAttribute('open', '')
+      await expect(body).toBeHidden()
+      await details.locator('summary').focus()
+      await win.keyboard.press('Enter')
+      await expect(details.locator('pre')).toBeVisible()
+      await expect(details.locator('pre')).toHaveText(FIXTURE_ERROR)
+      await expect(body).toHaveCSS('border-top-width', '1px')
+      await expect(body).toHaveCSS('border-top-style', 'solid')
+      const color = await body.evaluate((element) => getComputedStyle(element).borderTopColor)
+      expect(color).not.toBe('rgba(0, 0, 0, 0)')
+      expect(color).not.toBe('transparent')
+      const expanded = (await managementGeometry(win)).version
+      if (!expanded) throw new Error('Missing expanded version geometry')
+      expect(expanded.height).toBeGreaterThan(baseline.height)
+      await assertNoOverflow(win)
+      await win.keyboard.press('Enter')
+      await expect(details).not.toHaveAttribute('open', '')
+      await stable()
+      await win.getByTestId('check-retry-btn').click()
+      await fixtureAction(win, 'finishCheck', [UPDATE])
+      await expect(win.getByTestId('upgrade-btn')).toBeEnabled()
+      await expect(details).not.toHaveAttribute('open', '')
+      await expect(details).toBeHidden()
+    })
+    await test.step('upgrade request locks before any IPC receipt or progress event', async () => {
+      await win.getByTestId('upgrade-btn').click()
+      await expect(win.getByTestId('upgrade-btn')).toBeDisabled()
+      await expect(win.getByTestId('check-version-btn')).toBeDisabled()
+      await stable()
+    })
+    await test.step('real progress phases stay locked after the request resolves', async () => {
+      await fixtureAction(win, 'progress', ['checking'])
+      await fixtureAction(win, 'finishUpgrade', [])
+      for (const phase of ['checking', 'downloading', 'installing'] as const) {
+        await test.step(phase, async () => {
+          await fixtureAction(win, 'progress', [phase])
+          await expect(win.getByTestId('upgrade-progress')).toBeVisible()
+          await expect(win.getByTestId('upgrade-progress')).toHaveText(
+            createTranslator('en')(`detail.version.phase.${phase}`)
+          )
+          await expect(win.getByTestId('upgrade-btn')).toBeDisabled()
           await expect(win.getByTestId('check-version-btn')).toBeDisabled()
-          await assertStable(win, baseline)
-          await fixtureAction(win, 'finishCheck', [UPDATE])
-          await expect(win.getByTestId('upgrade-btn')).toBeEnabled()
-          await expect(win.getByTestId('check-version-btn')).toBeEnabled()
-          await assertStable(win, baseline)
+          await expect(win.getByTestId('version-manage').getByRole('progressbar')).toHaveCount(0)
+          await stable()
+        })
+      }
+    })
+    await test.step('upgrade failure unlocks retry; success updates live version and status', async () => {
+      await fixtureAction(win, 'progress', ['error', FIXTURE_ERROR])
+      await expect(win.getByTestId('upgrade-retry-btn')).toBeEnabled()
+      await stable()
+      await win.getByTestId('upgrade-retry-btn').click()
+      await expect(win.getByTestId('upgrade-retry-btn')).toHaveCount(0)
+      await expect(win.getByTestId('upgrade-btn')).toBeDisabled()
+      await expect(win.getByTestId('check-version-btn')).toBeDisabled()
+      await fixtureAction(win, 'finishUpgrade', [])
+      await fixtureAction(win, 'progress', ['done'])
+      await expect(win.getByTestId('upgrade-done')).toBeVisible()
+      await expect(win.getByTestId('version-manage').getByRole('status')).toContainText(
+        FIXTURE_LATEST
+      )
+      await expect(win.getByTestId('runtime-version')).toHaveText(FIXTURE_LATEST)
+      await stable()
+    })
+    const finalCalls = await win.evaluate(
+      () =>
+        (window as unknown as { managementFixture: ManagementFixtureControl }).managementFixture
+          .calls
+    )
+    expect(finalCalls.check - initialCalls.check).toBe(4)
+    expect(finalCalls.upgrade - initialCalls.upgrade).toBe(2)
+  })
 
-          await win.getByTestId('check-version-btn').click()
-          await fixtureAction(win, 'finishCheck', [
-            {
-              ...UPDATE,
-              hasUpdate: false
-            }
-          ])
-          await expect(win.getByTestId('version-check-result')).toBeVisible()
-          await expect(win.getByTestId('upgrade-btn')).toHaveCount(0)
-          await assertStable(win, baseline)
-          if (language === 'zh' && theme === 'light' && width === 1440) {
-            await win.getByTestId('version-manage').screenshot({
-              path: join(SHOT_DIR, 'instance-management-version-latest.png'),
+  test('desktop geometry covers every version display state at each language, theme and content breakpoint', async () => {
+    const baselines = new Map<string, VersionGeometry>()
+    const desktopState = async (state: ManagementLayoutState): Promise<void> => {
+      await test.step(`layout: ${state}`, async () => {
+        for (const { language, theme, width } of MANAGEMENT_LAYOUT_CASES) {
+          await fixtureAction(win, 'configure', [language, theme])
+          await resizeManagementContent(app, win, width)
+          const geometry = await managementGeometry(win)
+          if (!geometry.version) throw new Error('Missing version geometry')
+          const key = `${language}/${theme}/${width}`
+          if (state === 'idle') {
+            expect(geometry.version.height).toBeGreaterThan(0)
+            baselines.set(key, geometry.version)
+          }
+          const baseline = baselines.get(key)
+          if (!baseline) throw new Error(`Missing baseline for ${key}`)
+          if (state === 'check-error-expanded') {
+            expect(geometry.version.height).toBeGreaterThan(baseline.height)
+            await assertManagementGeometry(win, geometry)
+          } else {
+            await assertManagementGeometry(win, geometry, baseline)
+          }
+          if (state === 'done') {
+            await win.screenshot({
+              path: join(SHOT_DIR, `instance-management-${language}-${theme}-${width}.png`),
               animations: 'disabled'
             })
           }
+        }
+      })
+    }
+    await expect(win.getByTestId('version-manage')).toBeVisible()
+    await expect(win.getByTestId('runtime-card')).not.toContainText('/isolated/long-path/')
+    await expect(win.getByTestId('connection-card').locator('.connection-endpoint dd')).toHaveText(
+      '127.0.0.1:3080'
+    )
+    await desktopState('idle')
+    // DOM clicks only prepare production hook state; trusted input is covered by the behavior test.
+    await win
+      .getByTestId('check-version-btn')
+      .evaluate((button) => (button as HTMLButtonElement).click())
+    await expect(win.getByTestId('check-version-btn')).toBeDisabled()
+    await desktopState('check-pending')
+    await fixtureAction(win, 'finishCheck', [UPDATE])
+    await expect(win.getByTestId('upgrade-btn')).toBeEnabled()
+    await desktopState('update-available')
+    await win
+      .getByTestId('check-version-btn')
+      .evaluate((button) => (button as HTMLButtonElement).click())
+    await fixtureAction(win, 'finishCheck', [{ ...UPDATE, hasUpdate: false }])
+    await expect(win.getByTestId('version-check-result')).toBeVisible()
+    await expect(win.getByTestId('upgrade-btn')).toHaveCount(0)
+    await desktopState('up-to-date')
+    await win
+      .getByTestId('check-version-btn')
+      .evaluate((button) => (button as HTMLButtonElement).click())
+    await fixtureAction(win, 'finishCheck', [FIXTURE_ERROR])
+    await expect(win.getByTestId('check-retry-btn')).toBeEnabled()
+    await desktopState('check-error')
+    const details = win.getByTestId('version-manage').locator('details')
+    await details.locator('summary').evaluate((summary) => (summary as HTMLElement).click())
+    await expect(details).toHaveAttribute('open', '')
+    await desktopState('check-error-expanded')
+    await details.locator('summary').evaluate((summary) => (summary as HTMLElement).click())
+    await win
+      .getByTestId('check-retry-btn')
+      .evaluate((button) => (button as HTMLButtonElement).click())
+    await fixtureAction(win, 'finishCheck', [UPDATE])
+    await expect(win.getByTestId('upgrade-btn')).toBeEnabled()
+    await win.getByTestId('upgrade-btn').evaluate((button) => (button as HTMLButtonElement).click())
+    await expect(win.getByTestId('upgrade-btn')).toBeDisabled()
+    await desktopState('upgrade-request-pending')
+    await fixtureAction(win, 'progress', ['checking'])
+    await fixtureAction(win, 'finishUpgrade', [])
+    await expect(win.getByTestId('upgrade-progress')).toHaveText(
+      createTranslator('en')('detail.version.phase.checking')
+    )
+    await desktopState('checking')
+    await fixtureAction(win, 'progress', ['downloading'])
+    await expect(win.getByTestId('upgrade-progress')).toHaveText(
+      createTranslator('en')('detail.version.phase.downloading')
+    )
+    await desktopState('downloading')
+    await fixtureAction(win, 'progress', ['installing'])
+    await expect(win.getByTestId('upgrade-progress')).toHaveText(
+      createTranslator('en')('detail.version.phase.installing')
+    )
+    await desktopState('installing')
+    await fixtureAction(win, 'progress', ['error', FIXTURE_ERROR])
+    await expect(win.getByTestId('upgrade-retry-btn')).toBeEnabled()
+    await desktopState('upgrade-error')
+    await win
+      .getByTestId('upgrade-retry-btn')
+      .evaluate((button) => (button as HTMLButtonElement).click())
+    await fixtureAction(win, 'finishUpgrade', [])
+    await fixtureAction(win, 'progress', ['done'])
+    await expect(win.getByTestId('upgrade-done')).toBeVisible()
+    await desktopState('done')
+  })
 
-          await win.getByTestId('check-version-btn').click()
-          await fixtureAction(win, 'finishCheck', [FIXTURE_ERROR])
-          await expect(win.getByTestId('check-retry-btn')).toBeEnabled()
-          await assertStable(win, baseline)
-          await expect(win.getByTestId('version-manage')).toContainText(FIXTURE_ERROR)
-          const errorDetails = win.getByTestId('version-manage').locator('details')
-          await expect(errorDetails).not.toHaveAttribute('open', '')
-          await expect(errorDetails.locator('.dsh-version-control__details-body')).toBeHidden()
-          await errorDetails.locator('summary').focus()
-          await win.keyboard.press('Enter')
-          await expect(errorDetails.locator('pre')).toBeVisible()
-          await expect(errorDetails.locator('pre')).toHaveText(FIXTURE_ERROR)
-          const detailsBody = errorDetails.locator('.dsh-version-control__details-body')
-          await expect(detailsBody).toBeVisible()
-          await expect(detailsBody).toHaveCSS('border-top-width', '1px')
-          await expect(detailsBody).toHaveCSS('border-top-style', 'solid')
-          const borderColor = await detailsBody.evaluate(
-            (element) => getComputedStyle(element).borderTopColor
-          )
-          expect(borderColor).not.toBe('rgba(0, 0, 0, 0)')
-          expect(borderColor).not.toBe('transparent')
-          await assertNoOverflow(win)
-          await win.keyboard.press('Enter')
-          await expect(errorDetails).not.toHaveAttribute('open', '')
-          await assertStable(win, baseline)
-
-          await win.getByTestId('check-retry-btn').click()
-          await fixtureAction(win, 'finishCheck', [UPDATE])
-          await expect(win.getByTestId('version-manage').locator('details')).not.toHaveAttribute(
-            'open',
-            ''
-          )
-          await expect(win.getByTestId('version-manage').locator('details')).toBeHidden()
-          await win.getByTestId('upgrade-btn').click()
-          // No progress event has been emitted: the request itself must already lock both actions.
-          await expect(win.getByTestId('upgrade-btn')).toBeDisabled()
-          await expect(win.getByTestId('check-version-btn')).toBeDisabled()
-          await assertStable(win, baseline)
-          await fixtureAction(win, 'progress', ['checking'])
-          await fixtureAction(win, 'finishUpgrade', [])
-          for (const phase of ['checking', 'downloading', 'installing'] as const) {
-            await fixtureAction(win, 'progress', [phase])
-            await expect(win.getByTestId('upgrade-progress')).toBeVisible()
-            await expect(win.getByTestId('check-version-btn')).toBeDisabled()
-            await expect(win.getByTestId('version-manage').getByRole('progressbar')).toHaveCount(0)
-            await assertStable(win, baseline)
-          }
-          await fixtureAction(win, 'progress', ['error', FIXTURE_ERROR])
-          await expect(win.getByTestId('upgrade-retry-btn')).toBeEnabled()
-          await assertStable(win, baseline)
-          await win.getByTestId('upgrade-retry-btn').click()
-          await fixtureAction(win, 'finishUpgrade', [])
-          await fixtureAction(win, 'progress', ['done'])
-          await expect(win.getByTestId('upgrade-done')).toBeVisible()
-          await expect(win.getByTestId('version-manage').getByRole('status')).toContainText(
-            FIXTURE_LATEST
-          )
-          await expect(win.getByTestId('runtime-version')).toHaveText(FIXTURE_LATEST)
-          await assertCardActions(win, { folder: true, disconnect: true, connectionButtons: 3 })
-          await assertStable(win, baseline)
-
-          const runtime = await win.getByTestId('runtime-card').boundingBox()
-          const connection = await win.getByTestId('connection-card').boundingBox()
-          if (!runtime || !connection) throw new Error('Missing cards')
-          if (width > 1100) {
-            expect(runtime.x).toBeLessThan(connection.x)
-            expect(runtime.width).toBeGreaterThan(connection.width)
-          } else {
-            expect(runtime.y + runtime.height).toBeLessThanOrEqual(connection.y + 1)
-          }
-          await win.screenshot({
-            path: join(SHOT_DIR, `instance-management-${language}-${theme}-${width}.png`),
-            animations: 'disabled'
+  for (const language of ['zh', 'en'] as const) {
+    for (const theme of ['light', 'dark'] as const) {
+      for (const width of [900, 1440]) {
+        test(`${language}/${theme}/${width}: both setting hints support hover, keyboard, aria and desktop card boundaries`, async () => {
+          await fixtureAction(win, 'configure', [language, theme])
+          await resizeManagementContent(app, win, width)
+          await test.step('both hint triggers leave switch values unchanged', async () => {
+            await assertSettingHints(win, language)
           })
         })
       }
@@ -616,7 +624,6 @@ test.describe('fixture-layer renderer regression: real DetailView, hooks, store 
       await fixtureAction(win, 'setPorts', [configured, 4180])
       const connection = win.getByTestId('connection-card')
       await expect(connection.locator('.connection-endpoint dd')).toHaveText('127.0.0.1:4180')
-      await assertCardActions(win, { folder: true, disconnect: true, connectionButtons: 3 })
       await connection.getByRole('button', { name: /^(复制地址|Copy address)$/ }).click()
       const copied = await win.evaluate(() =>
         (
@@ -654,7 +661,10 @@ test.describe('fixture-layer renderer regression: real DetailView, hooks, store 
     expect(
       await command.locator('pre').evaluate((element) => getComputedStyle(element).userSelect)
     ).toBe('text')
-    await assertNoOverflow(win)
+    for (const width of [900, 1440]) {
+      await resizeManagementContent(app, win, width)
+      await assertNoOverflow(win)
+    }
     await win.keyboard.press('Space')
     await expect(command).not.toHaveAttribute('open', '')
   })
@@ -662,20 +672,23 @@ test.describe('fixture-layer renderer regression: real DetailView, hooks, store 
   test('real immediate-save handler disables both switches until resolved, including failure recovery', async () => {
     const autoStart = win.getByTestId('detail-autostart')
     const autoRestart = win.getByTestId('detail-autorestart')
-    await autoStart.click()
-    await expect(autoStart).toBeDisabled()
-    await expect(autoRestart).toBeDisabled()
-    await fixtureAction(win, 'finishSave', [])
-    await expect(autoStart).toBeChecked()
-    await expect(autoRestart).toBeEnabled()
-
-    await autoRestart.focus()
-    await win.keyboard.press('Space')
-    await expect(autoStart).toBeDisabled()
-    await expect(autoRestart).toBeDisabled()
-    await fixtureAction(win, 'finishSave', [true])
-    await expect(autoRestart).not.toBeChecked()
-    await expect(autoStart).toBeEnabled()
+    await test.step('pointer save locks both switches until committed', async () => {
+      await autoStart.click()
+      await expect(autoStart).toBeDisabled()
+      await expect(autoRestart).toBeDisabled()
+      await fixtureAction(win, 'finishSave', [])
+      await expect(autoStart).toBeChecked()
+      await expect(autoRestart).toBeEnabled()
+    })
+    await test.step('keyboard save failure restores switch value and releases the lock', async () => {
+      await autoRestart.focus()
+      await win.keyboard.press('Space')
+      await expect(autoStart).toBeDisabled()
+      await expect(autoRestart).toBeDisabled()
+      await fixtureAction(win, 'finishSave', [true])
+      await expect(autoRestart).not.toBeChecked()
+      await expect(autoStart).toBeEnabled()
+    })
     const calls = await win.evaluate(
       () =>
         (window as unknown as { managementFixture: ManagementFixtureControl }).managementFixture

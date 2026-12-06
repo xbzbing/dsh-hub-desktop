@@ -49,6 +49,7 @@ scripts/release/ 发布检查和校验和脚本
 6. 注释和日志只说明当前代码的职责、约束、输入输出或失败原因。不得记录开发过程、任务编号、评审结论、反馈来源、历史实现或不可追溯的文档章节号。使用简洁、准确的常用术语；没有合适中文译法时保留 English。日志只输出排查当前故障所需的信息。
 7. 注册表、审计日志、普通日志和文档中不得写入密码、OTP、Cookie 或私钥内容。
 8. E2E 数据目录固定在仓库内 `hub-data/e2e-*`，由 `tests/e2e/data-dir.ts` 的 `e2eDataDir()` / `e2eEnv()` 注入 `DSH_HUB_DATA_DIR`（`tests/e2e/data-dir.test.ts` 静态守卫）。真实数据目录（macOS 为 `~/Library/Application Support/dsh-hub-desktop`）存着用户保存的实例、凭据与设置，**不得清理或写入**；怀疑残留污染时只删 `hub-data/` 下该 spec 自己的目录（决策见 `docs/adr/0009-e2e-data-dir-isolation.md`）。
+9. E2E 的用户行为流程与布局矩阵分开：行为验证真实指针与键盘输入，布局覆盖桌面窗口范围、断点两侧、语言、主题和各显示状态，不为每个组合重复完整操作流程。需要观察中间态时使用隔离 fixture 的受控屏障，断言完成后显式放行，不靠固定延迟制造竞争窗口；隐藏模式由调用者显式设置，不在 fixture 内强制开启。保留全套跨平台门禁、零重试和既有超时预算（决策见 `docs/adr/0026-e2e-behavior-layout-and-timing.md`）。
 
 ## 接口与安全
 

@@ -157,10 +157,14 @@ export async function buildManagementFixture(dataDir: string): Promise<string> {
       "const { app, BrowserWindow, session } = require('electron')",
       "app.setPath('userData', process.env.DSH_HUB_DATA_DIR)",
       'app.whenReady().then(async () => {',
-      '  app.dock?.hide()',
+      '  const hidden = process.env.DSH_HUB_E2E_HIDDEN === "1"',
+      '  if (hidden) app.dock?.hide()',
       "  session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (_details, callback) => callback({ cancel: true }))",
-      '  const window = new BrowserWindow({ show: false, width: 1280, height: 960, webPreferences: { contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } })',
+      '  const window = new BrowserWindow({ show: false, width: 1280, height: 960, minWidth: 900, minHeight: 600, webPreferences: { contextIsolation: true, nodeIntegration: false, backgroundThrottling: !hidden } })',
+      '  window.setMenuBarVisibility(false)',
+      '  window.autoHideMenuBar = true',
       `  await window.loadFile(${JSON.stringify(join(root, 'dist', 'index.html'))})`,
+      '  if (!hidden) window.show()',
       '})',
       "app.on('window-all-closed', () => app.quit())"
     ].join('\n')
@@ -174,7 +178,7 @@ export async function launchManagementFixture(
 ): Promise<{ app: ElectronApplication; win: Page }> {
   const app = await electron.launch({
     args: [main, ...(process.env.CI ? ['--no-sandbox'] : [])],
-    env: e2eEnv(dataDir, { DSH_HUB_E2E_HIDDEN: '1' })
+    env: e2eEnv(dataDir)
   })
   const win = await app.firstWindow()
   await expect(win.getByTestId('runtime-card')).toBeVisible({ timeout: E2E_TIMEOUT.operation })
