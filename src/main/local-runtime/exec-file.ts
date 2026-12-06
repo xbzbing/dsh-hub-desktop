@@ -15,6 +15,8 @@ export interface CommandResult {
 
 export interface CommandRunOptions {
   env?: NodeJS.ProcessEnv
+  /** 子进程工作目录；缺省沿用当前进程目录。 */
+  cwd?: string
   /** 本次执行的超时（毫秒）；不传则由调用方实现决定默认值。 */
   timeoutMs?: number
   signal?: AbortSignal

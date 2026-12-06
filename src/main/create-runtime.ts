@@ -235,6 +235,15 @@ export function createRuntimeController(deps: RuntimeControllerDeps): RuntimeCon
     dataRoot: deps.dataRoot,
     pathProbe,
     pnpmBinDir,
+    ...(bundledPnpm === undefined || artifactFetcher !== undefined
+      ? {}
+      : {
+          pnpmPreflight: {
+            command: bundledPnpm.pnpmExecutable,
+            prefixArgs: [],
+            env: bundledPnpm.env
+          }
+        }),
     nodeFallbackBinDir,
     assertPnpmProfile: async (profileDir, entry) => {
       let hostModulesDir: string | undefined

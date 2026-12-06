@@ -1,8 +1,14 @@
 import { randomUUID } from 'node:crypto'
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { createPluginManager } from './plugin-manager'
+import type { PluginManagerOptions } from './plugin-manager'
 import { disabledSecurityReport } from './plugin-security'
 import { baseOptions, fakeBundles, fakeRun, localInstance } from './plugin-manager.testkit'
+import type { LocalInstance } from '@shared/contracts'
+import type { CommandRunner } from './exec-file'
 
 const names = ['alpha-plugin', 'beta-plugin', 'gamma-plugin']
 function deferred() {
@@ -12,7 +18,10 @@ function deferred() {
   })
   return { promise, resolve }
 }
-function setup() {
+function setup(
+  extra: Partial<PluginManagerOptions> = {},
+  instanceOverrides: Partial<LocalInstance> = {}
+) {
   const list = JSON.stringify([
     {
       dependencies: Object.fromEntries(
@@ -53,9 +62,10 @@ function setup() {
     defaultRegistry: () => 'npmjs',
     securityEnabled: () => true,
     securityChecker: { check },
-    artifactPreparer: { prepare }
+    artifactPreparer: { prepare },
+    ...extra
   })
-  const instance = localInstance({ id: randomUUID() })
+  const instance = localInstance({ id: randomUUID(), ...instanceOverrides })
   const preview = (name: string) =>
     manager.previewUpgradeQueueApproval(instance, name, '1.2.0', { registry: 'npmjs' })
   const enqueue = async (name: string) => {
@@ -399,5 +409,74 @@ describe('confirmed upgrades through the real manager queue', () => {
     await fixture.manager.drainUpgradeQueues()
     const rows = await fixture.manager.operations(fixture.instance)
     expect(rows.map((row) => row.phase)).toEqual(['done', 'done'])
+  })
+  it('refuses a direct upgrade before mutating when the dependency preflight fails', async () => {
+    const id = randomUUID()
+    const root = await mkdtemp(join(tmpdir(), 'dsh-hub-preflight-manager-'))
+    const profileDir = join(root, 'homes', id, 'profiles', 'web')
+    await mkdir(profileDir, { recursive: true })
+    await writeFile(
+      join(profileDir, 'package.json'),
+      JSON.stringify({ name: 'profile', private: true, dependencies: {} })
+    )
+    const preflightRun = vi.fn<CommandRunner>(async () => ({
+      code: 1,
+      stdout: '',
+      stderr:
+        '× adding a new package\n╰─▶ Could not install from "missing.tgz" as it does not exist.'
+    }))
+    try {
+      const fixture = setup(
+        {
+          dataRoot: root,
+          pnpmPreflight: { command: '/fixture/pnpm', prefixArgs: [], env: {} },
+          preflightRun
+        },
+        { id }
+      )
+      await expect(
+        fixture.manager.upgrade(fixture.instance, 'alpha-plugin', '1.2.0', { registry: 'npmjs' })
+      ).rejects.toThrow(/升级前依赖预检失败/)
+      await expect(
+        fixture.manager.upgrade(fixture.instance, 'alpha-plugin', '1.2.0', { registry: 'npmjs' })
+      ).rejects.toThrow(/missing\.tgz/)
+      expect(fixture.managed).not.toHaveBeenCalled()
+      const rows = await fixture.manager.operations(fixture.instance)
+      expect(rows.find((row) => row.name === 'alpha-plugin')?.phase).toBe('error')
+      expect(preflightRun).toHaveBeenCalled()
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+  it('preflights only the first queued upgrade and then upgrades the rest without it', async () => {
+    const id = randomUUID()
+    const root = await mkdtemp(join(tmpdir(), 'dsh-hub-preflight-queue-'))
+    const profileDir = join(root, 'homes', id, 'profiles', 'web')
+    await mkdir(profileDir, { recursive: true })
+    await writeFile(
+      join(profileDir, 'package.json'),
+      JSON.stringify({ name: 'profile', private: true, dependencies: {} })
+    )
+    const preflightRun = vi.fn<CommandRunner>(async () => ({ code: 0, stdout: '', stderr: '' }))
+    try {
+      const fixture = setup(
+        {
+          dataRoot: root,
+          pnpmPreflight: { command: '/fixture/pnpm', prefixArgs: [], env: {} },
+          preflightRun
+        },
+        { id }
+      )
+      await fixture.checked()
+      await fixture.enqueue('alpha-plugin')
+      await fixture.enqueue('beta-plugin')
+      await fixture.manager.drainUpgradeQueues()
+      const rows = await fixture.manager.operations(fixture.instance)
+      expect(rows.map((row) => row.phase)).toEqual(['done', 'done'])
+      expect(preflightRun).toHaveBeenCalledOnce()
+      expect(preflightRun.mock.calls[0]?.[1]).toContain('alpha-plugin@1.2.0')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
   })
 })

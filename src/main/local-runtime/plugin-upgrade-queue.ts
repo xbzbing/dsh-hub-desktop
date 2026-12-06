@@ -29,6 +29,8 @@ interface QueueItem {
   input: PluginOperationInput
   operation: QueuedPluginOperation | null
   work(control: PluginOperationControl): Promise<PluginMutationResult>
+  /** 每轮队列只对第一个执行项验证依赖树；后续项复用同一结果。 */
+  preflight?: (control: PluginOperationControl) => Promise<void>
   /** 连续等待写窗口到期的次数；只用于区分“忙”与真正的执行失败。 */
   attempts?: number
 }
@@ -40,6 +42,7 @@ interface QueueState {
   current: QueueItem | null
   readers: number
   pause: PluginQueuePauseReason | null
+  preflightPending: boolean
   recoveryRequired: boolean
   unsubscribe(): void
 }
@@ -100,6 +103,7 @@ export function createPluginUpgradeQueue(
       current: null,
       readers: 0,
       pause: null,
+      preflightPending: true,
       recoveryRequired: false,
       unsubscribe: () => undefined
     }
@@ -150,7 +154,14 @@ export function createPluginUpgradeQueue(
             if (state.items[0] === item) state.items.shift()
             state.current = item
             await refresh(state)
-            return item.operation!.execute(item.work)
+            const preflightPending = state.preflightPending
+            return item.operation!.execute(async (control) => {
+              if (preflightPending) {
+                await item.preflight?.(control)
+                state.preflightPending = false
+              }
+              return item.work(control)
+            })
           },
           windowWaitMs
         )
@@ -220,7 +231,8 @@ export function createPluginUpgradeQueue(
       instanceId: string,
       profile: string,
       input: PluginOperationInput & { operationId: string },
-      work: QueueItem['work']
+      work: QueueItem['work'],
+      preflight?: QueueItem['preflight']
     ): Promise<PluginOperationSnapshot> {
       assertOpen()
       const binding = JSON.stringify({ instanceId, profile, ...input })
@@ -252,7 +264,8 @@ export function createPluginUpgradeQueue(
             'invalid-state',
             pluginMessage('main.plugin.queue.duplicate')
           )
-        const item: QueueItem = { instanceId, input, operation: null, work }
+        if (live.items.length === 0 && !live.current) live.preflightPending = true
+        const item: QueueItem = { instanceId, input, operation: null, work, preflight }
         live.items.push(item)
         try {
           item.operation = await operations.createQueued(instanceId, profile, input)
@@ -317,6 +330,7 @@ export function createPluginUpgradeQueue(
           pluginMessage('main.plugin.queue.resumeRejected')
         )
       state.pause = null
+      state.preflightPending = true
       for (const item of state.items) item.attempts = 0
       await refresh(state)
       queueMicrotask(() => {

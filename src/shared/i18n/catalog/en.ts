@@ -1118,6 +1118,9 @@ export const EN_MESSAGES = {
   'main.plugin.phase.liveUpdating':
     'The running dsh is updating the target plugin without stopping the instance',
   'main.plugin.phase.liveApplying': 'dsh is saving and applying the enabled selection',
+  'main.plugin.preflight.running': 'Checking the dependency tree before upgrading',
+  'main.plugin.preflight.failed':
+    'Pre-upgrade dependency preflight failed: {reason}. The current version was not changed.',
   'main.plugin.live.resultUnknown':
     'The running plugin operation has an unknown result. Hub will not retry or stop the instance; check the dsh plugin state first.',
   'main.plugin.live.failed': 'The dsh plugin operation did not complete: {reason}',

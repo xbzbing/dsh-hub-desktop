@@ -388,4 +388,86 @@ describe('main upgrade queue', () => {
     await queue.stop()
     await queue.drain()
   })
+  it('preflights only the first executing item of a queue run', async () => {
+    const operations = createPluginOperations()
+    const queue = createPluginUpgradeQueue(operations)
+    const profile = '/fixture-queue/preflight-first'
+    const order: string[] = []
+    const finished = deferred()
+    const firstPreflight = vi.fn(async () => {
+      order.push('preflight-a')
+    })
+    const secondPreflight = vi.fn(async () => {
+      order.push('preflight-b')
+    })
+    await queue.enqueue(
+      'one',
+      profile,
+      input('a', 'a'),
+      async () => {
+        order.push('work-a')
+        return result
+      },
+      firstPreflight
+    )
+    await queue.enqueue(
+      'one',
+      profile,
+      input('b', 'b'),
+      async () => {
+        order.push('work-b')
+        finished.resolve()
+        return result
+      },
+      secondPreflight
+    )
+    await finished.promise
+    await queue.drain()
+    expect(order).toEqual(['preflight-a', 'work-a', 'work-b'])
+    expect(firstPreflight).toHaveBeenCalledOnce()
+    expect(secondPreflight).not.toHaveBeenCalled()
+    expect((await operations.list('one')).map((row) => row.phase)).toEqual(['done', 'done'])
+  })
+  it('fails the first operation and pauses the rest when preflight throws, then rechecks on resume', async () => {
+    const operations = createPluginOperations()
+    const queue = createPluginUpgradeQueue(operations)
+    const profile = '/fixture-queue/preflight-fail'
+    let refuse = true
+    const preflight = vi.fn(async () => {
+      if (refuse) throw new Error('dependency tree is broken')
+    })
+    const work = vi.fn(async () => result)
+    const secondPreflight = vi.fn(async () => undefined)
+    const secondWork = vi.fn(async () => result)
+    const finished = deferred()
+    await queue.enqueue('one', profile, input('a', 'a'), work, preflight)
+    await queue.enqueue(
+      'one',
+      profile,
+      input('b', 'b'),
+      async () => {
+        secondWork()
+        finished.resolve()
+        return result
+      },
+      secondPreflight
+    )
+    await expect
+      .poll(async () => (await operations.list('one')).find((row) => row.name === 'a')?.phase, {
+        timeout: 2_000
+      })
+      .toBe('error')
+    expect(work).not.toHaveBeenCalled()
+    expect(secondWork).not.toHaveBeenCalled()
+    expect(secondPreflight).not.toHaveBeenCalled()
+    expect((await operations.list('one')).find((row) => row.name === 'b')).toMatchObject({
+      phase: 'paused'
+    })
+    refuse = false
+    await queue.resume(profile)
+    await finished.promise
+    await queue.drain()
+    expect(secondPreflight).toHaveBeenCalledOnce()
+    expect(secondWork).toHaveBeenCalledOnce()
+  })
 })

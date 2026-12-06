@@ -1045,6 +1045,8 @@ export const ZH_MESSAGES = {
   'main.plugin.phase.keepDisabled': '保持禁用，不启动插件',
   'main.plugin.phase.restoring': '恢复原版本、原来源和原启用态',
   'main.plugin.phase.undoInstall': '撤销未完成的新安装',
+  'main.plugin.preflight.running': '升级前依赖预检',
+  'main.plugin.preflight.failed': '升级前依赖预检失败：{reason}；未改动当前版本',
   'main.plugin.update.restoreFailed':
     '更新失败且恢复失败，插件实际状态需人工确认；安装失败：{reason}；恢复失败：{restoreReason}',
   'main.plugin.update.restored': '更新失败，已恢复旧版本 {version}及原启用态：{reason}',

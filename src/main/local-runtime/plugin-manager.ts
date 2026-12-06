@@ -38,10 +38,12 @@ import type {
   PluginVersionLock,
   PluginOperationSnapshot
 } from '@shared/contracts'
-import { DEFAULT_PLUGIN_REGISTRY } from '@shared/settings'
+import { DEFAULT_PLUGIN_REGISTRY, pluginRegistryUrl } from '@shared/settings'
 import { securityHardBlocked, securityNeedsAcknowledgement } from '@shared/plugin-security'
 import { execFileResult } from './exec-file'
 import type { CommandRunner } from './exec-file'
+import { createPluginPreflight, PluginPreflightError } from './plugin-preflight'
+import type { PnpmInvocation } from './pnpm-invocation'
 import type { RuntimeInstaller } from './runtime-installer'
 import type { PathProbe } from './runtime-source'
 import { InstanceStoreError } from '../registry/instance-store'
@@ -137,6 +139,12 @@ export interface PluginManagerOptions {
   pathProbe?: PathProbe
   /** 随包分发 pnpm 启动器所在目录；提供时前置到插件命令 PATH，令 dsh 用自带 pnpm。 */
   pnpmBinDir?: string
+  /** 升级前解析预检使用的 pnpm 入口；未提供时跳过预检（仅测试或缺少随包 pnpm 的开发态）。 */
+  pnpmPreflight?: PnpmInvocation
+  /** 预检命令执行器（注入便于测试）；缺省 execFileResult。 */
+  preflightRun?: CommandRunner
+  /** 单次预检超时；缺省 60 秒。 */
+  preflightTimeoutMs?: number
   /** 应用 Node 的后置兜底目录，不替代真实 Node。 */
   nodeFallbackBinDir?: string
   /** 用户主目录来源；公共空间实例的 DSH_HOME 为 `<home>/.dsh`。缺省 os.homedir。 */
@@ -463,6 +471,41 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
     return result
   }
 
+  /** 升级前只读解析预检：失败时拒绝升级，现有版本与 profile 文件保持不变。 */
+  const preflightPlugin = options.pnpmPreflight
+    ? createPluginPreflight({
+        invocation: options.pnpmPreflight,
+        run: options.preflightRun ?? execFileResult,
+        ...(options.preflightTimeoutMs === undefined
+          ? {}
+          : { timeoutMs: options.preflightTimeoutMs })
+      })
+    : undefined
+  async function preflightUpgrade(
+    instance: LocalInstance,
+    spec: string,
+    registry: PluginRegistryOption,
+    signal: AbortSignal
+  ): Promise<void> {
+    if (!preflightPlugin) return
+    const { home, profile } = homeAndProfile(instance)
+    try {
+      await preflightPlugin({
+        profileDir: join(home, 'profiles', profile),
+        spec,
+        registry: pluginRegistryUrl(registry),
+        signal
+      })
+    } catch (error) {
+      if (error instanceof PluginPreflightError)
+        throw new InstanceStoreError(
+          'invalid-state',
+          pluginMessage('main.plugin.preflight.failed', { reason: error.message })
+        )
+      throw error
+    }
+  }
+
   /**
    * 在飞检查的插件名（实例 id → 名字集合）。检查在后台跑到结束（用户切走也不中止），
    * 渲染层回来时据此重新显示「检查中…」。
@@ -507,7 +550,8 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
     assertContext: assertRequestContext,
     assertUnlocked,
     assertVersionUnlocked,
-    execute: updateExecutor
+    execute: updateExecutor,
+    preflight: preflightUpgrade
   })
 
   /** 实例的 DSH_HOME 与 profile（与启动路径同一推导）。 */
@@ -1398,6 +1442,8 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
               'invalid-state',
               pluginMessage('main.plugin.update.newerRequired')
             )
+          await control.setPhase('preparing', pluginMessage('main.plugin.preflight.running'))
+          await preflightUpgrade(instance, `${name}@${version}`, registry, control.signal)
           return updateExecutor(
             {
               instance,

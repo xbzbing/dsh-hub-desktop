@@ -86,6 +86,13 @@ interface Dependencies {
   /** 只读快照不需要拒绝正在收尾的写入；执行路径仍用完整闸门。 */
   assertVersionUnlocked(instance: LocalInstance, name: string): Promise<void>
   execute: ReturnType<typeof createPluginUpdateExecutor>
+  /** 解析预检；队列每轮只对第一个执行项调用，失败不修改 profile。 */
+  preflight?(
+    instance: LocalInstance,
+    spec: string,
+    registry: PluginRegistryOption,
+    signal: AbortSignal
+  ): Promise<void>
   now?: () => number
 }
 
@@ -538,6 +545,16 @@ export function createPluginUpgradeConfirmations(deps: Dependencies) {
                 validateConfirmation: (integrity) => verify(approval, registry, control, integrity)
               },
               control
+            )
+          },
+          async (control) => {
+            if (!deps.preflight) return
+            await control.setPhase('preparing', pluginMessage('main.plugin.preflight.running'))
+            await deps.preflight(
+              approval.instance,
+              `${approval.previous.name}@${approval.plan.targetVersion!}`,
+              registry,
+              control.signal
             )
           }
         )
