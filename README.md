@@ -29,6 +29,10 @@ Windows 安装包当前**未经代码签名**，首次运行会出现 SmartScree
 - **本机实例自动重启**：实例详情「连接方式」下方的「实例管理」可开启「进程意外退出时自动重启」，
   切换即保存；按 1s→2s→4s…（上限 30s）退避拉起，稳定运行 60s 后重置，
   连续 5 次未能就绪则停止并提示排查；手动停止、删除实例、接管外部进程或退出应用都会取消待执行的重启
+- **本机管理面板**：运行环境与连接设置分栏，窄窗口改为单栏；版本检查、升级与重试在固定区域切换，
+  不新增操作行。数据目录通过「打开实例目录」访问，不展开显示长路径；运行命令默认折叠，
+  可展开查看和选择复制。端口仅出现在连接地址；目录和断开工作区入口位于运行环境卡片，
+  连接卡保留浏览器打开和复制 token；自动管理说明收进问号提示，开关切换即保存
 - **认证一体化**：网关五态探测识别（登录页 / OTP / onboarding / API 401 / 无需登录）；
   认证面板全状态流（密码 → 6 位 OTP / 备份码 → 锁定倒计时）；
   **已存密码静默登录**（勾选「记住密码」后，重启 / 会话失效无需重输密码 —— 密码绝不跨进程传递）
@@ -209,12 +213,16 @@ ELECTRON_CACHE=/tmp/electron-cache node node_modules/electron/install.js  # post
 | `pnpm test:e2e`      | Playwright `_electron`                                                                                |
 | `pnpm test:contract` | 对本地 dsh-auth-gateway 源码运行认证契约测试；需设置 `DSH_AUTH_GATEWAY_SRC=/path/to/dsh-auth-gateway` |
 
-**测试说明**：E2E 用例使用 `DSH_HUB_DATA_DIR` 指向的隔离临时目录，实例与凭据均为测试环境构造的数据。CI 失败时收集的产物只包含 Playwright 错误上下文、trace、界面截图与审计日志；凭据保险库文件（`vault/credentials.json`）即使内容是密文也不上传。若未来某条测试必须预置保险库数据，必须使用测试环境构造的 mock 数据并在此处记录其构造方式。
+**测试说明**：E2E 用例使用 `DSH_HUB_DATA_DIR` 指向的隔离临时目录，实例与凭据均为测试环境构造的数据。每轮运行保存 JSON 结果与压缩的 Perfetto 步骤时间线，Linux / Windows CI 无论成功失败都会上传耗时报告；失败另收集 Playwright 错误上下文、trace、界面截图与审计日志。凭据保险库文件（`vault/credentials.json`）即使内容是密文也不上传。若未来某条测试必须预置保险库数据，必须使用测试环境构造的 mock 数据并在此处记录其构造方式。
 
 修改后至少执行相关测试；提交前运行 `CI=true pnpm typecheck`、`CI=true pnpm lint`、
 `CI=true pnpm format:check`、`CI=true pnpm test` 和一次 `CI=true pnpm test:e2e`。
 认证协议变更还需运行 `pnpm test:contract`。本机 E2E 可设置 `DSH_HUB_E2E_HIDDEN=1`，
 使用仓库内隔离数据且不抢占桌面焦点；不能用真实用户数据目录验证更新或恢复流程。
+
+查看耗时可读取 `test-results/e2e-results.json`；`test-results/e2e-timeline.json.gz` 可在 Perfetto 或 Chrome tracing 中查看每条测试的钩子、fixture 和操作步骤。失败详情会立即打印，不必等整套跑完。比较串行基线时使用 `DSH_HUB_E2E_WORKERS=1`，不要把不同平台或并发度的结果当作同环境提速。
+
+实例管理布局按桌面窗口范围和断点测试，不包含不可达的手机尺寸；完整行为流程、权限矩阵和提示输入另行覆盖，避免语言、主题、宽度组合重复所有操作。测试分层与受控中间态的约束见 [ADR-0026](docs/adr/0026-e2e-behavior-layout-and-timing.md)。
 
 发布相关命令分为“本地打包与验证”和“公开 Release”两类。公开 Release 支持两种分发模式，由发布说明的「分发方式」小节声明：`source-only`（只发布源码、tag 和 Release Note）与 `windows-unsigned`（额外附带构建的未签名 Windows 安装包 `DSH-Hub-Setup-<版本>.exe` 与 `SHA256SUMS.txt`）。任何模式都不上传 macOS 二进制（`.app`、`.dmg`、`.zip`）、自动更新元数据（`latest-*.yml`）或差分中间产物（`.blockmap`）；`scripts/release/lib.mjs` 做形态白名单校验。未签名 Windows 安装包首次运行会触发 SmartScreen「未知发布者」提示。
 

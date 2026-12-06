@@ -35,3 +35,4 @@
 | [0023](./0023-plugin-update-lifecycle.md) | 插件版本策略、受控停止切换与未知操作持久隔离 | 默认停机与固定重启回执被 0025 取代 |
 | [0024](./0024-e2e-timeout-budgets.md) | E2E 超时预算统一为活性上限（180s/15s），重试保持关闭 | 已采纳 |
 | [0025](./0025-live-plugin-management-without-instance-stop.md) | 运行中插件操作使用官方生命周期，不强制停止实例 | 已采纳 |
+| [0026](./0026-e2e-behavior-layout-and-timing.md) | E2E 行为与桌面布局分层、受控中间态与耗时证据 | 已采纳 |

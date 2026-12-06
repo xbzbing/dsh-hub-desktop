@@ -19,8 +19,8 @@ import { E2E_TIMEOUT } from './timeouts'
 const DATA_DIR = e2eDataDir('e2e-plugin-operation-feedback')
 const ENV = {
   DSH_E2E_PLUGIN_VERSION_CATALOG: '1',
-  DSH_E2E_PLUGIN_PREPARE_DELAY_MS: '8000',
-  DSH_E2E_PLUGIN_MUTATION_DELAY_MS: '1500',
+  DSH_E2E_PLUGIN_PREPARE_DELAY_MS: '0',
+  DSH_E2E_PLUGIN_MUTATION_DELAY_MS: '0',
   DSH_E2E_PLUGIN_FAIL_VERSION: '1.2.0'
 }
 let app: ElectronApplication
@@ -29,9 +29,28 @@ let fixture: PluginFixture
 let instanceId: string
 let rendererErrors: string[]
 
+/** 仅控制隔离假命令；变更阶段无中间态断言，不需要人为延迟。 */
+async function setPreparationDelay(prepare: number): Promise<void> {
+  await writeFile(
+    join(DATA_DIR, 'plugin-delay.json'),
+    JSON.stringify({ prepare, mutation: 0 }),
+    'utf8'
+  )
+}
+
+/** 保持准备态直到显式放行；沿用单例预算兜底，不扩大测试超时。 */
+async function holdPreparation(): Promise<void> {
+  await setPreparationDelay(E2E_TIMEOUT.test)
+}
+
+async function releasePreparation(): Promise<void> {
+  await setPreparationDelay(0)
+}
+
 test.beforeEach(async () => {
   rendererErrors = []
   fixture = await seedPluginFixture(DATA_DIR)
+  await releasePreparation()
   await launch()
   instanceId = await seedInstance(win, DATA_DIR)
   const result = await win.evaluate(() =>
@@ -101,7 +120,15 @@ test('foreground installation keeps dialog and log feedback without an extra toa
     timeout: E2E_TIMEOUT.operation
   })
   await expect(win.getByTestId('install-plugin-submit')).toBeEnabled()
+  await holdPreparation()
   await win.getByTestId('install-plugin-submit').click()
+  const dialog = win.getByTestId('install-plugin-dialog')
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByTestId('plugin-operation-panel')).toContainText('准备资源与核验')
+  await expect(win.getByTestId('install-plugin-submit')).toBeDisabled()
+  expect(await errorToasts()).toEqual([])
+  expect(await readMutations(fixture.mutationLog)).toEqual([])
+  await releasePreparation()
   await expect(win.getByTestId('install-plugin-error')).toContainText('已恢复旧版本', {
     timeout: E2E_TIMEOUT.operation
   })
@@ -128,6 +155,7 @@ for (const recovery of ['renderer reload', 'page remount'] as const) {
     await expect(win.getByTestId('upgrade-confirm-submit')).toBeEnabled({
       timeout: E2E_TIMEOUT.operation
     })
+    await holdPreparation()
     await win.getByTestId('upgrade-confirm-submit').click()
     await expect(
       win.getByTestId('upgrade-confirm-dialog').getByTestId('plugin-operation-panel')
@@ -169,6 +197,8 @@ for (const recovery of ['renderer reload', 'page remount'] as const) {
     await win.keyboard.press('Escape')
     await expect(win.getByTestId('log-more')).toBeHidden()
     await expect(win.getByTestId('plugins-install-btn')).toBeDisabled()
+    expect(await readMutations(fixture.mutationLog)).toEqual([])
+    await releasePreparation()
     await expect(win.getByTestId('detail-logbar-body')).toContainText('已恢复旧版本', {
       timeout: E2E_TIMEOUT.operation
     })

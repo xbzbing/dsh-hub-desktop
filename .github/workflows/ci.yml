@@ -70,6 +70,16 @@ jobs:
             fi
             xvfb-run -a pnpm test:e2e
           '
+      - name: Upload E2E timing reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-timing-reports-linux
+          path: |
+            test-results/e2e-results.json
+            test-results/e2e-timeline.json.gz
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Upload E2E failure artifacts
         if: failure()
         uses: actions/upload-artifact@v7
@@ -131,6 +141,16 @@ jobs:
           DSH_HUB_E2E_LOCALE: zh-CN
           DSH_HUB_E2E_WORKERS: '1'
         run: pnpm test:e2e
+      - name: Upload E2E timing reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-timing-reports-windows
+          path: |
+            test-results/e2e-results.json
+            test-results/e2e-timeline.json.gz
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Upload E2E failure artifacts
         if: failure()
         uses: actions/upload-artifact@v7

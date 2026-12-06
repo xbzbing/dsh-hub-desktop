@@ -34,8 +34,8 @@ async function setFixtureDelay(mutation: number, prepare = 0): Promise<void> {
   )
 }
 
-/** 补充第三个隔离插件及其包体，验证真实队列而不连接外网。 */
-async function seedThirdPlugin(): Promise<void> {
+/** 真实实例创建后补齐第三个插件的依赖、启用态与安装清单。 */
+async function seedThirdPluginProfile(): Promise<void> {
   const profile = join(DATA_DIR, 'homes', instanceId, 'profiles', 'web')
   const packageFile = join(profile, 'package.json')
   const manifest = JSON.parse(await readFile(packageFile, 'utf8')) as {
@@ -52,6 +52,10 @@ async function seedThirdPlugin(): Promise<void> {
     JSON.stringify({ ...FAKE_PLUGIN_MANIFEST, name: 'third-plugin' }),
     'utf8'
   )
+}
+
+/** 在首启前补齐离线包体映射，主进程只需读取一次完整资源集合。 */
+async function seedThirdPluginArtifacts(): Promise<void> {
   const artifactFile = join(DATA_DIR, 'plugin-artifact-fixture.json')
   const artifacts = JSON.parse(await readFile(artifactFile, 'utf8')) as {
     json: Record<string, unknown>
@@ -81,32 +85,24 @@ async function seedThirdPlugin(): Promise<void> {
 test.beforeEach(async () => {
   rendererErrors = []
   fixture = await seedPluginFixture(DATA_DIR)
+  await seedThirdPluginArtifacts()
   const launched = await launchPluginApp(DATA_DIR, {
     DSH_E2E_PLUGIN_SECOND: '1',
     DSH_E2E_PLUGIN_VERSION_CATALOG: '1',
-    DSH_E2E_PLUGIN_MUTATION_DELAY_MS: '15000'
+    DSH_E2E_PLUGIN_MUTATION_DELAY_MS: '0'
   })
   app = launched.app
   win = launched.win
   win.on('pageerror', (error) => rendererErrors.push(error.message))
   // 准备阶段可取消、执行阶段慢：用例从「准备中」这个稳定状态起步，再由数据文件统一放行。
   await setFixtureDelay(20_000, 60_000)
-  instanceId = await seedInstance(win, DATA_DIR)
-  await seedThirdPlugin()
   const settings = await win.evaluate(() =>
     window.dshHub.settings.update({ pluginSecurityCheck: false })
   )
   expect(settings.ok).toBe(true)
-  // E2E 包体映射在启动时读取；重启以加载新增的第三个离线包体。
-  await app.close()
-  const relaunched = await launchPluginApp(DATA_DIR, {
-    DSH_E2E_PLUGIN_SECOND: '1',
-    DSH_E2E_PLUGIN_VERSION_CATALOG: '1',
-    DSH_E2E_PLUGIN_MUTATION_DELAY_MS: '15000'
-  })
-  app = relaunched.app
-  win = relaunched.win
-  win.on('pageerror', (error) => rendererErrors.push(error.message))
+  instanceId = await seedInstance(win, DATA_DIR)
+  await seedThirdPluginProfile()
+  await win.reload()
   await openDetail(win)
   for (const name of NAMES) {
     await expect(win.getByTestId(`plugin-row-${name}`)).toBeVisible({
@@ -120,9 +116,13 @@ test.beforeEach(async () => {
 })
 
 test.afterEach(async () => {
-  await app?.close()
-  await rm(DATA_DIR, { recursive: true, force: true })
-  expect(rendererErrors).toEqual([])
+  try {
+    await setFixtureDelay(0)
+  } finally {
+    await app?.close()
+    await rm(DATA_DIR, { recursive: true, force: true })
+    expect(rendererErrors).toEqual([])
+  }
 })
 
 async function snapshots(): Promise<PluginOperationSnapshot[]> {
@@ -135,7 +135,7 @@ async function snapshots(): Promise<PluginOperationSnapshot[]> {
 async function startDirect(version = '1.1.0'): Promise<void> {
   await openUpgradeConfirmation(win, 'demo-plugin', version)
   await win.getByTestId('upgrade-confirm-submit').click()
-  // 准备区可能短暂到无法稳定截取；后台按钮在切换开始后仍在，用它确认已进入执行态。
+  // 后台按钮确认升级已派发；准备屏障保持活动状态，直到用例显式放行。
   await expect(win.getByTestId('upgrade-confirm-background')).toBeVisible({
     timeout: E2E_TIMEOUT.operation
   })
@@ -197,7 +197,7 @@ test('活动升级期间可确认两个缓存目标入队，刷新后主进程�
   for (const theme of ['light', 'dark'] as const) {
     await win.emulateMedia({ colorScheme: theme })
     await expect(win.locator('html')).toHaveAttribute('data-theme', theme)
-    for (const width of [1600, 1100, 768]) {
+    for (const width of [1600, 1100, 900]) {
       await win.setViewportSize({ width, height: 900 })
       const layout = await header.evaluate((element) => {
         const heading = element.querySelector('h3')!

@@ -43,9 +43,6 @@ export default function DetailView(): ReactNode {
   const toast = useAppStore((state) => state.toast)
   const openWorkspace = useAppStore((state) => state.openWorkspace)
   const setPendingOpen = useAppStore((state) => state.setPendingOpen)
-  const localHome = useAppStore((state) =>
-    selection ? state.instances.find((instance) => instance.id === selection)?.localHome : undefined
-  )
   const activity = useAppStore((state) => (selection ? state.activityLog[selection] : undefined))
   const clearActivity = useAppStore((state) => state.clearActivity)
   const [showLogMore, setShowLogMore] = useState(false)
@@ -136,9 +133,14 @@ export default function DetailView(): ReactNode {
     status?.status === 'running' &&
     status.runtimeSource !== 'external'
 
+  /** 本机地址采用实际运行端口，不改写实例配置。 */
+  const connectionAddress = instanceAddress(
+    record.transport === 'local' ? { ...record, port: status?.port ?? record.port } : record
+  )
+
   const copyAddress = async (): Promise<void> => {
     try {
-      await navigator.clipboard.writeText(instanceAddress(record))
+      await navigator.clipboard.writeText(connectionAddress)
       toast('ok', t('detail.addressCopied'))
     } catch {
       toast('err', t('detail.copyFailed'))
@@ -334,6 +336,30 @@ export default function DetailView(): ReactNode {
         }
       : undefined
 
+  const runtimeCard = (
+    <RuntimeCard
+      t={t}
+      record={record}
+      status={status}
+      display={display}
+      version={version}
+      runCommand={runCommand}
+      control={{ canControl: canControlRuntime, restarting, stopping }}
+      versionControl={versionControl}
+      actions={{
+        openOrStart,
+        restart: () => void restartRuntime(),
+        stop: () => void stopRuntime(),
+        edit: () => setShowEdit(true),
+        openDirectory:
+          record.transport === 'local' ? () => void openInstanceDirectory() : undefined,
+        disconnect: canDisconnectWorkspace(status?.status, workspaceConnected)
+          ? () => void disconnectWorkspace(record.id)
+          : undefined
+      }}
+    />
+  )
+
   return (
     <section className="detail-page" data-od-id="view-detail" data-testid="view-detail">
       <div className="row-between" style={{ alignItems: 'flex-start' }}>
@@ -368,10 +394,14 @@ export default function DetailView(): ReactNode {
         </div>
       </div>
 
-      <div className="grid-2 mt20">
+      <div
+        className={record.transport === 'local' ? 'instance-management-grid mt20' : 'grid-2 mt20'}
+      >
+        {record.transport === 'local' && runtimeCard}
         <ConnectionCard
           t={t}
           record={record}
+          address={connectionAddress}
           authPhase={authPhase}
           canOpenInBrowser={
             record.transport === 'http' ||
@@ -385,14 +415,6 @@ export default function DetailView(): ReactNode {
               ? () => void copyToken()
               : undefined
           }
-          onOpenDirectory={
-            record.transport === 'local' ? () => void openInstanceDirectory() : undefined
-          }
-          onDisconnect={
-            canDisconnectWorkspace(status?.status, workspaceConnected)
-              ? () => void disconnectWorkspace(record.id)
-              : undefined
-          }
           onLogout={() => void logout()}
           onEditProxy={record.transport === 'http' ? () => setShowProxy(true) : undefined}
           localSettings={localSettings}
@@ -401,23 +423,7 @@ export default function DetailView(): ReactNode {
         {/* 凭据默认持久化，用户可在实例详情中显式取消。 */}
         {showAuthActions(record) && <VaultCard key={record.id} instanceId={record.id} />}
 
-        <RuntimeCard
-          t={t}
-          record={record}
-          status={status}
-          display={display}
-          version={version}
-          runCommand={runCommand}
-          localHome={localHome}
-          control={{ canControl: canControlRuntime, restarting, stopping }}
-          versionControl={versionControl}
-          actions={{
-            openOrStart,
-            restart: () => void restartRuntime(),
-            stop: () => void stopRuntime(),
-            edit: () => setShowEdit(true)
-          }}
-        />
+        {record.transport !== 'local' && runtimeCard}
 
         {record.transport === 'local' && (externalRuntime || showExternalTokenEditor) && (
           <ExternalTokenEditor

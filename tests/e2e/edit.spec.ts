@@ -5,6 +5,7 @@ import { chooseOption, openSelect, pickOption } from './select'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { mkdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
+import { createTranslator } from '@shared/i18n'
 
 /**
  * 实例详情和编辑流程的 E2E 验证：
@@ -279,6 +280,7 @@ test('下拉菜单：浮层挂 body、键盘上下选择、Esc 只收菜单', as
 })
 
 test('实例详情·连接方式下方的实例管理开关即时落盘', async () => {
+  const t = createTranslator('zh')
   await win.getByTestId('brand').click()
   await expect(win.getByTestId('instances-table')).toBeVisible()
   await win.getByTestId('instances-table').getByText('改名后的本地实例', { exact: true }).click()
@@ -292,49 +294,125 @@ test('实例详情·连接方式下方的实例管理开关即时落盘', async 
 
   const autoStart = win.getByTestId('detail-autostart')
   const autoRestart = win.getByTestId('detail-autorestart')
+  const startRow = section.getByTestId('detail-autostart-setting')
+  const restartRow = section.getByTestId('detail-autorestart-setting')
+  const startHelp = startRow.locator('.info-tip-btn')
+  const startTip = startRow.getByRole('tooltip')
+  const restartHelp = restartRow.locator('.info-tip-btn')
+  const restartTip = restartRow.getByRole('tooltip')
   await expect(autoStart).toHaveAttribute('role', 'switch')
   await expect(autoStart).toHaveAttribute('aria-checked', 'false')
+  await expect(autoStart).toHaveAccessibleName(t('detail.autoStartLabel'))
   await expect(autoRestart).toHaveAttribute('aria-checked', 'false')
-  await expect(autoRestart).toHaveAccessibleName('意外退出时重启')
-  const restartHelp = section.locator('.info-tip-btn')
-  const restartTip = section.getByRole('tooltip')
+  await expect(autoRestart).toHaveAccessibleName(t('detail.autoRestartLabel'))
   await expect(section.locator('.hint')).toHaveCount(0)
-  await expect(restartHelp).toHaveAccessibleDescription(/手动停止会取消待执行的重启/)
+  for (const [help, tip, labelKey, hintKey] of [
+    [startHelp, startTip, 'detail.autoStartLabel', 'detail.autoStartHint'],
+    [restartHelp, restartTip, 'detail.autoRestartLabel', 'detail.autoRestartHint']
+  ] as const) {
+    await expect(help).toHaveCount(1)
+    await expect(tip).toHaveCount(1)
+    await expect(help).toHaveAccessibleName(t(labelKey))
+    await expect(help).toHaveAccessibleDescription(t(hintKey))
+    await expect(tip).toHaveText(t(hintKey))
+    const tipId = await tip.getAttribute('id')
+    expect(tipId).toBeTruthy()
+    await expect(help).toHaveAttribute('aria-describedby', tipId!)
+  }
   await autoStart.hover()
+  await expect(startTip).toHaveCSS('opacity', '0')
   await expect(restartTip).toHaveCSS('opacity', '0')
   for (const theme of ['light', 'dark'] as const) {
     await win.emulateMedia({ colorScheme: theme })
-    await win.setViewportSize({ width: 760, height: 900 })
-    const labelBox = await section.getByText('意外退出时重启', { exact: true }).boundingBox()
-    const helpBox = await restartHelp.boundingBox()
-    const switchBox = await autoRestart.boundingBox()
-    expect(labelBox).not.toBeNull()
-    expect(helpBox).not.toBeNull()
-    expect(switchBox).not.toBeNull()
-    expect(helpBox!.x - labelBox!.x - labelBox!.width).toBe(4)
-    expect(helpBox!.y + helpBox!.height / 2).toBe(labelBox!.y + labelBox!.height / 2)
-    expect(helpBox!.y + helpBox!.height / 2).toBe(switchBox!.y + switchBox!.height / 2)
+    await expect(win.locator('html')).toHaveAttribute('data-theme', theme)
+    await win.setViewportSize({ width: 900, height: 900 })
+    await startHelp.hover()
+    await expect(startTip).toHaveCSS('opacity', '1')
+    await expect(restartTip).toHaveCSS('opacity', '0')
     await restartHelp.hover()
+    await expect(startTip).toHaveCSS('opacity', '0')
     await expect(restartTip).toHaveCSS('opacity', '1')
     await expect(restartTip).toContainText('上限 30s')
-    const tipBox = await restartTip.boundingBox()
-    const viewportWidth = await win.evaluate(() => window.innerWidth)
-    expect(tipBox).not.toBeNull()
-    expect(tipBox!.x).toBeGreaterThanOrEqual(0)
-    expect(tipBox!.x + tipBox!.width).toBeLessThanOrEqual(viewportWidth)
-    expect(tipBox!.y).toBeGreaterThanOrEqual(0)
+    const geometry = await section.evaluate((element) => {
+      const rows = ['detail-autostart-setting', 'detail-autorestart-setting'].map((testId) => {
+        const row = element.querySelector(`[data-testid="${testId}"]`)
+        const title = row?.querySelector('.instance-setting-title')
+        const label = title?.querySelector('label')
+        const help = title?.querySelector('.info-tip-btn')
+        const toggle = row?.querySelector('[role="switch"]')
+        if (!title || !label || !help || !toggle) throw new Error(`Missing setting: ${testId}`)
+        const labelBox = label.getBoundingClientRect()
+        const helpBox = help.getBoundingClientRect()
+        const switchBox = toggle.getBoundingClientRect()
+        return {
+          gap: helpBox.x - labelBox.right,
+          titleGap: Number.parseFloat(getComputedStyle(title).columnGap),
+          labelCenter: labelBox.y + labelBox.height / 2,
+          helpCenter: helpBox.y + helpBox.height / 2,
+          switchCenter: switchBox.y + switchBox.height / 2
+        }
+      })
+      const tip = element.querySelector(
+        '[data-testid="detail-autorestart-setting"] [role="tooltip"]'
+      )
+      if (!tip) throw new Error('Missing restart tooltip')
+      const bounds = tip.getBoundingClientRect()
+      return {
+        rows,
+        tip: { left: bounds.left, right: bounds.right, top: bounds.top },
+        viewportWidth: window.innerWidth
+      }
+    })
+    for (const row of geometry.rows) {
+      expect(row.titleGap).toBe(4)
+      expect(row.gap).toBe(row.titleGap)
+      expect(row.helpCenter).toBe(row.labelCenter)
+      expect(row.helpCenter).toBe(row.switchCenter)
+    }
+    expect(geometry.tip.left).toBeGreaterThanOrEqual(0)
+    expect(geometry.tip.right).toBeLessThanOrEqual(geometry.viewportWidth)
+    expect(geometry.tip.top).toBeGreaterThanOrEqual(0)
     await win.screenshot({ path: test.info().outputPath(`restart-${theme}.png`) })
   }
-  // 说明入口不在 label 内，点击只查看说明，不改变开关。
+  // 说明入口与 label 独立；点击与键盘阅读都不改变任何开关。
+  await startHelp.click()
+  await expect(autoStart).toHaveAttribute('aria-checked', 'false')
+  await expect(autoRestart).toHaveAttribute('aria-checked', 'false')
   await restartHelp.click()
+  await expect(restartHelp).toBeFocused()
+  await expect(autoStart).toHaveAttribute('aria-checked', 'false')
   await expect(autoRestart).toHaveAttribute('aria-checked', 'false')
   await autoStart.hover()
   await expect(restartTip).toHaveCSS('opacity', '0')
-  await autoRestart.focus()
+
+  // 从点击的说明入口出发，真实反向/正向 Tab 遍历两条说明与两个开关。
+  await win.keyboard.press('Shift+Tab')
+  await expect(autoStart).toBeFocused()
+  await win.keyboard.press('Shift+Tab')
+  await expect(startHelp).toBeFocused()
+  await expect(startTip).toHaveCSS('opacity', '1')
+  await win.keyboard.press('Enter')
+  await win.keyboard.press('Space')
+  await expect(autoStart).toHaveAttribute('aria-checked', 'false')
+  await expect(autoRestart).toHaveAttribute('aria-checked', 'false')
+  await win.keyboard.press('Tab')
+  await expect(autoStart).toBeFocused()
+  await expect(startTip).toHaveCSS('opacity', '0')
   await win.keyboard.press('Tab')
   await expect(restartHelp).toBeFocused()
   await expect(restartTip).toHaveCSS('opacity', '1')
+  await win.keyboard.press('Enter')
+  await win.keyboard.press('Space')
+  await expect(autoStart).toHaveAttribute('aria-checked', 'false')
+  await expect(autoRestart).toHaveAttribute('aria-checked', 'false')
   await win.keyboard.press('Tab')
+  await expect(autoRestart).toBeFocused()
+  await expect(restartTip).toHaveCSS('opacity', '0')
+  await win.keyboard.press('Shift+Tab')
+  await expect(restartHelp).toBeFocused()
+  await expect(restartTip).toHaveCSS('opacity', '1')
+  await win.keyboard.press('Tab')
+  await expect(autoRestart).toBeFocused()
   await expect(restartTip).toHaveCSS('opacity', '0')
   await win.screenshot({
     path: join(SHOT_DIR, 'detail-instance-management.png'),
@@ -349,14 +427,24 @@ test('实例详情·连接方式下方的实例管理开关即时落盘', async 
     }
     return file.instances.find((item) => item.name === '改名后的本地实例')
   }
+  expect(await localRecord()).toMatchObject({ autoStart: false, autoRestart: false })
 
   await autoStart.click()
   await expect(autoStart).toHaveAttribute('aria-checked', 'true')
   await expect.poll(async () => (await localRecord())?.autoStart).toBe(true)
 
-  // 保存结束后两个开关一起解禁；点文案也能切换，命中区不止开关胶囊。
+  // 保存结束后两个开关一起解禁；两条文案也能切换，命中区不止开关胶囊。
+  await expect(autoStart).toBeEnabled()
   await expect(autoRestart).toBeEnabled()
-  await section.getByText('意外退出时重启', { exact: true }).click()
+  await startRow.locator('label').click()
+  await expect(autoStart).toHaveAttribute('aria-checked', 'false')
+  await expect.poll(async () => (await localRecord())?.autoStart).toBe(false)
+  await startRow.locator('label').click()
+  await expect(autoStart).toHaveAttribute('aria-checked', 'true')
+  await expect.poll(async () => (await localRecord())?.autoStart).toBe(true)
+  await restartRow.locator('label').click()
   await expect(autoRestart).toHaveAttribute('aria-checked', 'true')
   await expect.poll(async () => (await localRecord())?.autoRestart).toBe(true)
+  await expect(autoStart).toBeEnabled()
+  await expect(autoRestart).toBeEnabled()
 })

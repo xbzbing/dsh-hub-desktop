@@ -1,6 +1,6 @@
-import type { ReactNode } from 'react'
+import { useId, type ReactNode } from 'react'
 import { isCleartextEndpoint } from '@shared/endpoint'
-import { instanceAddress, proxyAddress } from '@shared/contracts'
+import { proxyAddress } from '@shared/contracts'
 import type { AuthPhase, InstanceRecord } from '@shared/contracts'
 import type { Translator } from '@shared/i18n'
 import { Icon } from '../../lib/icons'
@@ -21,6 +21,8 @@ export interface LocalInstanceSettings {
 export interface ConnectionCardProps {
   t: Translator
   record: InstanceRecord
+  /** 展示与复制共用的有效连接地址。 */
+  address: string
   authPhase: AuthPhase | undefined
   /** 是否显示「在浏览器中打开」：本机与 http/https 实例支持；本机需处于运行态。 */
   canOpenInBrowser: boolean
@@ -29,10 +31,6 @@ export interface ConnectionCardProps {
   onOpenInBrowser: () => void
   /** 复制本机实例的访问 token；仅本机实例提供，非本机为 undefined 时不显示按钮。 */
   onCopyToken?: () => void
-  /** 打开本机实例的数据目录；仅本机实例提供，非本机为 undefined 时不显示按钮。 */
-  onOpenDirectory?: () => void
-  /** 断开当前工作区；未连接（或无工作区）时不传，按钮不渲染。 */
-  onDisconnect?: () => void
   onLogout: () => void
   /** 打开代理编辑对话框；仅 http 实例提供，其余传输类型没有代理。 */
   onEditProxy?: () => void
@@ -40,27 +38,33 @@ export interface ConnectionCardProps {
   localSettings?: LocalInstanceSettings
 }
 
-/** 连接方式卡：地址/端口/认证模式等事实文本，登录/复制地址/在浏览器中打开/复制 token/打开目录/断开/登出操作。 */
+/** 连接方式卡：连接事实与登录、复制地址、浏览器打开、复制 token、登出操作。 */
 export default function ConnectionCard(props: ConnectionCardProps): ReactNode {
   const {
     t,
     record,
+    address,
     authPhase,
     canOpenInBrowser,
     onLogin,
     onCopyAddress,
     onOpenInBrowser,
     onCopyToken,
-    onOpenDirectory,
-    onDisconnect,
     onLogout,
     onEditProxy,
     localSettings
   } = props
+  const autoStartId = useId()
+  const autoRestartId = useId()
   return (
-    <div className="card selectable">
-      <div className="card-head">
-        <h3>{t('detail.connection')}</h3>
+    <div className="card connection-card management-card selectable" data-testid="connection-card">
+      <div className="management-card-head">
+        <div className="management-heading">
+          <span className="management-icon">
+            <Icon name="link" />
+          </span>
+          <h3>{t('detail.connection')}</h3>
+        </div>
         <span className="meta">
           {record.transport === 'local'
             ? t('detail.loopback')
@@ -69,9 +73,11 @@ export default function ConnectionCard(props: ConnectionCardProps): ReactNode {
               : t('detail.direct')}
         </span>
       </div>
-      <dl className="kv">
-        <dt>{t('detail.address')}</dt>
-        <dd className="num">{instanceAddress(record)}</dd>
+      <dl className={`kv${record.transport === 'local' ? ' connection-endpoint' : ''}`}>
+        <dt className={record.transport === 'local' ? 'connection-endpoint-label' : undefined}>
+          {t('detail.address')}
+        </dt>
+        <dd className="num">{address}</dd>
         {record.transport === 'ssh' && (
           <>
             <dt>{t('detail.sshPort')}</dt>
@@ -136,7 +142,7 @@ export default function ConnectionCard(props: ConnectionCardProps): ReactNode {
           </button>
         )}
         <button className="btn btn-secondary btn-sm" onClick={onCopyAddress}>
-          <Icon name="copy" /> {t('detail.address')}
+          <Icon name="copy" /> {t('detail.copyAddress')}
         </button>
         {canOpenInBrowser && (
           <button
@@ -156,24 +162,6 @@ export default function ConnectionCard(props: ConnectionCardProps): ReactNode {
             <Icon name="copy" /> {t('detail.copyToken')}
           </button>
         )}
-        {onOpenDirectory && (
-          <button
-            className="btn btn-secondary btn-sm"
-            data-testid="open-instance-dir-btn"
-            onClick={onOpenDirectory}
-          >
-            <Icon name="folder" /> {t('detail.openDir')}
-          </button>
-        )}
-        {onDisconnect && (
-          <button
-            className="btn btn-secondary btn-sm"
-            data-testid="disconnect-view-btn"
-            onClick={onDisconnect}
-          >
-            <Icon name="close" /> {t('detail.disconnect')}
-          </button>
-        )}
         {/* 仅在已连接时显示登出操作。 */}
         {showAuthActions(record) && authPhase === 'connected' && (
           <button className="btn btn-secondary btn-sm" data-testid="logout-btn" onClick={onLogout}>
@@ -183,39 +171,54 @@ export default function ConnectionCard(props: ConnectionCardProps): ReactNode {
       </div>
       {/* 实例管理：自动拉起与自动重启是本机实例的即时开关，放在连接操作之后。 */}
       {localSettings !== undefined && (
-        <div className="mt12" data-testid="detail-instance-management">
-          <div className="runtime-actions-divider" aria-hidden="true" />
-          <div className="card-head card-head--bare mt12">
+        <div
+          className="instance-settings"
+          data-testid="detail-instance-management"
+          aria-busy={localSettings.saving}
+        >
+          <div className="management-heading instance-settings-heading">
+            <Icon name="gear" />
             <h3>{t('detail.instanceManagement')}</h3>
           </div>
-          <div className="mt8" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <label className="row" style={{ cursor: 'pointer' }}>
-              <Switch
-                checked={localSettings.autoStart}
-                onChange={localSettings.onToggleAutoStart}
-                disabled={localSettings.saving}
-                ariaLabel={t('detail.autoStartLabel')}
-                testId="detail-autostart"
-              />
-              <span>{t('detail.autoStartLabel')}</span>
-            </label>
-            <div className="row instance-restart-setting">
-              <label className="row" style={{ cursor: 'pointer' }}>
-                <Switch
-                  checked={localSettings.autoRestart}
-                  onChange={localSettings.onToggleAutoRestart}
-                  disabled={localSettings.saving}
-                  ariaLabel={t('detail.autoRestartLabel')}
-                  testId="detail-autorestart"
+          <div className="instance-setting" data-testid="detail-autostart-setting">
+            <div className="instance-setting-copy">
+              <div className="row instance-setting-title">
+                <label htmlFor={autoStartId}>{t('detail.autoStartLabel')}</label>
+                <InfoTip
+                  label={t('detail.autoStartLabel')}
+                  text={t('detail.autoStartHint')}
+                  placement="above-start"
                 />
-                <span>{t('detail.autoRestartLabel')}</span>
-              </label>
-              <InfoTip
-                label={t('detail.autoRestartLabel')}
-                text={t('detail.autoRestartHint')}
-                placement="above-start"
-              />
+              </div>
             </div>
+            <Switch
+              id={autoStartId}
+              checked={localSettings.autoStart}
+              onChange={localSettings.onToggleAutoStart}
+              disabled={localSettings.saving}
+              ariaLabel={t('detail.autoStartLabel')}
+              testId="detail-autostart"
+            />
+          </div>
+          <div className="instance-setting" data-testid="detail-autorestart-setting">
+            <div className="instance-setting-copy">
+              <div className="row instance-setting-title">
+                <label htmlFor={autoRestartId}>{t('detail.autoRestartLabel')}</label>
+                <InfoTip
+                  label={t('detail.autoRestartLabel')}
+                  text={t('detail.autoRestartHint')}
+                  placement="above-start"
+                />
+              </div>
+            </div>
+            <Switch
+              id={autoRestartId}
+              checked={localSettings.autoRestart}
+              onChange={localSettings.onToggleAutoRestart}
+              disabled={localSettings.saving}
+              ariaLabel={t('detail.autoRestartLabel')}
+              testId="detail-autorestart"
+            />
           </div>
         </div>
       )}

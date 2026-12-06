@@ -30,7 +30,11 @@ export default defineConfig({
   expect: { timeout: E2E_TIMEOUT.expect },
   retries: 0,
   workers: Number.isFinite(WORKERS) && WORKERS > 0 ? WORKERS : 4,
-  reporter: [['list']],
+  reporter: [
+    ['list', { printFailuresInline: true }],
+    ['json', { outputFile: 'test-results/e2e-results.json' }],
+    ['perfetto', { outputFile: 'test-results/e2e-timeline.json.gz' }]
+  ],
   use: {
     // 点击/填表默认 30s 就要等到元素可交互；繁忙机器上「列表行还没渲染出来」会先撞这个上限，
     // 报出的却不是断言失败而是 click 超时。让它与子进程操作共用同一个活性上限。
