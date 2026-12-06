@@ -1,6 +1,6 @@
 import { _electron as electron, expect, test } from '@playwright/test'
 import type { ElectronApplication, Page } from '@playwright/test'
-import { lstat, readFile, realpath } from 'node:fs/promises'
+import { lstat, mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { e2eDataDir, e2eEnv } from './data-dir'
 import { buildLaunchArgs } from './launch-args'
@@ -48,6 +48,16 @@ async function entryEvidence(
         .map((line) => JSON.parse(line))
 }
 
+/** 失败时把安装证据落盘：只读私有测试目录，供 CI 产物直接定位拒绝原因。 */
+async function readEvidence(path: string, maxBytes = 512 * 1024): Promise<string> {
+  const text = await readFile(path, 'utf8').catch(
+    (error: NodeJS.ErrnoException) => `unreadable: ${error.code ?? error.message}`
+  )
+  return text.length > maxBytes
+    ? `${text.slice(0, maxBytes)}\n…truncated at ${maxBytes} bytes`
+    : text
+}
+
 test.beforeAll(async () => {
   fixture = await createRuntimePnpmFixture(DATA_DIR)
   app = await electron.launch({
@@ -60,19 +70,47 @@ test.beforeAll(async () => {
 test.afterEach(async () => {
   const testInfo = test.info()
   if (!fixture || testInfo.status === testInfo.expectedStatus) return
-  const runtimeDir = join(fixture.dataDir, 'runtimes', `dsh-${RUNTIME_FIXTURE_VERSION}`)
-  const files: Record<string, string> = {}
-  for (const name of ['installing.json', 'pnpm-workspace.yaml', 'node_modules/.modules.yaml']) {
-    files[name] = await readFile(join(runtimeDir, name), 'utf8').catch(
-      (error: NodeJS.ErrnoException) => `Unreadable fixture evidence: ${error.code}`
-    )
+  const isolated = fixture
+  const runtimeDir = join(isolated.dataDir, 'runtimes', `dsh-${RUNTIME_FIXTURE_VERSION}`)
+  const modules = join(runtimeDir, 'node_modules')
+  const evidenceDir = testInfo.outputPath('installer-evidence')
+  await mkdir(evidenceDir, { recursive: true })
+  const files: Record<string, string> = {
+    'installing.json': await readEvidence(join(runtimeDir, 'installing.json')),
+    'pnpm-workspace.yaml': await readEvidence(join(runtimeDir, 'pnpm-workspace.yaml')),
+    'package.json': await readEvidence(join(runtimeDir, 'package.json')),
+    '.modules.yaml': await readEvidence(join(modules, '.modules.yaml')),
+    'pnpm-lock.yaml': await readEvidence(join(runtimeDir, 'pnpm-lock.yaml')),
+    'virtual-store.txt': (
+      await readdir(join(modules, '.pnpm')).catch((error: NodeJS.ErrnoException) => [
+        `unreadable: ${error.code ?? error.message}`
+      ])
+    ).join('\n'),
+    'main.log': await readEvidence(join(isolated.dataDir, 'logs', 'main.log')),
+    'runtime-log.txt': await win
+      .getByTestId('detail-logbar-body')
+      .innerText()
+      .catch((error: Error) => `unavailable: ${error.message}`)
   }
-  await testInfo.attach('isolated-runtime-install-evidence', {
-    body: JSON.stringify(
-      { requests: fixture.requests, unexpectedRequests: fixture.unexpectedRequests, files },
+  for (const [name, body] of Object.entries(files))
+    await writeFile(join(evidenceDir, name), body, 'utf8')
+  const summary = join(evidenceDir, 'summary.json')
+  await writeFile(
+    summary,
+    JSON.stringify(
+      {
+        requests: isolated.requests,
+        unexpectedRequests: isolated.unexpectedRequests,
+        runtimeDir,
+        evidence: Object.keys(files)
+      },
       null,
       2
     ),
+    'utf8'
+  )
+  await testInfo.attach('isolated-runtime-install-evidence', {
+    path: summary,
     contentType: 'application/json'
   })
 })
