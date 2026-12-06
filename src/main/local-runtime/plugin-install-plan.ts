@@ -61,18 +61,24 @@ export interface InstallPlanDeps {
   ): Promise<VersionRegistryMetadata>
 }
 
+/** 调用方已持有稳定清单时，直接给出已装版本，避免规划阶段再次读取 profile。 */
+export interface InstallPlanOptions {
+  installedVersion?: string | null
+}
+
 export function createInstallPlanResolver(deps: InstallPlanDeps) {
   return async function planNpmInstall(
     instance: LocalInstance,
     input: string,
-    registry: PluginRegistryOption
+    registry: PluginRegistryOption,
+    options: InstallPlanOptions = {}
   ): Promise<PluginInstallPlan> {
     const resolved = await deps.resolveDshEntry(instance)
     const { name, requested } = splitNpmSpec(input)
-    const installedVersion = installedVersionOf(
-      await deps.listPlugins(instance, 'zh', resolved),
-      name
-    )
+    const installedVersion =
+      options.installedVersion !== undefined
+        ? options.installedVersion
+        : installedVersionOf(await deps.listPlugins(instance, 'zh', resolved), name)
 
     // 用户显式指定了精确版本：只查该版本的 manifest 与发布时间（同时校验它确实存在）。
     if (requested !== null && isVersionLiteral(requested)) {

@@ -20,6 +20,7 @@ import {
 import { HomepageOpenError } from '../shell/open-homepage'
 import { DataDirOpenError } from '../shell/open-data-dir'
 import { InstanceStoreError } from '../registry/instance-store'
+import { pluginMessage } from '../local-runtime/plugin-messages'
 import type { AuthRegistry } from '../auth/auth-registry'
 import type { Vault } from '../vault/vault'
 
@@ -51,6 +52,9 @@ export async function wrap<T>(task: () => Promise<T> | T): Promise<IpcResult<T>>
     if (error instanceof DataDirOpenError) return fail(error.code, error.message)
     // 打开项目主页失败:同口径,不静默成功
     if (error instanceof HomepageOpenError) return fail(error.code, error.message)
+    // 用户取消（关闭确认框等）是正常结束，不按内部错误记日志。
+    if (error instanceof Error && error.name === 'AbortError')
+      return fail('invalid-state', pluginMessage('main.ipc.cancelled'))
     // 内部错误不透传细节(可能含 fs 路径),只记主进程日志;只记错误类型与消息,不序列化整个错误对象
     console.error(
       '[ipc] 未预期错误：',

@@ -22,7 +22,8 @@ import { pluginMessage } from './plugin-messages'
 import { comparePluginVersions, pluginSemver } from './plugin-version-compatibility'
 import type { createPluginUpdateExecutor } from './plugin-update-executor'
 import { isManagedProfileQuarantined } from './plugin-managed-command'
-import { waitForPluginProfileIdle } from './plugin-profile-window'
+import { profileWriteBusy, waitForPluginProfileIdle } from './plugin-profile-window'
+import type { InstallPlanOptions } from './plugin-install-plan'
 
 const TTL_MS = 10 * 60_000
 const CAP = 100
@@ -32,6 +33,10 @@ interface Baseline {
   inventory: PluginInfo[]
   catalog: PluginVersionCatalog
   at: number
+}
+interface InventorySnapshot {
+  entry: DshCommandEntry
+  inventory: PluginInfo[]
 }
 interface Confirmation {
   instance: LocalInstance
@@ -57,7 +62,8 @@ interface Dependencies {
   plan(
     instance: LocalInstance,
     spec: string,
-    registry: PluginRegistryOption
+    registry: PluginRegistryOption,
+    options?: InstallPlanOptions
   ): Promise<PluginInstallPlan>
   security(
     instance: LocalInstance,
@@ -154,6 +160,28 @@ export function createPluginUpgradeConfirmations(deps: Dependencies) {
       structuredClone({ entry, inventory, at: now() })
     )
   }
+  /** 最近一次稳定清单：profile 正在写入时预览用它，不再重新读盘。 */
+  function latestInventory(instance: LocalInstance): InventorySnapshot | null {
+    prune(inventories)
+    for (const locale of ['zh', 'en'] as const) {
+      const cached = inventories.get(inventoryKey(instance, locale))
+      if (cached)
+        return {
+          entry: structuredClone(cached.entry),
+          inventory: structuredClone(cached.inventory)
+        }
+    }
+    return null
+  }
+  /** 快照必须与当前 dsh 入口一致，否则按不可用处理，不能拿旧入口的清单顶替。 */
+  async function stableInventory(instance: LocalInstance): Promise<InventorySnapshot | null> {
+    const snapshot = latestInventory(instance)
+    if (!snapshot) return null
+    const entry = await deps.resolveEntry(instance).catch(() => null)
+    if (!entry || entry.entry !== snapshot.entry.entry || entry.version !== snapshot.entry.version)
+      return null
+    return { entry, inventory: snapshot.inventory }
+  }
   function prune<T extends { at?: number; expiresAt?: number }>(values: Map<string, T>): void {
     for (const [key, value] of values)
       if ((value.expiresAt ?? (value.at ?? 0) + TTL_MS) <= now()) values.delete(key)
@@ -182,13 +210,14 @@ export function createPluginUpgradeConfirmations(deps: Dependencies) {
     registry: PluginRegistryOption,
     signal: AbortSignal,
     cached?: Baseline,
-    preparedIntegrity?: string
+    preparedIntegrity?: string,
+    snapshot?: InventorySnapshot
   ): Promise<Confirmation> {
     signal.throwIfAborted()
-    const entry = cached?.entry ?? (await deps.resolveEntry(instance))
+    const entry = cached?.entry ?? snapshot?.entry ?? (await deps.resolveEntry(instance))
     await deps.assertContext(instance, entry)
     await deps.assertVersionUnlocked(instance, name)
-    const inventory = cached?.inventory ?? (await deps.list(instance, entry))
+    const inventory = cached?.inventory ?? snapshot?.inventory ?? (await deps.list(instance, entry))
     const previous = inventory.find((plugin) => plugin.name === name)
     checkPrevious(previous, version)
     const candidate = cached?.catalog.versions.find((item) => item.version === version)
@@ -207,10 +236,13 @@ export function createPluginUpgradeConfirmations(deps: Dependencies) {
           compatible: candidate.compatible,
           installedVersion: previous.version
         }
-      : await deps.plan(instance, `${name}@${version}`, registry)
-    const report = cached
-      ? await deps.cachedSecurity(plan.installSpec, registry, inventory)
-      : await deps.security(instance, plan.installSpec, registry)
+      : await deps.plan(instance, `${name}@${version}`, registry, {
+          installedVersion: previous.version
+        })
+    const report =
+      cached || snapshot
+        ? await deps.cachedSecurity(plan.installSpec, registry, inventory)
+        : await deps.security(instance, plan.installSpec, registry)
     signal.throwIfAborted()
     const artifact = await deps.artifact(name, version, registry, signal)
     let integrity: string
@@ -225,7 +257,7 @@ export function createPluginUpgradeConfirmations(deps: Dependencies) {
     }
     signal.throwIfAborted()
     await deps.assertContext(instance, entry)
-    if (!cached) {
+    if (!cached && !snapshot) {
       const final = (await deps.list(instance, entry)).find((plugin) => plugin.name === name)
       if (
         !final ||
@@ -396,11 +428,28 @@ export function createPluginUpgradeConfirmations(deps: Dependencies) {
           )
             cached = undefined
         }
+        // profile 正在写入时读不到稳定清单：改用最近一次稳定快照，网络取数与安全扫描不再占住写窗口。
+        // 执行前 verify 仍会重读并比对摘要，快照过期只会让该项暂停为「确认变化」。
+        const snapshot =
+          cached === undefined && profileWriteBusy(deps.profile(instance))
+            ? await stableInventory(instance)
+            : null
         const confirmation = cached
           ? await read(instance, name, version, registry, controller.signal, cached)
-          : await queue.withPreview(deps.profile(instance), controller.signal, () =>
-              read(instance, name, version, registry, controller.signal)
-            )
+          : snapshot
+            ? await read(
+                instance,
+                name,
+                version,
+                registry,
+                controller.signal,
+                undefined,
+                undefined,
+                snapshot
+              )
+            : await queue.withPreview(deps.profile(instance), controller.signal, () =>
+                read(instance, name, version, registry, controller.signal)
+              )
         queue.assertOpen()
         controller.signal.throwIfAborted()
         prune(approvals)

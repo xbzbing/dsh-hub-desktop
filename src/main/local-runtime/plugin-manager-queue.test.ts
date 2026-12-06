@@ -365,4 +365,39 @@ describe('confirmed upgrades through the real manager queue', () => {
       vi.useRealTimers()
     }
   })
+  it('previews from the stable snapshot while an upgrade writes the profile', async () => {
+    const fixture = setup()
+    // 没有「检查更新」留下的基线：清单快照只能来自列表渲染。
+    await fixture.manager.list(fixture.instance)
+    const hold = deferred(),
+      entered = deferred()
+    const original = fixture.managed.getMockImplementation()!
+    fixture.managed.mockImplementation(async (...args) => {
+      if (args[1][0] === 'store' && args[1].includes('alpha-plugin@1.2.0')) {
+        entered.resolve()
+        await hold.promise
+      }
+      return original(...args)
+    })
+    await fixture.enqueue('alpha-plugin')
+    await entered.promise
+    const listCalls = () =>
+      fixture.run.mock.calls.filter(([, args]) => args.includes('list')).length
+    const before = listCalls()
+    const approval = await fixture.preview('beta-plugin')
+    expect(approval.previewSource).toBe('fresh')
+    expect(approval.plan.installedVersion).toBe('1.1.0')
+    expect(listCalls()).toBe(before)
+    const accepted = await fixture.manager.enqueueUpgrade(fixture.instance, {
+      approvalId: approval.approvalId,
+      operationId: randomUUID(),
+      securityAcknowledged: false,
+      compatibilityAcknowledged: false
+    })
+    expect(accepted.phase).toBe('queued')
+    hold.resolve()
+    await fixture.manager.drainUpgradeQueues()
+    const rows = await fixture.manager.operations(fixture.instance)
+    expect(rows.map((row) => row.phase)).toEqual(['done', 'done'])
+  })
 })

@@ -481,7 +481,7 @@ export const EN_MESSAGES = {
   'detail.plugin.queue.empty': 'The install queue is empty',
   'detail.plugin.queue.accepted': '{name}@{version} added to queue',
   'detail.plugin.queue.waiting':
-    'Preparing approval; waiting up to 30 seconds for a safe read window if needed.',
+    'Preparing approval; waiting up to 30 seconds for the current plugin operation if needed.',
   'detail.plugin.queue.cached':
     'Based on the checked snapshot at {time}; version, source and risk will be revalidated before execution.',
   'detail.plugin.queue.fresh': 'Current version and source verified; revalidated before execution.',
@@ -1067,6 +1067,9 @@ export const EN_MESSAGES = {
   'detail.plugin.security.code.vuln.malware': '{count} malware advisories matched',
   'detail.plugin.security.code.vuln.unavailable': 'Vulnerability lookup did not finish',
   'detail.plugin.security.code.vuln.skipped': 'Vulnerability check skipped',
+
+  // —— Main process: IPC receipts ——
+  'main.ipc.cancelled': 'Operation cancelled',
 
   // —— 主进程：插件更新与操作回执 ——
   'main.plugin.update.exactVersion': 'The update target must be an exact version',

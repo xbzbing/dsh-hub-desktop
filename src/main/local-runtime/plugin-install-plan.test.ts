@@ -18,6 +18,7 @@ function build(initial: unknown, exact: unknown = initial) {
     stdout: JSON.stringify(args[1] === 'demo-plugin' ? initial : exact),
     stderr: ''
   }))
+  const listPlugins = vi.fn<InstallPlanDeps['listPlugins']>(async () => [])
   const reader = createRegistryMetadataReader({
     runPlugin,
     defaultRegistry: () => 'npmjs',
@@ -26,14 +27,21 @@ function build(initial: unknown, exact: unknown = initial) {
   const viewVersionMeta = vi.fn(reader.viewVersionMeta)
   const plan = createInstallPlanResolver({
     resolveDshEntry: async () => RESOLVED,
-    listPlugins: async () => [],
+    listPlugins,
     runPlugin,
     viewVersionMeta
   })
-  return { plan, runPlugin, viewVersionMeta }
+  return { plan, runPlugin, viewVersionMeta, listPlugins }
 }
 
 describe('installation plan compatibility', () => {
+  it('skips the profile listing when the caller supplies the installed version', async () => {
+    const { plan, listPlugins } = build(manifest('1.0.0'))
+    const result = await plan(INSTANCE, 'demo-plugin@1.0.0', 'npmjs', { installedVersion: '0.9.0' })
+    expect(result.installedVersion).toBe('0.9.0')
+    expect(listPlugins).not.toHaveBeenCalled()
+  })
+
   it.each([
     [
       { engines: { dsh: '>=0.3.0' }, peerDependencies: { '@deepseek-ai/dsh': '*' } },
