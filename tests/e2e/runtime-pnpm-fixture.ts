@@ -108,6 +108,61 @@ export interface RuntimePnpmFixture {
   close(): Promise<void>
 }
 
+interface OwnedFixtureRoot {
+  path: string
+  validate(): Promise<void>
+  remove(): Promise<void>
+}
+
+async function createOwnedFixtureRoot(base: string): Promise<OwnedFixtureRoot> {
+  const path = await mkdtemp(`${base}-`)
+  const identity = await lstat(path)
+  const token = randomUUID()
+  const ownerPath = join(path, 'runtime-pnpm-fixture-owner.json')
+  async function validateIdentity(): Promise<void> {
+    const info = await lstat(path)
+    if (
+      (await realpath(path)) !== path ||
+      dirname(path) !== dirname(base) ||
+      !basename(path).startsWith(`${basename(base)}-`) ||
+      !info.isDirectory() ||
+      info.isSymbolicLink() ||
+      info.dev !== identity.dev ||
+      info.ino !== identity.ino ||
+      info.uid !== identity.uid ||
+      (typeof process.getuid === 'function' && info.uid !== process.getuid())
+    )
+      throw new Error('Refuse unowned fixture cleanup')
+  }
+  try {
+    await writeFile(ownerPath, token, { flag: 'wx', mode: 0o600 })
+  } catch (error) {
+    await validateIdentity()
+    await rm(path, { recursive: true })
+    throw error
+  }
+  async function validate(): Promise<void> {
+    await validateIdentity()
+    const owner = await lstat(ownerPath)
+    if (
+      !owner.isFile() ||
+      owner.isSymbolicLink() ||
+      owner.nlink !== 1 ||
+      owner.uid !== identity.uid ||
+      (await readFile(ownerPath, 'utf8')) !== token
+    )
+      throw new Error('Refuse unowned fixture cleanup')
+  }
+  return {
+    path,
+    validate,
+    async remove() {
+      await validate()
+      await rm(path, { recursive: true })
+    }
+  }
+}
+
 /** HTTP lives in the Playwright driver, not the app; no transport or installer is mocked. */
 export async function createRuntimePnpmFixture(baseDir: string): Promise<RuntimePnpmFixture> {
   const base = resolve(baseDir)
@@ -118,16 +173,33 @@ export async function createRuntimePnpmFixture(baseDir: string): Promise<Runtime
     (await realpath(E2E_DATA_ROOT)) !== E2E_DATA_ROOT
   )
     throw new Error('Not isolated fixture root')
-  const dataDir = await mkdtemp(`${base}-`)
-  const token = randomUUID()
-  const ownerPath = join(dataDir, 'runtime-pnpm-fixture-owner.json')
-  await writeFile(ownerPath, token, { flag: 'wx' })
+  const dataRoot = await createOwnedFixtureRoot(base)
+  let scratchRoot: OwnedFixtureRoot | undefined
+  try {
+    // Chromium's Linux singleton socket must fit sun_path; only process scratch leaves hub-data.
+    if (process.platform === 'linux')
+      scratchRoot = await createOwnedFixtureRoot(join(await realpath('/tmp'), 'dsh-hub-ipc'))
+    return await initializeRuntimePnpmFixture(dataRoot, scratchRoot)
+  } catch (error) {
+    await scratchRoot?.validate()
+    await dataRoot.validate()
+    await scratchRoot?.remove()
+    await dataRoot.remove()
+    throw error
+  }
+}
+
+async function initializeRuntimePnpmFixture(
+  dataRoot: OwnedFixtureRoot,
+  scratchRoot: OwnedFixtureRoot | undefined
+): Promise<RuntimePnpmFixture> {
+  const dataDir = dataRoot.path
   const home = join(dataDir, 'home')
   const emptyBin = join(dataDir, 'empty-bin')
-  const tempDir = join(dataDir, 'temp')
+  const tempDir = scratchRoot?.path ?? join(dataDir, 'temp')
   await mkdir(home)
   await mkdir(emptyBin)
-  await mkdir(tempDir)
+  if (!scratchRoot) await mkdir(tempDir)
   const packages = fixturePackages()
   const requests: RuntimePnpmFixture['requests'] = []
   const unexpectedRequests: string[] = []
@@ -194,16 +266,26 @@ export async function createRuntimePnpmFixture(baseDir: string): Promise<Runtime
     })
     res.end(method === 'HEAD' ? undefined : body)
   })
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(0, '127.0.0.1', resolve)
-  })
-  const address = server.address()
-  if (!address || typeof address === 'string') throw new Error('Missing loopback fixture address')
-  registry = `http://127.0.0.1:${address.port}/`
-  await writeFile(join(dataDir, 'runtime-registry.json'), JSON.stringify({ registry }), {
-    flag: 'wx'
-  })
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject)
+      server.listen(0, '127.0.0.1', resolve)
+    })
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('Missing loopback fixture address')
+    registry = `http://127.0.0.1:${address.port}/`
+    await writeFile(join(dataDir, 'runtime-registry.json'), JSON.stringify({ registry }), {
+      flag: 'wx'
+    })
+  } catch (error) {
+    if (server.listening) {
+      server.closeAllConnections()
+      await new Promise<void>((resolve, reject) =>
+        server.close((closeError) => (closeError ? reject(closeError) : resolve()))
+      )
+    }
+    throw error
+  }
 
   const env: NodeJS.ProcessEnv = {}
   for (const key of Object.keys(process.env)) {
@@ -258,22 +340,10 @@ export async function createRuntimePnpmFixture(baseDir: string): Promise<Runtime
         )
         serverClosed = true
       }
-      const info = await lstat(dataDir)
-      const owner = await lstat(ownerPath)
-      if (
-        (await realpath(dataDir)) !== dataDir ||
-        dirname(dataDir) !== E2E_DATA_ROOT ||
-        !basename(dataDir).startsWith(`${basename(base)}-`) ||
-        !info.isDirectory() ||
-        info.isSymbolicLink() ||
-        !owner.isFile() ||
-        owner.isSymbolicLink() ||
-        owner.nlink !== 1 ||
-        (typeof process.getuid === 'function' && info.uid !== process.getuid()) ||
-        (await readFile(ownerPath, 'utf8')) !== token
-      )
-        throw new Error('Refuse unowned fixture cleanup')
-      await rm(dataDir, { recursive: true })
+      await scratchRoot?.validate()
+      await dataRoot.validate()
+      await scratchRoot?.remove()
+      await dataRoot.remove()
     }
   }
 }
