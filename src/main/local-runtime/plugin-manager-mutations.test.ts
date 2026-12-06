@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { ManagedPluginCommandError } from './plugin-managed-command'
 import { createPluginManager, profileHasHmr, type PluginManagerOptions } from './plugin-manager'
@@ -136,7 +136,7 @@ describe('createPluginManager mutations', () => {
         bundleStore: bundles.store,
         assertPnpmProfile,
         readManifest: (dir) =>
-          dir === '/fixture/source'
+          dir === resolve('/fixture/source')
             ? { name: NAME, version: '1.2.0', dsh: { bundle: { patch: 'cordis.patch.yml' } } }
             : options.readManifest!(dir)
       })

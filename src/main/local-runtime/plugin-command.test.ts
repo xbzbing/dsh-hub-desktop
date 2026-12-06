@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { join } from 'node:path'
 import type { LocalInstance } from '@shared/contracts'
 import { createPluginCommandRunner } from './plugin-command'
 import type { CommandResult, CommandRunner } from './exec-file'
@@ -30,7 +31,10 @@ describe('Native pnpm profile admission', () => {
       await expect(runner.runPlugin(INSTANCE, [command, 'demo'], entry)).rejects.toMatchObject({
         cause: error
       })
-      expect(assertPnpmProfile).toHaveBeenCalledWith('/homes/inst-1/profiles/web', entry.entry)
+      expect(assertPnpmProfile).toHaveBeenCalledWith(
+        join('/homes/inst-1', 'profiles', 'web'),
+        entry.entry
+      )
       expect(prepareProfile).not.toHaveBeenCalled()
       expect(calls).toEqual([])
     }

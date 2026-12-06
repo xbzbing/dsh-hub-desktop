@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { createPluginManager, type PluginManagerOptions } from './plugin-manager'
 import { createPluginArtifactPreparer } from './plugin-artifacts'
 import { wrap } from '../ipc/ipc-utils'
@@ -110,7 +110,9 @@ describe('plugin update executor through manager', () => {
         'manual migration'
       )
       expect(assertPnpmProfile).toHaveBeenCalledWith(
-        mode === 'legacy-adapter' ? '/data/homes/inst-1/profiles/web' : '/fixture-profile',
+        mode === 'legacy-adapter'
+          ? resolve(join(fixture.options.dataRoot, 'homes', 'inst-1', 'profiles', 'web'))
+          : '/fixture-profile',
         '/runtimes/dsh-0.1.7-rc.2/bin.js'
       )
       if (mode !== 'legacy-adapter') {

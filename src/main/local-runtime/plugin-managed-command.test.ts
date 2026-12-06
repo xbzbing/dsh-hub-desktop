@@ -141,7 +141,10 @@ describe('托管插件命令', () => {
       await expect(
         runner.runManagedPlugin(INSTANCE, [command, 'demo'], RESOLVED)
       ).rejects.toMatchObject({ cause: error })
-      expect(assertPnpmProfile).toHaveBeenCalledWith('/owned/home/profiles/web', RESOLVED.entry)
+      expect(assertPnpmProfile).toHaveBeenCalledWith(
+        join('/owned/home', 'profiles', 'web'),
+        RESOLVED.entry
+      )
       expect(prepareProfile).not.toHaveBeenCalled()
       expect(runManaged).not.toHaveBeenCalled()
       expect(run).not.toHaveBeenCalled()
