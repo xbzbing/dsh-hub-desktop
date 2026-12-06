@@ -33,6 +33,7 @@ Privacy policy: [PRIVACY.md](PRIVACY.md) — this app collects no personal data,
 - **Audit Log**: Whitelist projection, credentials never stored
 - **SSH Security**: TOFU host fingerprint verification (trust on first use / reject on change), passwords passed via ephemeral memory channel
 - **Plugin Management**: List installed plugins for the instance's environment in the detail page (icon / name / version / npm / GitHub / install source), with search by name or package name, install (can continue in background), check-for-update, and uninstall; plugins installed from a local path or GitHub keep their version from the install source and are not checked against npm. Update checks evaluate both the dsh main package and sub-package peers for compatibility, warning instead of upgrading when incompatible; plugins with host-side code prompt an instance restart after changes; metadata is localized to the UI language
+- **Credential-access heuristics**: A sensitive path must be associated with a file-access path argument; help text and standalone redaction lists are not reads. The exfiltration warning still means sensitive access and network capability occur in the same file, not proven transmission. Dynamic paths, cross-file values and complex control flow are not guaranteed to be recognized; exhausted analysis budgets are reported as partial scans.
 - **Tray / Notifications / Auto-start**: Configurable
 
 |                                                   |                                                         |
