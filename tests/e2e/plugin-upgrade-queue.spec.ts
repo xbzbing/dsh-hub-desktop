@@ -225,7 +225,8 @@ test('活动升级期间可确认两个缓存目标入队，刷新后主进程�
   await win.screenshot({ path: test.info().outputPath('two-queued-upgrades.png') })
   await win.keyboard.press('Escape')
   await win.reload()
-  await openDetail(win)
+  await expect(win.getByTestId('view-detail')).toBeVisible({ timeout: E2E_TIMEOUT.operation })
+  await expect(win.getByTestId('plugins-card')).toBeVisible({ timeout: E2E_TIMEOUT.operation })
   await expect(win.getByTestId('plugin-queue-summary')).toContainText('2')
   const restored = await snapshots()
   expect(

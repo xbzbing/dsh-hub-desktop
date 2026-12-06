@@ -451,17 +451,17 @@ export async function seedInstance(win: Page, dataDir: string): Promise<string> 
 }
 
 /**
- * 打开该实例详情（本机未运行 → openFromSidebar 不直接进工作区，用 detail 按钮直达）。
- * 侧栏详情按钮是开关：已在详情页时再点会收起，故先判断。
+ * 等待加载与刷新恢复后打开测试实例详情；已经位于详情时不再导航。
+ * 打开入口只取自总览，避免匹配详情页的返回总览按钮。
  */
 export async function openDetail(win: Page): Promise<void> {
-  if (await win.getByTestId('view-detail').isVisible()) {
-    await expect(win.getByTestId('plugins-card')).toBeVisible({ timeout: E2E_TIMEOUT.operation })
-    return
+  const home = win.getByTestId('view-home')
+  const detail = win.getByTestId('view-detail')
+  await expect(home.or(detail).first()).toBeVisible({ timeout: E2E_TIMEOUT.operation })
+  if (!(await detail.isVisible())) {
+    await home.locator('button[data-testid^="detail-"]').first().click()
   }
-  const detailBtn = win.locator('[data-testid^="detail-"]').first()
-  await detailBtn.click()
-  await expect(win.getByTestId('view-detail')).toBeVisible({ timeout: E2E_TIMEOUT.operation })
+  await expect(detail).toBeVisible({ timeout: E2E_TIMEOUT.operation })
   await expect(win.getByTestId('plugins-card')).toBeVisible({ timeout: E2E_TIMEOUT.operation })
 }
 

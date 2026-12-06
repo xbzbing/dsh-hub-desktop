@@ -9,6 +9,7 @@ import type { PluginSecurityEvidence, PluginSecurityFinding } from '@shared/cont
 import type { TarEntry } from './tar'
 import type { NpmVersionManifest } from './registry'
 import { SECURITY_LIMITS } from './limits'
+import { scanSensitiveReads } from './sensitive-read'
 
 const TEXT_EXTENSIONS = /\.(?:js|cjs|mjs|ts|tsx|jsx|json|ya?ml)$/i
 /** 有注释语法、需要先遮掉注释再匹配的脚本扩展名。 */
@@ -125,7 +126,7 @@ function displayPath(path: string): string {
  *
  * 注释不执行，却常提到 `.npmrc`、`fetch(`、`undici` 这类词；按原文匹配会把
  * 「说明自己如何读 npm 配置」的文档注释当成凭据外发。替换成等长空白是为了让
- * 证据里的行号仍指向原文件。字符串与模板字面量保留：真实调用就在里面。
+ * 证据里的行号仍指向原文件。字符串与模板字面量保留为调用参数值。
  *
  * 必须处理正则字面量：`/['"]?x/` 里的引号不是字符串起点，按引号切分会让扫描状态
  * 从这里失步，其后的注释遮不住。
@@ -137,11 +138,19 @@ function displayPath(path: string): string {
 interface MaskedCode {
   code: string
   literalFree: string
+  /** 只用于定位调用：字符串与模板原文遮罩，模板插值中的代码保留。 */
+  callCode: string | null
 }
 
 function maskCode(text: string): MaskedCode {
   const chars = text.split('')
   const literalFree = text.split('')
+  // 没有敏感路径特征的文件无需额外的调用定位副本。
+  const callMasks: Array<[number, number]> | null =
+    firstMatch(text, SENSITIVE_PATTERNS) === null ? null : []
+  const maskCalls = (from: number, to: number): void => {
+    callMasks?.push([from, to])
+  }
   const isSpace = (char: string): boolean =>
     char === ' ' || char === '\t' || char === '\n' || char === '\r'
   const isWordChar = (char: string): boolean => /[A-Za-z0-9_$]/.test(char)
@@ -235,6 +244,7 @@ function maskCode(text: string): MaskedCode {
         while (index < text.length && text[index] !== '\n') index += 1
         maskRange(chars, from, index)
         maskRange(literalFree, from, index)
+        maskCalls(from, index)
         previous = ''
         word = ''
         continue
@@ -246,17 +256,21 @@ function maskCode(text: string): MaskedCode {
         index = Math.min(text.length, index + 2)
         maskRange(chars, from, index)
         maskRange(literalFree, from, index)
+        maskCalls(from, index)
         previous = ''
         word = ''
         continue
       }
       if (char === '"' || char === "'") {
+        const from = index
         index = skipQuoted(index, char)
+        maskCalls(from, index)
         previous = 'v'
         word = ''
         continue
       }
       if (char === '`') {
+        let rawStart = index
         index += 1
         while (index < text.length) {
           const current = text[index]
@@ -269,21 +283,29 @@ function maskCode(text: string): MaskedCode {
             break
           }
           if (current === '$' && text[index + 1] === '{') {
+            maskCalls(rawStart, index + 1)
             index = scanCode(index + 2, 0)
+            rawStart = index
             continue
           }
           index += 1
         }
+        maskCalls(rawStart, index)
         previous = 'v'
         word = ''
         continue
       }
-      if (char === '/' && (regexKeywords.has(word) || regexPreceding.has(previous))) {
+      if (
+        char === '/' &&
+        previous !== '<' &&
+        (regexKeywords.has(word) || regexPreceding.has(previous))
+      ) {
         const start = index
         const end = skipRegex(index)
         // 先按原规则跳过正则体，保持注释识别状态；只有明确的起点才遮进 literalFree。
         if (regexKeywords.has(word) || literalPreceding.has(previous)) {
           maskRange(literalFree, start, end)
+          maskCalls(start, end)
         }
         index = end
         previous = 'v'
@@ -310,7 +332,25 @@ function maskCode(text: string): MaskedCode {
   }
 
   scanCode(0, -1)
-  return { code: chars.join(''), literalFree: literalFree.join('') }
+  let callCode: string | null = null
+  if (callMasks !== null) {
+    const parts: string[] = []
+    let cursor = 0
+    for (const [from, to] of callMasks) {
+      parts.push(
+        text.slice(cursor, from),
+        text.slice(from, to).replace(/[^\n]+/g, (part) => ' '.repeat(part.length))
+      )
+      cursor = to
+    }
+    parts.push(text.slice(cursor))
+    callCode = parts.join('')
+  }
+  return {
+    code: chars.join(''),
+    literalFree: literalFree.join(''),
+    callCode
+  }
 }
 function lineOf(text: string, index: number): number {
   let line = 1
@@ -600,11 +640,21 @@ export function scanContent(entries: readonly TarEntry[]): ContentScanResult {
     // 只对 JS/TS 做词法遮罩；JSON/YAML 没有注释与正则字面量，原文匹配。
     const masked = SCRIPT_EXTENSIONS.test(entry.path)
       ? maskCode(text)
-      : { code: text, literalFree: text }
+      : { code: text, literalFree: text, callCode: null }
     const code = masked.code
     const literalFree = masked.literalFree
 
-    const sensitive = firstMatch(literalFree, SENSITIVE_PATTERNS)
+    const reads =
+      masked.callCode === null
+        ? { reads: [], partial: false }
+        : scanSensitiveReads(
+            literalFree,
+            masked.callCode,
+            SENSITIVE_PATTERNS,
+            started + SECURITY_LIMITS.maxScanMs
+          )
+    const sensitive = reads.reads[0] ?? null
+    partial ||= reads.partial
     const network = firstMatch(literalFree, NETWORK_PATTERNS)
     const evaluation = scanEvalCalls(literalFree)
     const exfil = firstMatch(literalFree, EXFIL_PATTERNS)
@@ -664,7 +714,7 @@ export function scanContent(entries: readonly TarEntry[]): ContentScanResult {
       capabilities.fs += countMatches(literalFree, FS_PATTERNS)
       capabilities.env += countMatches(literalFree, ENV_PATTERNS)
       capabilities.eval += countMatches(literalFree, EVAL_PATTERNS)
-      capabilities.sensitive += countMatches(literalFree, SENSITIVE_PATTERNS)
+      capabilities.sensitive += reads.reads.length
     }
   }
 
