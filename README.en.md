@@ -43,6 +43,22 @@ Privacy policy: [PRIVACY.md](PRIVACY.md) — this app collects no personal data,
 | ![Instance Detail](docs/images/instance-show.png) | ![Collapsed Sidebar](docs/images/sidebar-collapsed.png) |
 |              _Instance Detail Page_               |             _Collapsed Sidebar · Icon Mode_             |
 
+## Local Runtime Installation
+
+- Hub-managed dsh installation, updates and version queries use bundled native pnpm 12.26.0, without shipping or borrowing npm CLI.
+  Existing complete runtime entries remain compatible. System-wide dsh can still be started, connected and checked for updates;
+  update it manually with its original installer.
+- Builds verify the pinned official wrapper, platform binary, SRI and CPU target. Cached archives are checked again;
+  release-package install scripts are not executed. Native pnpm ships with its node-gyp payload.
+- Dependency scripts require approval for exact package versions. Approval stays in the current runtime directory;
+  repair or retry can execute the same approved version again. It does not authorize other versions or global installations.
+  Changing registry sources requires approval again.
+  A refusal or unknown completion keeps the incomplete marker; skipped scripts are not successful installation.
+- Existing profile stores are never automatically purged, forced or rebuilt. Incompatible or unconfirmed layouts block package changes;
+  back them up and migrate manually with the original installer.
+- Removing the npm extraction chain is not an all-clear security audit. Native compilation may still require Python, a compiler and supported ABI.
+  See [ADR-0027](docs/adr/0027-native-pnpm-runtime-installer.md).
+
 ## Tech Stack
 
 | Layer             | Choice                                                                                 |
@@ -98,6 +114,7 @@ Prerequisites: Node 22+, pnpm 12.
 
 ```bash
 pnpm install
+pnpm bundle:pnpm    # Verify and prepare the current host's native installer
 pnpm dev            # Start dev server + Electron window
 ```
 
@@ -107,6 +124,10 @@ In restricted/sandboxed environments, install requires additional parameters (pn
 pnpm install --store-dir=/tmp/pnpm-store --cache-dir=/tmp/pnpm-cache
 ELECTRON_CACHE=/tmp/electron-cache node node_modules/electron/install.js  # If postinstall is skipped
 ```
+
+Native installer preparation uses pinned official HTTPS sources and rechecks cached archives against their SRI.
+When HTTP(S) proxy variables are set, enable `NODE_USE_ENV_PROXY=1` before starting Node and use Node 22.21+,
+24.5+ or a newer supported release. Do not disable TLS verification to work around proxy or certificate failures.
 
 ## Common Commands
 
