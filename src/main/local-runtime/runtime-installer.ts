@@ -108,6 +108,15 @@ export async function listInstalledVersions(installer: RuntimeInstaller): Promis
 const INSTALLING_MARKER = 'installing.json'
 const WORKSPACE_POLICY = 'pnpm-workspace.yaml'
 const APPROVAL_PROOF = 'build-approval.json'
+
+/**
+ * 拒绝无法核验的恢复证据。日志只带固定类别，便于在不泄露路径和包内容的前提下
+ * 定位「为什么不能自动恢复」；用户可见文案仍由调用方统一给出。
+ */
+function recoveryRejected(reason: string): never {
+  console.error(`[runtime-installer] pending recovery rejected: ${reason}`)
+  throw new Error(t('main.runtime.pendingRecoveryInvalid'))
+}
 interface RuntimeWorkspacePolicy {
   packages: ['.']
   allowBuilds: Record<string, true>
@@ -497,8 +506,12 @@ export function createRuntimeInstaller(options: RuntimeInstallerOptions): Runtim
         for (const scope of route.scopes ?? [])
           if (scope !== '@') args.push(`--config.${scope}:registry=${url}`)
       return { base, hash: fingerprint(JSON.stringify(normalized)), args }
-    } catch {
-      throw new Error(t('main.runtime.pendingRecoveryInvalid'))
+    } catch (error) {
+      recoveryRejected(
+        error instanceof Error && error.message === t('main.runtime.pendingRecoveryInvalid')
+          ? 'registry-routes'
+          : 'registry-config'
+      )
     }
   }
   async function pnpmView(args: string[]): Promise<CommandResult> {
@@ -863,12 +876,15 @@ export function createRuntimeInstaller(options: RuntimeInstallerOptions): Runtim
     const dir = runtimeDirFor(options.runtimesDir, version)
     const modulesRaw = await readOwnedText(join(dir, 'node_modules', '.modules.yaml'), 1_048_576)
     const lockRaw = await readOwnedText(join(dir, 'pnpm-lock.yaml'), 4_194_304)
-    if (modulesRaw === null || lockRaw === null) return null
+    if (modulesRaw === null || lockRaw === null) {
+      console.error('[runtime-installer] pending recovery rejected: modules-or-lock-missing')
+      return null
+    }
     let parsed: unknown
     try {
       parsed = JSON.parse(modulesRaw)
     } catch {
-      throw new Error(t('main.runtime.pendingRecoveryInvalid'))
+      recoveryRejected('modules-unparsable')
     }
     if (
       !parsed ||
@@ -876,30 +892,27 @@ export function createRuntimeInstaller(options: RuntimeInstallerOptions): Runtim
       Array.isArray(parsed) ||
       modulesRaw.trim() !== JSON.stringify(parsed, null, 2)
     )
-      throw new Error(t('main.runtime.pendingRecoveryInvalid'))
+      recoveryRejected('modules-shape')
     const modules = parsed as Record<string, unknown>
-    if (
-      modules.packageManager !== 'pnpm@12.26.0' ||
-      modules.layoutVersion !== 5 ||
-      modules.nodeLinker !== 'isolated' ||
-      modules.virtualStoreDir !== '.pnpm' ||
-      modules.storeDir !== (await realpath(join(options.cacheDir, 'store', 'v11'))) ||
-      !Array.isArray(modules.ignoredBuilds) ||
-      modules.ignoredBuilds.length > 256 ||
-      !Array.isArray(modules.pendingBuilds) ||
-      modules.pendingBuilds.length > 256
-    )
-      throw new Error(t('main.runtime.pendingRecoveryInvalid'))
+    if (modules.packageManager !== 'pnpm@12.26.0') recoveryRejected('modules-package-manager')
+    if (modules.layoutVersion !== 5) recoveryRejected('modules-layout-version')
+    if (modules.nodeLinker !== 'isolated') recoveryRejected('modules-node-linker')
+    if (modules.virtualStoreDir !== '.pnpm') recoveryRejected('modules-virtual-store-dir')
+    if (modules.storeDir !== (await realpath(join(options.cacheDir, 'store', 'v11'))))
+      recoveryRejected('modules-store-dir')
+    if (!Array.isArray(modules.ignoredBuilds) || modules.ignoredBuilds.length > 256)
+      recoveryRejected('modules-ignored-builds')
+    if (!Array.isArray(modules.pendingBuilds) || modules.pendingBuilds.length > 256)
+      recoveryRejected('modules-pending-builds')
     const pending = modules.ignoredBuilds.map(buildPackageIdentity).sort()
-    if (new Set(pending).size !== pending.length)
-      throw new Error(t('main.runtime.pendingRecoveryInvalid'))
+    if (new Set(pending).size !== pending.length) recoveryRejected('modules-pending-duplicate')
     const workspace = await readWorkspacePolicy(dir)
     const ordered = (value: unknown): string =>
       value && typeof value === 'object' && !Array.isArray(value)
         ? JSON.stringify(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)))
         : ''
     if (ordered(modules.allowBuilds) !== ordered(workspace.policy.allowBuilds))
-      throw new Error(t('main.runtime.pendingRecoveryInvalid'))
+      recoveryRejected('modules-allow-builds')
     await assertPrivateEntry(version)
     const locked = new Set<string>()
     let inPackages = false
@@ -918,15 +931,12 @@ export function createRuntimeInstaller(options: RuntimeInstallerOptions): Runtim
         /* 非 registry 快照不作为恢复证据。 */
       }
     }
-    if (
-      !locked.has(`${DSH_PACKAGE_NAME}@${version}`) ||
-      pending.some((identity) => !locked.has(identity))
-    )
-      throw new Error(t('main.runtime.pendingRecoveryInvalid'))
+    if (!locked.has(`${DSH_PACKAGE_NAME}@${version}`)) recoveryRejected('lock-dsh-missing')
+    if (pending.some((identity) => !locked.has(identity))) recoveryRejected('lock-pending-missing')
     const virtual = join(dir, 'node_modules', '.pnpm')
     await assertPlainPath(virtual)
     const folders = await readdir(virtual)
-    if (folders.length > 4096) throw new Error(t('main.runtime.pendingRecoveryInvalid'))
+    if (folders.length > 4096) recoveryRejected('virtual-store-oversized')
     for (const identity of pending) {
       const split = identity.lastIndexOf('@')
       const name = identity.slice(0, split)
@@ -942,7 +952,7 @@ export function createRuntimeInstaller(options: RuntimeInstallerOptions): Runtim
         if (!owner || !owner.isDirectory() || owner.isSymbolicLink()) continue
         const manifest = await readPackageManifest(dir, join(packageRoot, 'package.json'))
         if (manifest.name !== name || manifest.version !== packageVersion) continue
-        if (++matched > 32) throw new Error(t('main.runtime.pendingRecoveryInvalid'))
+        if (++matched > 32) recoveryRejected('candidate-ambiguous')
         const scripts = manifest.scripts as Record<string, unknown> | undefined
         const scripted =
           scripts &&
@@ -952,9 +962,9 @@ export function createRuntimeInstaller(options: RuntimeInstallerOptions): Runtim
           )
         const binding = await lstat(join(packageRoot, 'binding.gyp')).catch(() => null)
         if (!scripted && (!binding?.isFile() || binding.isSymbolicLink()))
-          throw new Error(t('main.runtime.pendingRecoveryInvalid'))
+          recoveryRejected('candidate-without-scripts')
       }
-      if (!matched) throw new Error(t('main.runtime.pendingRecoveryInvalid'))
+      if (!matched) recoveryRejected('candidate-missing')
     }
     return { pending, lockfileHash: fingerprint(lockRaw), modulesHash: fingerprint(modulesRaw) }
   }
@@ -1300,13 +1310,14 @@ export function createRuntimeInstaller(options: RuntimeInstallerOptions): Runtim
           state &&
           invalidatedGrants.length > 0 &&
           state.pending.every((identity) => invalidatedGrants.includes(identity))
-        if (!state || !state.pending.length || (!previousMatches && !canReconfirm))
-          throw new Error(t('main.runtime.pendingRecoveryInvalid'))
+        if (!state) recoveryRejected('native-state-missing')
+        if (!state.pending.length) recoveryRejected('native-pending-empty')
+        if (!previousMatches && !canReconfirm) recoveryRejected('native-pending-unconfirmed')
         installed.pending = state.pending
       }
       if (state) {
         if (JSON.stringify(state.pending) !== JSON.stringify(installed.pending))
-          throw new Error(t('main.runtime.pendingRecoveryInvalid'))
+          recoveryRejected('native-pending-mismatch')
         markerValue.recovery = {
           schema: 1,
           root,
