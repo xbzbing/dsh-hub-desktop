@@ -59,6 +59,9 @@ import { createPluginUpdateExecutor } from './plugin-update-executor'
 import { createPluginArtifactPreparer } from './plugin-artifacts'
 import {
   isManagedProfileQuarantined,
+  assertPluginPnpmProfile,
+  PnpmProfileAdmissionError,
+  pluginCommandMutatesPackages,
   waitManagedProfileSettled,
   type PluginManagedCommandRunner
 } from './plugin-managed-command'
@@ -79,10 +82,7 @@ import { classifyPluginSpec, splitNpmSpec } from './plugin-spec'
 import { isRegistryNotFound, publishedTimeMap } from './plugin-view-meta'
 import { defaultApplication, profileHasHmr } from './plugin-hmr'
 import type { PluginProfileLease } from './plugin-live-contracts'
-import {
-  createLivePluginAuxiliaryExecutor,
-  type createLivePluginExecutor
-} from './plugin-live-executor'
+import { createLivePluginAuxiliaryExecutor, createLivePluginExecutor } from './plugin-live-executor'
 import {
   defaultReadIcon,
   defaultReadLocale,
@@ -120,6 +120,8 @@ export interface PluginManagerOptions {
   /** 操作回执的目录；null 用内存回执，适用于隔离的注入测试。 */
   operationDataRoot?: string | null
   runManagedPlugin?: PluginManagedCommandRunner['runManagedPlugin']
+  /** Native pnpm 包变更前只读预检；失败不停止实例、不改写原有包布局。 */
+  assertPnpmProfile?: (profileDir: string, entry: string) => Promise<void>
   supportsManagedProbe?: PluginManagedCommandRunner['supportsManagedProbe']
   artifactPreparer?: ReturnType<typeof createPluginArtifactPreparer>
   getCurrentInstance?: (instanceId: string) => Promise<LocalInstance | null>
@@ -135,6 +137,8 @@ export interface PluginManagerOptions {
   pathProbe?: PathProbe
   /** 随包分发 pnpm 启动器所在目录；提供时前置到插件命令 PATH，令 dsh 用自带 pnpm。 */
   pnpmBinDir?: string
+  /** 应用 Node 的后置兜底目录，不替代真实 Node。 */
+  nodeFallbackBinDir?: string
   /** 用户主目录来源；公共空间实例的 DSH_HOME 为 `<home>/.dsh`。缺省 os.homedir。 */
   homeDir?: () => string
   /** 默认 profile（实例未指定时）。缺省 'web'。 */
@@ -303,6 +307,10 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
   const inheritShellEnv = options.inheritShellEnv ?? ((): boolean => true)
   const shellEnv = options.shellEnv ?? resolveShellEnvOnce
   const loginPath = options.loginPath ?? resolveLoginPathOnce
+  const assertPnpmProfile = options.assertPnpmProfile
+    ? (profileDir: string, entry: string) =>
+        assertPluginPnpmProfile(options.assertPnpmProfile, profileDir, entry)
+    : undefined
   const stateStore = createPluginStateCoordinator(
     options.stateStore ?? createPluginStateStore(options.dataRoot)
   )
@@ -327,13 +335,21 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
     resolveNode,
     nodeInvocation,
     ...(options.pnpmBinDir ? { pnpmBinDir: options.pnpmBinDir } : {}),
+    ...(options.nodeFallbackBinDir ? { nodeFallbackBinDir: options.nodeFallbackBinDir } : {}),
+    ...(assertPnpmProfile ? { assertPnpmProfile } : {}),
     inheritShellEnv,
     shellEnv,
     loginPath,
     prepareProfile: (target) => profileLock.ensureClear(target).then(() => undefined)
   })
   const { runPlugin } = commands
-  const runManagedPlugin = options.runManagedPlugin ?? commands.runManagedPlugin
+  const runManagedPlugin: PluginManagedCommandRunner['runManagedPlugin'] = options.runManagedPlugin
+    ? async (instance, args, entry, registry, commandOptions) => {
+        if (pluginCommandMutatesPackages(args, commandOptions?.ignoreScripts))
+          await assertPnpmProfile?.(profileKey(instance), entry.entry)
+        return options.runManagedPlugin!(instance, args, entry, registry, commandOptions)
+      }
+    : commands.runManagedPlugin
   const supportsManagedProbe = options.supportsManagedProbe ?? commands.supportsManagedProbe
   const packageInfoFetchers = options.packageInfoFetchers ?? createPackageInfoFetchers()
   /** 未显式指定安装源时的默认档位（由设置项注入；缺省国内镜像）。 */
@@ -355,7 +371,36 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
       throw new InstanceStoreError('invalid-state', pluginMessage('main.plugin.runtime.unknown'))
     })
   const acquireProfile = options.acquireProfile
-  const executeLiveAuxiliary = options.executeLiveAuxiliary ?? createLivePluginAuxiliaryExecutor()
+  const liveOptions = { assertPnpmProfile }
+  const executeLive: ReturnType<typeof createLivePluginExecutor> = options.executeLive
+    ? async (request, control) => {
+        await request.lease.assertCurrent()
+        if (assertPnpmProfile) {
+          if (!request.entry)
+            throw new InstanceStoreError(
+              'invalid-state',
+              pluginMessage('main.plugin.runtime.unknown')
+            )
+          await assertPnpmProfile(request.lease.profileDir, request.entry)
+        }
+        return options.executeLive!(request, control)
+      }
+    : createLivePluginExecutor(liveOptions)
+  const executeLiveAuxiliary: ReturnType<typeof createLivePluginAuxiliaryExecutor> =
+    options.executeLiveAuxiliary
+      ? async (request, control) => {
+          await request.lease.assertCurrent()
+          if (assertPnpmProfile) {
+            if (!request.entry)
+              throw new InstanceStoreError(
+                'invalid-state',
+                pluginMessage('main.plugin.runtime.unknown')
+              )
+            await assertPnpmProfile(request.lease.profileDir, request.entry)
+          }
+          return options.executeLiveAuxiliary!(request, control)
+        }
+      : createLivePluginAuxiliaryExecutor(liveOptions)
   const updateCore = createPluginUpdateExecutor({
     profileDir: profileKey,
     bundleStore,
@@ -370,7 +415,8 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
     assertContext: assertRequestContext,
     prepareRuntime,
     acquireProfile,
-    executeLive: options.executeLive,
+    assertPnpmProfile,
+    executeLive,
     clearCheck: async (instance, name, _version, registry) => {
       const resolved = await resolveDshEntry(instance)
       const published = await resolveInstalledPublished(instance, name, resolved, registry).catch(
@@ -1192,6 +1238,8 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
               control.setPhase('stopping', pluginMessage('main.plugin.phase.stopping'))
             ))
           try {
+            await lease?.assertCurrent()
+            await assertPnpmProfile?.(lease?.profileDir ?? profileKey(instance), entry.entry)
             if (lease?.mode === 'live') {
               if (lease.version !== entry.version) {
                 throw new InstanceStoreError(
@@ -1204,6 +1252,7 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
                 {
                   kind: 'source-install',
                   lease,
+                  entry: entry.entry,
                   spec,
                   registry,
                   enable: options.enable,
@@ -1232,6 +1281,7 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
                 pluginMessage('main.plugin.phase.installingSource')
               )
               const sourceVersion = sourceManifest?.version
+              await lease?.assertCurrent()
               await runManagedPlugin(
                 instance,
                 ['add', spec],
@@ -1295,6 +1345,7 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
               await bundleStore.setEnabled(profileKey(instance), installed.name, desiredEnabled)
               return { hasHostSide: installed.hasHostSide, application: 'restart-required' }
             } catch (error) {
+              if (error instanceof PnpmProfileAdmissionError) throw error
               if (oldSource)
                 await restoreEnabledAfterFailure(
                   instance,
@@ -1392,6 +1443,8 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
               control.setPhase('stopping', pluginMessage('main.plugin.phase.stopping'))
             ))
           try {
+            await lease?.assertCurrent()
+            await assertPnpmProfile?.(lease?.profileDir ?? profileKey(instance), resolved.entry)
             if (lease?.mode === 'live') {
               if (lease.version !== resolved.version) {
                 throw new InstanceStoreError(
@@ -1403,6 +1456,7 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
                 {
                   kind: 'remove',
                   lease,
+                  entry: resolved.entry,
                   name,
                   hasHostSide
                 },
@@ -1425,6 +1479,7 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
             await bundleStore.setEnabled(profileKey(instance), name, false)
             try {
               await control.setPhase('removing', pluginMessage('main.plugin.phase.removing'))
+              await lease?.assertCurrent()
               await runManagedPlugin(instance, ['remove', name], resolved, defaultRegistry())
               if ((await listPlugins(instance, 'zh', resolved)).some((item) => item.name === name))
                 throw new InstanceStoreError(
@@ -1435,6 +1490,7 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
               await updatePolicy.setLocked(instance.id, name, null)
               return { hasHostSide, application: 'restart-required' }
             } catch (error) {
+              if (error instanceof PnpmProfileAdmissionError) throw error
               if (previous)
                 await restoreEnabledAfterFailure(
                   instance,

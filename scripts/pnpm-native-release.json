@@ -1,0 +1,46 @@
+{
+  "version": "12.26.0",
+  "wrapper": {
+    "name": "pnpm",
+    "bytes": 1254859,
+    "integrity": "sha512-W05eCOcD3LyL/gkedH0c9ws0Sdlto5E3sFDLSQTz6qTOPPnkX7CaMpCmTwPY6LNw+VuQ75qTf9APs5+DNINFqQ=="
+  },
+  "targets": {
+    "darwin-arm64": {
+      "name": "@pnpm/exe.darwin-arm64",
+      "platform": "darwin",
+      "arch": "arm64",
+      "bytes": 23888725,
+      "integrity": "sha512-pk0zRMEYZUf63PSn9sc9IQ8tLixHRpAGem34qyKAYtTKELcbufQ2X271MlS6EJbGiciFC21Wea3h3wWBra1vHQ=="
+    },
+    "darwin-x64": {
+      "name": "@pnpm/exe.darwin-x64",
+      "platform": "darwin",
+      "arch": "x64",
+      "bytes": 26110869,
+      "integrity": "sha512-anyxq5Ew6iNpXYu2h+jW5WeZMPX/kv7TbHLm9k4rnRIb50MNJJfmaoTEKAdDUrO+ny9I2aF5pN/05RuzWPhdbQ=="
+    },
+    "win32-x64": {
+      "name": "@pnpm/exe.win32-x64",
+      "platform": "win32",
+      "arch": "x64",
+      "bytes": 25441181,
+      "integrity": "sha512-p0x3aUOh+4BHLQvvE8DTpCzOYWe9tWdbiqtUwljCSfkXk/OeWTKDlCqzTd3rxAsZhDQkTIULWeMitJZqkWGt6g=="
+    },
+    "win32-arm64": {
+      "name": "@pnpm/exe.win32-arm64",
+      "platform": "win32",
+      "arch": "arm64",
+      "bytes": 23903765,
+      "integrity": "sha512-CeNctRVkKRRVGGwJ3Nb9hoyh0P/+ULMBmLsfXUw6AE17hEH0kVSiwdbnZqgy7G0EhYmEuIRAEIUnwRUSX377Vw=="
+    },
+    "linux-x64": {
+      "name": "@pnpm/exe.linux-x64",
+      "platform": "linux",
+      "arch": "x64",
+      "libc": "glibc",
+      "bytes": 26980188,
+      "integrity": "sha512-MZiMSTkC8buH3EGfkDootc2WvE/5tUzXhrM6hVcCgDWS7WbU7AefjLAp7hEjBw74E88JXglp7d+A0BSbRt91yA=="
+    }
+  }
+}

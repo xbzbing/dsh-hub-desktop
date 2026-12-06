@@ -43,7 +43,10 @@ const change = (application: string = 'applied', extra: Record<string, unknown> 
   ...extra
 })
 
-function setup(overrides: Partial<LivePluginUpdateRequest> = {}) {
+function setup(
+  overrides: Partial<LivePluginUpdateRequest> = {},
+  assertPnpmProfile?: (profileDir: string, entry: string) => Promise<void>
+) {
   const request: LivePluginUpdateRequest = {
     lease: {
       mode: 'live',
@@ -55,6 +58,7 @@ function setup(overrides: Partial<LivePluginUpdateRequest> = {}) {
       release: vi.fn()
     },
     name: NAME,
+    entry: '/isolated-test/dsh/bin.js',
     version: '2.0.0',
     registry: 'npmjs',
     oldRegistry: 'npmmirror',
@@ -117,10 +121,15 @@ function setup(overrides: Partial<LivePluginUpdateRequest> = {}) {
       phases.push(phase)
     })
   }
-  const execute = createLivePluginExecutor({ createClient: () => client, beginMutation })
+  const execute = createLivePluginExecutor({
+    createClient: () => client,
+    beginMutation,
+    assertPnpmProfile
+  })
   const executeAuxiliary = createLivePluginAuxiliaryExecutor({
     createClient: () => client,
-    beginMutation
+    beginMutation,
+    assertPnpmProfile
   })
   return {
     request,
@@ -138,6 +147,116 @@ function setup(overrides: Partial<LivePluginUpdateRequest> = {}) {
 }
 
 describe('official live plugin lifecycle', () => {
+  it.each(['update', 'install', 'source-install', 'remove'] as const)(
+    'rejects incompatible %s profiles after validating the lease and before any RPC or marker',
+    async (kind) => {
+      const assertPnpmProfile = vi.fn(async () => {
+        throw new Error('legacy profile')
+      })
+      const fixture = setup(
+        kind === 'install' || kind === 'source-install' ? { previous: null } : {},
+        assertPnpmProfile
+      )
+      const result =
+        kind === 'update' || kind === 'install'
+          ? fixture.execute(fixture.request, fixture.control)
+          : fixture.executeAuxiliary(
+              kind === 'remove'
+                ? {
+                    kind,
+                    lease: fixture.request.lease,
+                    entry: fixture.request.entry,
+                    name: NAME,
+                    hasHostSide: true
+                  }
+                : {
+                    kind,
+                    lease: fixture.request.lease,
+                    entry: fixture.request.entry,
+                    spec: 'file:/fixture/example',
+                    registry: 'npmjs'
+                  },
+              fixture.control
+            )
+      await expect(result).rejects.toThrow('legacy profile')
+      expect(assertPnpmProfile).toHaveBeenCalledWith(
+        fixture.request.lease.profileDir,
+        fixture.request.entry
+      )
+      expect(
+        vi.mocked(fixture.request.lease.assertCurrent).mock.invocationCallOrder[0]
+      ).toBeLessThan(assertPnpmProfile.mock.invocationCallOrder[0]!)
+      expect(fixture.beginMutation).not.toHaveBeenCalled()
+      expect(fixture.client.connect).not.toHaveBeenCalled()
+      expect(fixture.call).not.toHaveBeenCalled()
+    }
+  )
+
+  it('fails closed when Native profile admission has no trusted DSH entry', async () => {
+    const assertPnpmProfile = vi.fn(async () => undefined)
+    const fixture = setup({ entry: undefined }, assertPnpmProfile)
+    await expect(fixture.execute(fixture.request, fixture.control)).rejects.toMatchObject({
+      code: 'invalid-state'
+    })
+    expect(assertPnpmProfile).not.toHaveBeenCalled()
+    expect(fixture.client.connect).not.toHaveBeenCalled()
+    expect(fixture.beginMutation).not.toHaveBeenCalled()
+  })
+
+  it('rereads before the mutation marker and does not dispatch after preparation changes layout', async () => {
+    const assertPnpmProfile = vi
+      .fn()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('layout changed'))
+    const fixture = setup({}, assertPnpmProfile)
+    await expect(fixture.execute(fixture.request, fixture.control)).rejects.toThrow(
+      'layout changed'
+    )
+    expect(fixture.call.mock.calls.map(([method]) => method)).toEqual(['listBundles'])
+    expect(fixture.beginMutation).not.toHaveBeenCalled()
+    expect(fixture.settle).not.toHaveBeenCalled()
+    expect(fixture.unknown).not.toHaveBeenCalled()
+  })
+
+  it('checks immediately before the native mutation RPC, but not for later enable selection', async () => {
+    const assertPnpmProfile = vi.fn(async () => undefined)
+    const fixture = setup({ previous: null, enable: true }, assertPnpmProfile)
+    await fixture.executeAuxiliary(
+      {
+        kind: 'source-install',
+        lease: fixture.request.lease,
+        entry: fixture.request.entry,
+        spec: 'file:/fixture/example',
+        registry: 'npmjs',
+        enable: true,
+        expected: { name: NAME, version: '2.0.0' }
+      },
+      fixture.control
+    )
+    expect(assertPnpmProfile).toHaveBeenCalledTimes(3)
+    const installation = fixture.call.mock.calls.findIndex(([method]) => method === 'installBundle')
+    expect(assertPnpmProfile.mock.invocationCallOrder[2]).toBeLessThan(
+      fixture.call.mock.invocationCallOrder[installation]!
+    )
+    expect(fixture.call).toHaveBeenCalledWith('setBundleEnabled', { name: NAME, enabled: true })
+  })
+
+  it('guard rejection immediately before update RPC settles its marker without restore or retry', async () => {
+    const assertPnpmProfile = vi
+      .fn()
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('layout changed'))
+    const fixture = setup({}, assertPnpmProfile)
+    await expect(fixture.execute(fixture.request, fixture.control)).rejects.toThrow(
+      'layout changed'
+    )
+    expect(fixture.call.mock.calls.map(([method]) => method)).toEqual(['listBundles'])
+    expect(fixture.beginMutation).toHaveBeenCalledOnce()
+    expect(fixture.settle).toHaveBeenCalledOnce()
+    expect(fixture.unknown).not.toHaveBeenCalled()
+  })
+
   it('updates through updateBundle, preserves disabled state and never invokes instance stopping', async () => {
     const fixture = setup()
     const result = await fixture.execute(fixture.request, fixture.control)

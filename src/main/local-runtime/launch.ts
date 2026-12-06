@@ -14,7 +14,7 @@ import { resolveCmdShim } from './cmd-shim'
 import { planRuntimeSource, type PathProbe } from './runtime-source'
 import { mergeLoginPath } from './login-path'
 import { mergeShellEnv } from './shell-env'
-import { withBundledPnpmPath } from '../shell/bundled-pnpm'
+import { withBundledPnpmPath, withPnpmVersionPin } from '../shell/bundled-pnpm'
 import type { StatusBus } from '../transport/status-bus'
 import type { SpawnInvocation, SpawnLike } from '../transport/spawn'
 import type { Entry } from './entry'
@@ -87,6 +87,8 @@ export interface LaunchOptions {
   confirmDownload?: (version: string) => Promise<boolean>
   /** 随包分发 pnpm 启动器所在目录；提供时前置到 dsh 子进程 PATH，令 dsh 用自带 pnpm。 */
   pnpmBinDir?: string
+  /** 应用 Node 启动器仅后置兜底，不替代用户的真实 Node。 */
+  nodeFallbackBinDir?: string
 }
 
 /** createLauncher 的依赖：状态发布、共享状态、解析后的启动配置，以及管理器侧的进程监视/回收。 */
@@ -348,13 +350,15 @@ export function createLauncher(deps: LauncherDeps): Launcher {
     // 保证 dsh 自己 spawn 的子进程解析到同一个 node。
     const baseEnv = await resolveBaseEnv({ inherit: inheritShellEnv(), shellEnv, loginPath })
     const basePath = baseEnv.PATH ?? ''
-    // node 目录前置（dsh 自己 spawn 的子进程解析到同一个 node）；随包 pnpm 启动器目录按平台并入：
-    // Windows 前置（系统 pnpm 的全局 shim 已损坏，自带 pnpm 必须胜出），其余平台后置兜底
-    // （系统 pnpm 与用户既有 profile 的 store 大版本匹配，优先用它，避免 ERR_PNPM_UNEXPECTED_STORE）。
+    // 真实 Node 目录优先于应用兜底；所有平台都优先使用随包原生 pnpm，
+    // 既有 profile 的包变更由只读布局闸门检查，不通过切换系统 pnpm 绕过。
     const nodeAndBase =
       runtimeNode !== null ? `${dirname(runtimeNode)}${delimiter}${basePath}` : basePath
-    const runtimePath = withBundledPnpmPath(nodeAndBase, options.pnpmBinDir)
-    const runtimeEnv: NodeJS.ProcessEnv = {
+    const nodePath = options.nodeFallbackBinDir
+      ? [nodeAndBase, options.nodeFallbackBinDir].filter(Boolean).join(delimiter)
+      : nodeAndBase
+    const runtimePath = withBundledPnpmPath(nodePath, options.pnpmBinDir)
+    const runtimeEnv: NodeJS.ProcessEnv = withPnpmVersionPin({
       ...baseEnv,
       PATH: runtimePath,
       DSH_HOME: home,
@@ -363,7 +367,7 @@ export function createLauncher(deps: LauncherDeps): Launcher {
       // 校验会失败（shim integrity check failed），二次派发还会弹出控制台窗口。dsh 把 pnpm/node
       // 当普通工具直接调用，无需 shim 派发，统一设 PNPM_SHIM_BYPASS=1 绕过（无 shim 的环境下为无副作用的空操作）。
       PNPM_SHIM_BYPASS: '1'
-    }
+    })
     if (customLauncherName !== null) {
       // dush/duush wrapper 会把自己的隔离 patch 追加到 DUSH_PATCH_FILE；继承用户全局
       // patch 会让同一个 loader entry 加载两次，直接触发 duplicate 报错。

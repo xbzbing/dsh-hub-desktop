@@ -7,7 +7,7 @@ import { useAppStore } from '../store'
 const BRIDGE = window.dshHub
 
 /**
- * 运行时二次确认浮层：dsh 下载（启动前）与系统默认 dsh 全局升级（公共空间）。
+ * 运行时二次确认浮层：dsh 下载、依赖安装脚本与系统默认 dsh 升级提示。
  * 主进程经 prompt broker 推送并等待回答；挂载时补拉待答快照，覆盖「事件早于订阅」的时序。
  * 关闭（Escape / 点背景 / 取消）一律按拒绝回答；主进程超时同样按拒绝处理。
  */
@@ -58,17 +58,26 @@ export default function RuntimeConfirmDialogs(): ReactNode {
           accept: t('runtime.confirm.downloadAccept'),
           testId: 'runtime-confirm-download'
         }
-      : {
-          title: t('runtime.confirm.upgradeTitle'),
-          body: t('runtime.confirm.upgradeBody', {
-            latest: prompt.latest,
-            current: prompt.current
-          }),
-          registry: null,
-          hint: t('runtime.confirm.upgradeHint'),
-          accept: t('runtime.confirm.upgradeAccept'),
-          testId: 'runtime-confirm-upgrade'
-        }
+      : prompt.kind === 'dsh-dependency-builds'
+        ? {
+            title: t('runtime.confirm.buildTitle'),
+            body: t('runtime.confirm.buildBody', { version: prompt.version }),
+            registry: null,
+            hint: t('runtime.confirm.buildHint'),
+            accept: t('runtime.confirm.buildAccept'),
+            testId: 'runtime-confirm-builds'
+          }
+        : {
+            title: t('runtime.confirm.upgradeTitle'),
+            body: t('runtime.confirm.upgradeBody', {
+              latest: prompt.latest,
+              current: prompt.current
+            }),
+            registry: null,
+            hint: t('runtime.confirm.upgradeHint'),
+            accept: t('runtime.confirm.upgradeAccept'),
+            testId: 'runtime-confirm-upgrade'
+          }
 
   return (
     <Modal
@@ -99,17 +108,43 @@ export default function RuntimeConfirmDialogs(): ReactNode {
         </>
       }
     >
-      <p data-testid="runtime-confirm-body" style={{ fontSize: '12.5px', color: 'var(--muted)' }}>
-        {copy.body}
-      </p>
-      {copy.registry !== null && (
-        <p
-          data-testid="runtime-confirm-registry"
-          style={{ fontSize: '12px', color: 'var(--muted)' }}
-        >
-          {copy.registry}
+      <div data-testid={copy.testId}>
+        <p data-testid="runtime-confirm-body" style={{ fontSize: '12.5px', color: 'var(--muted)' }}>
+          {copy.body}
         </p>
-      )}
+        {copy.registry !== null && (
+          <p
+            data-testid="runtime-confirm-registry"
+            style={{ fontSize: '12px', color: 'var(--muted)' }}
+          >
+            {copy.registry}
+          </p>
+        )}
+        {prompt.kind === 'dsh-dependency-builds' && (
+          <>
+            <p className="err" style={{ marginTop: 'var(--gap-sm)' }}>
+              {t('runtime.confirm.buildWarning')}
+            </p>
+            <ul
+              data-testid="runtime-confirm-builds-list"
+              aria-label={t('runtime.confirm.buildPackages')}
+              tabIndex={0}
+              className="meta"
+              style={{
+                maxHeight: 'min(16rem, 35vh)',
+                overflowY: 'auto',
+                overflowWrap: 'anywhere',
+                paddingInlineStart: 'var(--gap-lg)',
+                userSelect: 'text'
+              }}
+            >
+              {prompt.packages.map((packageName) => (
+                <li key={packageName}>{packageName}</li>
+              ))}
+            </ul>
+          </>
+        )}
+      </div>
     </Modal>
   )
 }

@@ -23,6 +23,9 @@ import {
 } from './plugin-version-compatibility'
 import {
   ManagedPluginCommandError,
+  PnpmProfileAdmissionError,
+  assertPluginPnpmProfile,
+  pluginCommandMutatesPackages,
   isManagedProfileQuarantined,
   waitManagedProfileSettled
 } from './plugin-managed-command'
@@ -71,6 +74,7 @@ export interface PluginUpdateExecutorDeps {
     onStopping: () => Promise<void>
   ): Promise<() => void>
   acquireProfile?(instance: LocalInstance): Promise<PluginProfileLease>
+  assertPnpmProfile?(profileDir: string, entry: string): Promise<void>
   executeLive?: ReturnType<typeof createLivePluginExecutor>
   clearCheck(
     instance: LocalInstance,
@@ -184,17 +188,27 @@ export function createPluginUpdateExecutor(deps: PluginUpdateExecutorDeps) {
     control.checkCancelled()
     const artifact = await deps.prepareArtifact({ name, version, registry, signal: control.signal })
     let release: (() => void) | null = null
-    const command = (
+    let profileLease: PluginProfileLease | null = null
+    const command = async (
       args: string[],
       source: PluginRegistryOption,
       expected?: { name: string; version: string },
       prepare = false
-    ) =>
-      deps.runManagedPlugin(instance, args, entry, source, {
+    ) => {
+      if (pluginCommandMutatesPackages(args, prepare)) {
+        await profileLease?.assertCurrent()
+        await assertPluginPnpmProfile(
+          deps.assertPnpmProfile,
+          profileLease?.profileDir ?? dir,
+          entry.entry
+        )
+      }
+      return deps.runManagedPlugin(instance, args, entry, source, {
         expected,
         ignoreScripts: prepare,
         ...(prepare ? { signal: control.signal } : {})
       })
+    }
     const select = async (enabled: boolean) => {
       await deps.bundleStore.setEnabled(dir, name, enabled, index >= 0 ? index : undefined)
     }
@@ -274,8 +288,10 @@ export function createPluginUpdateExecutor(deps: PluginUpdateExecutorDeps) {
         )
       if (deps.acquireProfile) {
         const lease = await deps.acquireProfile(instance)
+        profileLease = lease
         release = lease.release
         await lease.assertCurrent()
+        await assertPluginPnpmProfile(deps.assertPnpmProfile, lease.profileDir, entry.entry)
         if (lease.mode === 'live') {
           if (lease.version !== entry.version) {
             throw new InstanceStoreError(
@@ -283,9 +299,13 @@ export function createPluginUpdateExecutor(deps: PluginUpdateExecutorDeps) {
               pluginMessage('main.plugin.runtime.unknown')
             )
           }
-          const result = await (deps.executeLive ?? createLivePluginExecutor())(
+          const result = await (
+            deps.executeLive ??
+            createLivePluginExecutor({ assertPnpmProfile: deps.assertPnpmProfile })
+          )(
             {
               lease,
+              entry: entry.entry,
               name,
               version,
               registry,
@@ -324,6 +344,7 @@ export function createPluginUpdateExecutor(deps: PluginUpdateExecutorDeps) {
       release ??= await deps.prepareRuntime(instance, false, () =>
         control.setPhase('stopping', pluginMessage('main.plugin.phase.stopping'))
       )
+      await assertPluginPnpmProfile(deps.assertPnpmProfile, dir, entry.entry)
       if (!compatibility)
         await deps.runPlugin(
           instance,
@@ -351,6 +372,7 @@ export function createPluginUpdateExecutor(deps: PluginUpdateExecutorDeps) {
         await deps.clearCheck(instance, name, version, registry)
         return { hasHostSide: installed.hasHostSide, application: 'restart-required' }
       } catch (error) {
+        if (error instanceof PnpmProfileAdmissionError) throw error
         if (error instanceof ManagedPluginCommandError && error.reason === 'managed-protocol')
           throw error
         const reason = error instanceof Error ? error.message : String(error)
@@ -363,6 +385,12 @@ export function createPluginUpdateExecutor(deps: PluginUpdateExecutorDeps) {
           )
           .catch((error) => console.warn('[plugin] Could not persist recovery phase', error))
         try {
+          await profileLease?.assertCurrent()
+          await assertPluginPnpmProfile(
+            deps.assertPnpmProfile,
+            profileLease?.profileDir ?? dir,
+            entry.entry
+          )
           await select(false)
           if (previous) {
             await command(['add', `${name}@${previous.version}`, '--save-exact'], oldRegistry, {
@@ -375,6 +403,7 @@ export function createPluginUpdateExecutor(deps: PluginUpdateExecutorDeps) {
             await command(['remove', name], registry)
           }
         } catch (restoreError) {
+          if (restoreError instanceof PnpmProfileAdmissionError) throw restoreError
           const restoreReason =
             restoreError instanceof Error ? restoreError.message : String(restoreError)
           throw new PluginUpdateRecoveryError(

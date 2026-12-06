@@ -66,6 +66,192 @@ async function removePreparationTestRoot(root: string): Promise<void> {
 }
 
 describe('plugin update executor through manager', () => {
+  it.each(['offline', 'live', 'legacy-adapter'] as const)(
+    '%s admission fails before selection, installation, live execution or stopping',
+    async (mode) => {
+      const fixture = setup()
+      const bundles = fakeBundles({ bundles: [NAME], dependencies: [NAME] })
+      const assertCurrent = vi.fn(async () => undefined)
+      const executeLive = vi.fn(async () => ({
+        application: 'applied' as const,
+        hasHostSide: true
+      }))
+      const assertPnpmProfile = vi.fn(async () => {
+        throw new Error('legacy profile requires manual migration')
+      })
+      const manager = createPluginManager({
+        ...fixture.options,
+        bundleStore: bundles.store,
+        assertPnpmProfile,
+        executeLive,
+        ...(mode === 'legacy-adapter'
+          ? {}
+          : {
+              acquireProfile: async () =>
+                mode === 'offline'
+                  ? {
+                      mode,
+                      profileDir: '/fixture-profile',
+                      assertCurrent,
+                      release: fixture.release
+                    }
+                  : {
+                      mode,
+                      profileDir: '/fixture-profile',
+                      accessUrl: 'http://127.0.0.1:12345/',
+                      port: 12345,
+                      version: '0.1.7-rc.2',
+                      assertCurrent,
+                      release: fixture.release
+                    }
+            })
+      })
+      await expect(manager.upgrade(localInstance(), NAME, '1.2.0')).rejects.toThrow(
+        'manual migration'
+      )
+      expect(assertPnpmProfile).toHaveBeenCalledWith(
+        mode === 'legacy-adapter' ? '/data/homes/inst-1/profiles/web' : '/fixture-profile',
+        '/runtimes/dsh-0.1.7-rc.2/bin.js'
+      )
+      if (mode !== 'legacy-adapter') {
+        expect(assertCurrent.mock.invocationCallOrder[0]).toBeLessThan(
+          assertPnpmProfile.mock.invocationCallOrder[0]!
+        )
+        expect(fixture.lease).not.toHaveBeenCalled()
+      } else
+        expect(fixture.lease).toHaveBeenCalledWith(expect.anything(), false, expect.any(Function))
+      expect(executeLive).not.toHaveBeenCalled()
+      expect(writes(fixture.run)).toEqual([])
+      expect(bundles.calls).toEqual([])
+      expect(bundles.current.bundles).toEqual([NAME])
+      expect(fixture.release).toHaveBeenCalledOnce()
+      expect(fixture.dispose).toHaveBeenCalledOnce()
+      expect(fixture.managed.mock.calls.every(([, args]) => args[0] === 'store')).toBe(true)
+    }
+  )
+
+  it('an injected live executor cannot bypass guard revalidation or receive an untrusted entry', async () => {
+    const fixture = setup()
+    const executeLive = vi.fn(async () => ({ application: 'applied' as const, hasHostSide: true }))
+    const assertPnpmProfile = vi
+      .fn()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('layout changed'))
+    const manager = createPluginManager({
+      ...fixture.options,
+      assertPnpmProfile,
+      executeLive,
+      acquireProfile: async () => ({
+        mode: 'live',
+        profileDir: '/fixture-profile',
+        accessUrl: 'http://127.0.0.1:12345/',
+        port: 12345,
+        version: '0.1.7-rc.2',
+        assertCurrent: async () => undefined,
+        release: fixture.release
+      })
+    })
+    await expect(manager.upgrade(localInstance(), NAME, '1.2.0')).rejects.toThrow('layout changed')
+    expect(executeLive).not.toHaveBeenCalled()
+    expect(assertPnpmProfile).toHaveBeenCalledTimes(2)
+    expect(writes(fixture.run)).toEqual([])
+    expect(fixture.release).toHaveBeenCalledOnce()
+  })
+
+  it('an accepted live request carries only the resolved DSH entry to its executor', async () => {
+    const fixture = setup()
+    const executeLive = vi.fn(async () => ({ application: 'applied' as const, hasHostSide: true }))
+    const assertPnpmProfile = vi.fn(async () => undefined)
+    const manager = createPluginManager({
+      ...fixture.options,
+      assertPnpmProfile,
+      executeLive,
+      acquireProfile: async () => ({
+        mode: 'live',
+        profileDir: '/fixture-profile',
+        accessUrl: 'http://127.0.0.1:12345/',
+        port: 12345,
+        version: '0.1.7-rc.2',
+        assertCurrent: async () => undefined,
+        release: fixture.release
+      })
+    })
+    await manager.upgrade(localInstance(), NAME, '1.2.0')
+    expect(executeLive).toHaveBeenCalledWith(
+      expect.objectContaining({ entry: '/runtimes/dsh-0.1.7-rc.2/bin.js' }),
+      expect.anything()
+    )
+    expect(assertPnpmProfile).toHaveBeenCalledWith(
+      '/fixture-profile',
+      '/runtimes/dsh-0.1.7-rc.2/bin.js'
+    )
+  })
+
+  it('a rejected second layout read does not dispatch a package command or enter recovery writes', async () => {
+    const fixture = setup()
+    const bundles = fakeBundles({ bundles: [NAME], dependencies: [NAME] })
+    const assertPnpmProfile = vi
+      .fn()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('layout changed'))
+    const manager = createPluginManager({
+      ...fixture.options,
+      bundleStore: bundles.store,
+      assertPnpmProfile
+    })
+    await expect(manager.upgrade(localInstance(), NAME, '1.2.0')).rejects.toThrow('layout changed')
+    expect(writes(fixture.run)).toEqual([])
+    expect(bundles.calls).toEqual([{ name: NAME, enabled: false, insertAt: 0 }])
+    expect(fixture.release).toHaveBeenCalledOnce()
+  })
+
+  it('guard failure after an earlier removal never attempts an add, restore or extra selection', async () => {
+    const fixture = setup()
+    const bundles = fakeBundles({ bundles: [NAME], dependencies: [NAME] })
+    const assertPnpmProfile = vi.fn(async () => {
+      if (writes(fixture.run).length > 0) throw new Error('layout changed after removal')
+    })
+    const manager = createPluginManager({
+      ...fixture.options,
+      bundleStore: bundles.store,
+      assertPnpmProfile
+    })
+    await expect(manager.upgrade(localInstance(), NAME, '1.2.0')).rejects.toThrow(
+      'layout changed after removal'
+    )
+    expect(writes(fixture.run).map((args) => (args.includes('remove') ? 'remove' : 'add'))).toEqual(
+      ['remove']
+    )
+    expect(bundles.calls).toEqual([{ name: NAME, enabled: false, insertAt: 0 }])
+    expect(fixture.release).toHaveBeenCalledOnce()
+  })
+
+  it('restoration admission failure is not caught and converted into more restoration writes', async () => {
+    const fixture = setup((args) =>
+      args.includes('view')
+        ? fakeMetadata(args)
+        : args.includes('add') && !args.includes('store')
+          ? { code: 1, stdout: '', stderr: 'install refused' }
+          : okResult()
+    )
+    const bundles = fakeBundles({ bundles: [NAME], dependencies: [NAME] })
+    const assertPnpmProfile = vi.fn(async () => {
+      if (writes(fixture.run).length > 1) throw new Error('legacy layout detected during recovery')
+    })
+    const manager = createPluginManager({
+      ...fixture.options,
+      bundleStore: bundles.store,
+      assertPnpmProfile
+    })
+    await expect(manager.upgrade(localInstance(), NAME, '1.2.0')).rejects.toThrow(
+      'legacy layout detected during recovery'
+    )
+    expect(writes(fixture.run).map((args) => (args.includes('remove') ? 'remove' : 'add'))).toEqual(
+      ['remove', 'add']
+    )
+    expect(bundles.calls).toEqual([{ name: NAME, enabled: false, insertAt: 0 }])
+  })
+
   it('运行中官方更新不要求独立离线 operations，也不调用停止适配或写 profile', async () => {
     const fixture = setup()
     const acquireProfile = vi.fn(async () => ({

@@ -36,6 +36,10 @@ function prepareElectron(): void {
 
 export default function globalSetup(): void {
   prepareElectron()
+  // 原生安装器与 node-gyp 配套资源按当前 host 准备；缓存仍须通过固定 SRI 校验。
+  execFileSync(process.execPath, [join(process.cwd(), 'scripts', 'bundle-pnpm.mjs')], {
+    stdio: 'inherit'
+  })
   // Windows 上 pnpm 是 `pnpm.cmd` 垫片：execFileSync 不经 shell 无法直接执行它（ENOENT）。
   execFileSync('pnpm', ['exec', 'electron-vite', 'build'], {
     stdio: 'inherit',

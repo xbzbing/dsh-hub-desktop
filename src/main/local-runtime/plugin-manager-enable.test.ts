@@ -14,6 +14,33 @@ import {
 } from './plugin-manager.testkit'
 
 describe('createPluginManager.setEnabled', () => {
+  it.each([true, false])(
+    'pure enabled=%s selection remains usable on legacy pnpm profiles',
+    async (enabled) => {
+      const assertPnpmProfile = vi.fn(async () => {
+        throw new Error('legacy profile')
+      })
+      const run = fakeRun()
+      const bundles = fakeBundles({
+        bundles: enabled ? [] : ['@xbzbing/dsh-git-panel'],
+        dependencies: ['@xbzbing/dsh-git-panel']
+      })
+      const manager = createPluginManager({
+        ...baseOptions(run),
+        assertPnpmProfile,
+        bundleStore: bundles.store
+      })
+      await expect(
+        manager.setEnabled(localInstance(), '@xbzbing/dsh-git-panel', enabled)
+      ).resolves.toMatchObject({ enabled })
+      expect(assertPnpmProfile).not.toHaveBeenCalled()
+      expect(bundles.calls).toEqual([{ name: '@xbzbing/dsh-git-panel', enabled }])
+      expect(
+        run.mock.calls.some(([, args]) => args.includes('add') || args.includes('remove'))
+      ).toBe(false)
+    }
+  )
+
   it('setEnabled(禁用)：只从 bundles 移除，dependencies 不动，并记下原索引', async () => {
     const run = fakeRun()
     const bundles = fakeBundles({

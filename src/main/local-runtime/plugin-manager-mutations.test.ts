@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { ManagedPluginCommandError } from './plugin-managed-command'
-import { createPluginManager, profileHasHmr } from './plugin-manager'
+import { createPluginManager, profileHasHmr, type PluginManagerOptions } from './plugin-manager'
 import type { ProfileBundleStore } from './profile-bundles'
 import {
   baseOptions,
@@ -18,6 +18,141 @@ import {
 const NAME = '@xbzbing/dsh-git-panel'
 
 describe('createPluginManager mutations', () => {
+  it.each([
+    { kind: 'source-install', mode: 'offline' },
+    { kind: 'source-install', mode: 'live' },
+    { kind: 'remove', mode: 'offline' },
+    { kind: 'remove', mode: 'live' }
+  ] as const)(
+    '$mode $kind legacy admission cannot change manifests, dispatch packages or stop an instance',
+    async ({ kind, mode }) => {
+      const run = fakeRun()
+      const options = baseOptions(run)
+      const bundles = fakeBundles({ bundles: [NAME], dependencies: [NAME] })
+      const release = vi.fn()
+      const assertCurrent = vi.fn(async () => undefined)
+      const prepareRuntime = vi.fn(async () => release)
+      const executeLiveAuxiliary = vi.fn(async () => ({
+        application: 'applied' as const,
+        hasHostSide: true
+      }))
+      const assertPnpmProfile = vi.fn(async () => {
+        throw new Error('legacy profile')
+      })
+      const acquireProfile: NonNullable<PluginManagerOptions['acquireProfile']> = async () =>
+        mode === 'live'
+          ? {
+              mode,
+              profileDir: '/fixture-profile',
+              accessUrl: 'http://127.0.0.1:12345/',
+              port: 12345,
+              version: '0.1.7-rc.2',
+              assertCurrent,
+              release
+            }
+          : { mode, profileDir: '/fixture-profile', assertCurrent, release }
+      const manager = createPluginManager({
+        ...options,
+        bundleStore: bundles.store,
+        acquireProfile,
+        prepareRuntime,
+        executeLiveAuxiliary,
+        assertPnpmProfile
+      })
+      await expect(
+        kind === 'remove'
+          ? manager.remove(localInstance(), NAME)
+          : manager.install(localInstance(), 'github:owner/plugin')
+      ).rejects.toThrow('legacy profile')
+      expect(assertPnpmProfile).toHaveBeenCalledWith(
+        '/fixture-profile',
+        '/runtimes/dsh-0.1.7-rc.2/bin.js'
+      )
+      expect(assertCurrent.mock.invocationCallOrder[0]).toBeLessThan(
+        assertPnpmProfile.mock.invocationCallOrder[0]!
+      )
+      expect(
+        run.mock.calls.some(([, args]) => args.includes('add') || args.includes('remove'))
+      ).toBe(false)
+      expect(bundles.calls).toEqual([])
+      expect(bundles.current.bundles).toEqual([NAME])
+      expect(options.runManagedPlugin).not.toHaveBeenCalled()
+      expect(prepareRuntime).not.toHaveBeenCalled()
+      expect(executeLiveAuxiliary).not.toHaveBeenCalled()
+      expect(release).toHaveBeenCalledOnce()
+    }
+  )
+
+  it.each(['source-install', 'remove'] as const)(
+    'custom live %s executors cannot bypass admission revalidation',
+    async (kind) => {
+      const run = fakeRun()
+      const release = vi.fn()
+      const executeLiveAuxiliary = vi.fn(async () => ({
+        application: 'applied' as const,
+        hasHostSide: true
+      }))
+      const assertPnpmProfile = vi
+        .fn()
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(new Error('layout changed'))
+      const manager = createPluginManager({
+        ...baseOptions(run),
+        assertPnpmProfile,
+        executeLiveAuxiliary,
+        acquireProfile: async () => ({
+          mode: 'live',
+          profileDir: '/fixture-profile',
+          accessUrl: 'http://127.0.0.1:12345/',
+          port: 12345,
+          version: '0.1.7-rc.2',
+          assertCurrent: async () => undefined,
+          release
+        })
+      })
+      await expect(
+        kind === 'remove'
+          ? manager.remove(localInstance(), NAME)
+          : manager.install(localInstance(), 'github:owner/plugin')
+      ).rejects.toThrow('layout changed')
+      expect(assertPnpmProfile).toHaveBeenCalledTimes(2)
+      expect(executeLiveAuxiliary).not.toHaveBeenCalled()
+      expect(release).toHaveBeenCalledOnce()
+    }
+  )
+
+  it.each(['source-install', 'remove'] as const)(
+    'offline %s does not restore selection when a dispatch-time guard rejects',
+    async (kind) => {
+      const run = fakeRun()
+      const options = baseOptions(run)
+      const bundles = fakeBundles({ bundles: [NAME], dependencies: [NAME] })
+      const assertPnpmProfile = vi
+        .fn()
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(new Error('layout changed'))
+      const manager = createPluginManager({
+        ...options,
+        bundleStore: bundles.store,
+        assertPnpmProfile,
+        readManifest: (dir) =>
+          dir === '/fixture/source'
+            ? { name: NAME, version: '1.2.0', dsh: { bundle: { patch: 'cordis.patch.yml' } } }
+            : options.readManifest!(dir)
+      })
+      await expect(
+        kind === 'remove'
+          ? manager.remove(localInstance(), NAME)
+          : manager.install(localInstance(), 'file:/fixture/source')
+      ).rejects.toThrow('layout changed')
+      expect(bundles.calls).toEqual([{ name: NAME, enabled: false }])
+      expect(options.runManagedPlugin).not.toHaveBeenCalled()
+      expect(
+        run.mock.calls.some(([, args]) => args.includes('add') || args.includes('remove'))
+      ).toBe(false)
+    }
+  )
+
   it('upgrade：缓存准备完成后移除旧版本，再 add 精确版本，返回 host 半', async () => {
     const run = fakeRun()
     const manager = createPluginManager(baseOptions(run))

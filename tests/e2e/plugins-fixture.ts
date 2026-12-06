@@ -18,6 +18,10 @@ import {
   seedPluginArtifacts
 } from './plugins-artifacts-fixture'
 import { pluginLiveHttpFixture } from './plugin-live-http-fixture'
+import {
+  seedInstalledRuntimeFixture,
+  seedNativePnpmProfileFixture
+} from './installed-runtime-fixture'
 import { E2E_TIMEOUT } from './timeouts'
 
 /** 播种实例固定使用的 dsh 版本：`resolveDshEntry` 因此命中隔离目录里的假 bin.js。 */
@@ -324,8 +328,7 @@ export async function seedPluginFixture(dataDir: string): Promise<PluginFixture>
     'dsh',
     'lib'
   )
-  await mkdir(entryDir, { recursive: true })
-  await writeFile(join(entryDir, 'bin.js'), fakeBin(dataDir), 'utf8')
+  await seedInstalledRuntimeFixture(entryDir, VERSION, fakeBin(dataDir))
   await seedManagedPluginFixture(dataDir, entryDir)
 
   const pluginDir = join(dataDir, 'fake-plugin')
@@ -445,6 +448,7 @@ export async function seedInstance(win: Page, dataDir: string): Promise<string> 
       await writeFile(join(targetDir, 'assets', 'icon.webp'), FAKE_PLUGIN_ICON_WEBP)
     }
   }
+  await seedNativePnpmProfileFixture(dataDir, profileDir)
   await win.reload()
   await expect(win.getByTestId('view-home')).toBeVisible({ timeout: E2E_TIMEOUT.operation })
   return created.value.id

@@ -117,11 +117,6 @@ export interface LocalRuntimeOptions extends LaunchOptions {
    */
   inheritShellEnv?: () => boolean
   /**
-   * 公共空间实例升级系统默认 dsh 前的二次确认：该升级全局生效。
-   * 返回 false = 用户拒绝，本次升级不产生任何进度、不改任何状态。缺省视为拒绝。
-   */
-  confirmSystemUpgrade?: (latest: string, current: string) => Promise<boolean>
-  /**
    * 每次启动、确定目标 dsh 版本后、真正 spawn 前调用（不阻断启动流程的失败由实现方自行收敛）。
    * 用于「dsh 版本变更后首次启动核对插件兼容性」这类与运行时版本绑定的准备工作。
    */
@@ -677,7 +672,8 @@ export function createLocalRuntime(options: LocalRuntimeOptions): LocalRuntimeMa
       pathProbe: options.pathProbe,
       confirmDownload: options.confirmDownload,
       dataRoot: options.dataRoot,
-      pnpmBinDir: options.pnpmBinDir
+      pnpmBinDir: options.pnpmBinDir,
+      nodeFallbackBinDir: options.nodeFallbackBinDir
     },
     portProbe,
     homeDir,
@@ -818,12 +814,11 @@ export function createLocalRuntime(options: LocalRuntimeOptions): LocalRuntimeMa
     }
   }
 
-  /** dsh 版本升级编排（判据与二次确认流程见 local-runtime-upgrade）。 */
+  /** Hub 自有 dsh 的版本升级编排；系统来源由原安装器维护。 */
   const upgradeInstance = createUpgradeOrchestrator({
     installer: options.installer,
     ...(options.pathProbe ? { pathProbe: options.pathProbe } : {}),
     store: options.store,
-    ...(options.confirmSystemUpgrade ? { confirmSystemUpgrade: options.confirmSystemUpgrade } : {}),
     emitUpgrade,
     upgradingIds,
     now,

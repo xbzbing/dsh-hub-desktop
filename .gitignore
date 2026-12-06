@@ -7,9 +7,14 @@ node_modules/
 # --- 构建产物 ---
 dist/
 out/
-# 打包前由 `pnpm bundle:npm` 解引用生成的自包含 npm 副本（extraResources 源）
-build/npm-runtime/
+# 打包前由 `pnpm bundle:pnpm` 下载并校验的自包含 pnpm 副本（extraResources 源）
 build/pnpm-runtime/
+# 仓库私有、每次读取重验固定 SRI 的发布归档缓存
+build/pnpm-cache/
+# 同目录暂存完整副本后再替换最终 staging
+build/.pnpm-runtime-*/
+build/.pnpm-runtime.lock
+build/.pnpm-legacy-10-*/
 # 只忽略根目录的 release/(打包输出目录);必须锚定 —— 不锚定的 `release/`
 # 会连带忽略 `scripts/release/`,让 T14 的发布脚本静默进不了仓库。
 /release/

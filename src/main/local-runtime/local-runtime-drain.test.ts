@@ -179,8 +179,6 @@ describe.skipIf(process.platform === 'win32')('停止语义：整棵进程树排
         },
         resolveEntry: () => '/x/dsh',
         hasIncompleteInstall: async () => false,
-        resolveGlobalPrefix: async () => null,
-        installGlobal: async () => undefined,
         dispose: () => undefined
       },
       dataRoot,

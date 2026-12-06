@@ -4,6 +4,10 @@ import { buildLaunchArgs } from './launch-args'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import {
+  seedInstalledRuntimeFixture,
+  seedNativePnpmProfileFixture
+} from './installed-runtime-fixture'
 import { E2E_TIMEOUT } from './timeouts'
 
 /**
@@ -67,8 +71,7 @@ const FAKE_PLUGIN_MANIFEST = {
 
 test.beforeAll(async () => {
   await rm(DATA_DIR, { recursive: true, force: true })
-  await mkdir(ENTRY_DIR, { recursive: true })
-  await writeFile(join(ENTRY_DIR, 'bin.js'), FAKE_BIN, 'utf8')
+  await seedInstalledRuntimeFixture(ENTRY_DIR, VERSION, FAKE_BIN)
   const pluginDir = join(DATA_DIR, 'fake-plugin')
   await mkdir(pluginDir, { recursive: true })
   await writeFile(join(pluginDir, 'package.json'), JSON.stringify(FAKE_PLUGIN_MANIFEST), 'utf8')
@@ -116,6 +119,7 @@ test.beforeAll(async () => {
     JSON.stringify(FAKE_PLUGIN_MANIFEST),
     'utf8'
   )
+  await seedNativePnpmProfileFixture(DATA_DIR, profileDir)
 
   // 主进程核对结果：demo-plugin 与新版 dsh 不兼容，已被自动禁用。
   const stateDir = join(DATA_DIR, 'plugin-state')
