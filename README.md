@@ -148,6 +148,8 @@ Windows 进程树停止的相关边界目前由单元测试模拟覆盖，尚未
 
 > TypeScript 7 暂缓：typescript-eslint 8 的 peer 上限为 `<6.1.0`；版本线与升级依据见 `AGENTS.md` 与 ADR-0022。
 
+React 构建插件使用 `@vitejs/plugin-react` 6，沿用 `react()` 默认配置，不启用 React Compiler；升级取舍见 [ADR-0022](docs/adr/0022-vite8-react19-upgrade.md)。
+
 ## 架构
 
 ```

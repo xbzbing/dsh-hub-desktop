@@ -56,6 +56,8 @@ Privacy policy: [PRIVACY.md](PRIVACY.md) — this app collects no personal data,
 
 > TypeScript 7 is deferred: typescript-eslint 8 peers cap at `<6.1.0`. Version lines and upgrade rationale are tracked in `AGENTS.md` and ADR-0022.
 
+The React build plugin uses `@vitejs/plugin-react` 6 with the default `react()` configuration. React Compiler remains disabled; see [ADR-0022](docs/adr/0022-vite8-react19-upgrade.md) for the upgrade rationale.
+
 ## Architecture
 
 ```
