@@ -1,10 +1,13 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join, sep } from 'node:path'
 import { runInNewContext } from 'node:vm'
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import ts from 'typescript'
 import { pluginArtifactBytes, pluginArtifactIntegrity } from './plugins-artifacts-fixture'
+import { E2E_DATA_ROOT } from './data-dir'
+import { hasManagedPreparation } from './plugin-queue-setup'
 
 const source = readFileSync('tests/e2e/plugin-upgrade-queue.spec.ts', 'utf8')
 const parsed = ts.createSourceFile('queue.spec.ts', source, ts.ScriptTarget.Latest, true)
@@ -72,6 +75,16 @@ async function seedInMemory(name: string, files: Map<string, string>): Promise<v
 }
 
 describe('upgrade queue setup and coverage', () => {
+  it('waits for real store dispatch after the background dialog closes', () => {
+    expectOrdered(functionSource('startDirect'), [
+      "getByTestId('upgrade-confirm-background').click()",
+      "getByTestId('upgrade-confirm-dialog')).toBeHidden()",
+      '.poll(() => hasManagedPreparation(',
+      'timeout: E2E_TIMEOUT.operation',
+      '.toBe(true)'
+    ])
+  })
+
   it('loads the complete artifact map before its only setup launch and keeps real instance creation', () => {
     const setup = callbackSource('beforeEach')
     expectOrdered(setup, [
@@ -208,5 +221,45 @@ describe('upgrade queue setup and coverage', () => {
     expect(source).toContain("await win.keyboard.press('Escape')")
     expect(source).toContain("toHaveAttribute('aria-describedby'")
     expect(source).not.toContain('DSH_HUB_E2E_HIDDEN')
+  })
+})
+
+describe('managed preparation evidence', () => {
+  let root: string
+  let logPath: string
+
+  beforeEach(async () => {
+    await mkdir(E2E_DATA_ROOT, { recursive: true })
+    root = await mkdtemp(join(E2E_DATA_ROOT, 'e2e-queue-preparation-unit-'))
+    logPath = join(root, 'plugin-managed.jsonl')
+  })
+
+  afterEach(async () => {
+    if (!root.startsWith(join(E2E_DATA_ROOT, 'e2e-queue-preparation-unit-')))
+      throw new Error('Refuse unowned preparation test cleanup')
+    await rm(root, { recursive: true, force: true })
+  })
+
+  it('reports not ready until the child creates a real store record, without changing the log', async () => {
+    expect(await hasManagedPreparation(logPath)).toBe(false)
+    for (const text of ['', '\n', '{"command":"remove","args":["remove","demo-plugin"]}\n']) {
+      await writeFile(logPath, text)
+      expect(await hasManagedPreparation(logPath)).toBe(false)
+      expect(await readFile(logPath, 'utf8')).toBe(text)
+    }
+    const dispatched =
+      '{"command":"store","args":["store","add","file:fixture","--ignore-scripts"]}\n'
+    await writeFile(logPath, dispatched)
+    expect(await hasManagedPreparation(logPath)).toBe(true)
+    expect(await readFile(logPath, 'utf8')).toBe(dispatched)
+  })
+
+  it('rejects malformed JSON even after an earlier valid store record', async () => {
+    await writeFile(logPath, '{"command":"store","args":["store","add"]}\n{')
+    await expect(hasManagedPreparation(logPath)).rejects.toBeInstanceOf(SyntaxError)
+  })
+
+  it('propagates non-ENOENT I/O failures instead of reporting readiness', async () => {
+    await expect(hasManagedPreparation(root)).rejects.toBeInstanceOf(Error)
   })
 })

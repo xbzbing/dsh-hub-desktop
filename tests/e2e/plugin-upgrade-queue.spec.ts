@@ -15,6 +15,7 @@ import {
   type PluginFixture
 } from './plugins-fixture'
 import { pluginArtifactBytes, pluginArtifactIntegrity } from './plugins-artifacts-fixture'
+import { hasManagedPreparation } from './plugin-queue-setup'
 import { E2E_TIMEOUT } from './timeouts'
 
 const DATA_DIR = e2eDataDir('e2e-plugin-upgrade-queue')
@@ -141,6 +142,12 @@ async function startDirect(version = '1.1.0'): Promise<void> {
   })
   await win.getByTestId('upgrade-confirm-background').click()
   await expect(win.getByTestId('upgrade-confirm-dialog')).toBeHidden()
+  // 界面准备态早于子进程派发；等真实 store 命令到达受控屏障后再观察队列。
+  await expect
+    .poll(() => hasManagedPreparation(join(DATA_DIR, 'plugin-managed.jsonl')), {
+      timeout: E2E_TIMEOUT.operation
+    })
+    .toBe(true)
 }
 
 async function enqueue(name: 'other-plugin' | 'third-plugin'): Promise<PluginOperationSnapshot> {
