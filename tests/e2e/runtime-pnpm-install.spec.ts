@@ -79,7 +79,8 @@ test.afterEach(async () => {
     'installing.json': await readEvidence(join(runtimeDir, 'installing.json')),
     'pnpm-workspace.yaml': await readEvidence(join(runtimeDir, 'pnpm-workspace.yaml')),
     'package.json': await readEvidence(join(runtimeDir, 'package.json')),
-    '.modules.yaml': await readEvidence(join(modules, '.modules.yaml')),
+    // 附件默认忽略隐藏文件，用普通文件名保留 pnpm 的安装元数据。
+    'modules-yaml.txt': await readEvidence(join(modules, '.modules.yaml')),
     'pnpm-lock.yaml': await readEvidence(join(runtimeDir, 'pnpm-lock.yaml')),
     'virtual-store.txt': (
       await readdir(join(modules, '.pnpm')).catch((error: NodeJS.ErrnoException) => [
