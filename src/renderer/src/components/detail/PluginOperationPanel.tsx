@@ -11,8 +11,9 @@ export default function PluginOperationPanel(props: {
   operationId: string
   error?: string | null
   onChanged?: () => void
-  /** 弹窗保留阶段，信息栏显示单行摘要，完整记录在日志详情中查看。 */
-  presentation?: 'detail' | 'compact' | 'logbar'
+  /** 弹窗保留阶段，信息栏仅显示摘要，卡头只显示操作控制。 */
+  presentation?: 'detail' | 'compact' | 'logbar' | 'control'
+  readOnly?: boolean
 }): ReactNode {
   const { t, instanceId, operation, operationId, presentation = 'detail' } = props
   const [cancelling, setCancelling] = useState(false)
@@ -49,6 +50,29 @@ export default function PluginOperationPanel(props: {
     : null
   const statusError = cancelError ?? queryError
   const logbarText = statusError ?? summary
+  const cancelButton =
+    !props.readOnly && operation && isActivePluginOperation(operation) && operation.canCancel ? (
+      <button
+        className="btn btn-secondary btn-sm"
+        disabled={cancelling}
+        onClick={() => void cancel()}
+        data-testid="plugin-operation-cancel"
+        title={operation.name}
+      >
+        {t(cancelling ? 'detail.plugin.operation.cancelling' : 'detail.plugin.operation.cancel')}
+      </button>
+    ) : null
+  if (presentation === 'control')
+    return (
+      <div className="plugin-operation-control" data-testid="plugin-operation-control">
+        {cancelButton}
+        {cancelError && (
+          <span className="meta err-text" role="alert">
+            {cancelError}
+          </span>
+        )}
+      </div>
+    )
   return (
     <div
       className={
@@ -110,16 +134,7 @@ export default function PluginOperationPanel(props: {
           <span className="meta err-text">{cancelError}</span>
         )}
       </div>
-      {operation && isActivePluginOperation(operation) && operation.canCancel && (
-        <button
-          className="btn btn-secondary btn-sm"
-          disabled={cancelling}
-          onClick={() => void cancel()}
-          data-testid="plugin-operation-cancel"
-        >
-          {t(cancelling ? 'detail.plugin.operation.cancelling' : 'detail.plugin.operation.cancel')}
-        </button>
-      )}
+      {cancelButton}
     </div>
   )
 }

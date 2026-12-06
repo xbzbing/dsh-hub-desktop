@@ -34,6 +34,7 @@ import type { InstallConfirmation } from './InstallPluginDialog'
 import UpgradeConfirmDialog from './UpgradeConfirmDialog'
 import PluginVersionDialog from './PluginVersionDialog'
 import QueueUpgradeConfirmDialog from './QueueUpgradeConfirmDialog'
+import PluginQueueToolbar from './PluginQueueToolbar'
 import { canQueuePluginUpgrade } from '../../lib/plugin-upgrade-queue-ui'
 import { usePluginQueueCompletion } from '../../lib/plugin-queue-completion'
 import { pluginQueueIntents } from '../../lib/plugin-queue-intents'
@@ -767,7 +768,7 @@ export default function PluginsCard(props: {
 
   return (
     <div className="card plugins-card selectable" data-testid="plugins-card">
-      <div className="card-head">
+      <div className="card-head" data-testid="plugins-card-header">
         <div className="row" style={{ gap: 10 }}>
           <h3>{t('detail.plugin.title')}</h3>
           {/* 名称/包名搜索：过滤当前列表（含批量检查范围），数据不重新拉取。 */}
@@ -784,7 +785,14 @@ export default function PluginsCard(props: {
             />
           </label>
         </div>
-        <div className="row" style={{ gap: 8 }}>
+        <div className="row plugins-card-head-actions">
+          <PluginQueueToolbar
+            t={t}
+            instanceId={instanceId}
+            operations={operations}
+            error={operationError}
+            onChanged={refreshOperations}
+          />
           {/* 后台安装：对话框已收起、安装仍在执行时显示在装规格；结束后自动消失并刷新列表。 */}
           {backgroundInstalls.length > 0 && (
             <span className="meta" data-testid="plugins-background-install">
@@ -976,6 +984,7 @@ export default function PluginsCard(props: {
           name={queueTarget.name}
           version={queueTarget.version}
           registry={queueTarget.registry}
+          queueBusy={profileBusy}
           onChanged={refreshOperations}
           onClose={() => setQueueTarget(null)}
           onAccepted={(operation) => {

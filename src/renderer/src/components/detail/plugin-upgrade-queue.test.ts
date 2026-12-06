@@ -1,6 +1,6 @@
 import { Children, isValidElement, type ReactNode } from 'react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { PluginUpgradeQueueApproval } from '@shared/contracts'
+import type { PluginOperationSnapshot, PluginUpgradeQueueApproval } from '@shared/contracts'
 import { createTranslator } from '@shared/i18n'
 import { queueApprovalCanSubmit } from '../../lib/plugin-upgrade-queue-ui'
 import { pluginQueueIntents } from '../../lib/plugin-queue-intents'
@@ -55,9 +55,13 @@ vi.mock('react', async (importOriginal) => {
 vi.mock('../../store', () => ({ useAppStore: vi.fn() }))
 
 let QueueUpgradeConfirmDialog: (typeof import('./QueueUpgradeConfirmDialog'))['default']
+let PluginOperationPanel: (typeof import('./PluginOperationPanel'))['default']
+let PluginQueueToolbar: (typeof import('./PluginQueueToolbar'))['default']
 beforeAll(async () => {
   vi.stubGlobal('window', { dshHub: {} })
   QueueUpgradeConfirmDialog = (await import('./QueueUpgradeConfirmDialog')).default
+  PluginOperationPanel = (await import('./PluginOperationPanel')).default
+  PluginQueueToolbar = (await import('./PluginQueueToolbar')).default
 })
 
 const t = createTranslator('zh')
@@ -144,7 +148,7 @@ function dialog() {
   const onAccepted = vi.fn()
   const onClose = vi.fn()
   const onChanged = vi.fn()
-  const render = (): ReactNode => {
+  const render = (queueBusy = true): ReactNode => {
     state.cursor = 0
     harness.current = state
     const node = QueueUpgradeConfirmDialog({
@@ -153,6 +157,7 @@ function dialog() {
       name: 'B',
       version: '2.0.0',
       registry: 'npmjs',
+      queueBusy,
       onAccepted,
       onClose,
       onChanged
@@ -249,6 +254,106 @@ describe('queue approval submit policy', () => {
 })
 
 describe('queued exact-version confirmation', () => {
+  it('retains the header cancellation rejection when the same operation becomes non-cancellable', async () => {
+    const operation: PluginOperationSnapshot = {
+      operationId: 'active-A',
+      instanceId: 'isolated',
+      name: 'A',
+      kind: 'upgrade',
+      targetVersion: '2.0.0',
+      phase: 'preparing',
+      canCancel: true,
+      detail: null,
+      error: null,
+      result: null,
+      updatedAt: 'snapshot'
+    }
+    const state: NonNullable<typeof harness.current> = { values: [], cursor: 0 }
+    const onChanged = vi.fn()
+    const control = (snapshot: PluginOperationSnapshot): ReactNode => {
+      state.cursor = 0
+      harness.current = state
+      const node = PluginOperationPanel({
+        t,
+        instanceId: 'isolated',
+        operation: snapshot,
+        operationId: snapshot.operationId,
+        presentation: 'control',
+        onChanged
+      })
+      harness.current = null
+      return node
+    }
+    harness.cancel.mockResolvedValueOnce({ ok: true, value: { cancelled: false } })
+    await click(field(control(operation), 'plugin-operation-cancel'))
+    expect(onChanged).toHaveBeenCalledOnce()
+    const switching = { ...operation, phase: 'installing' as const, canCancel: false }
+    const after = control(switching)
+    expect(
+      findProps(after, (props) => props['data-testid'] === 'plugin-operation-cancel')
+    ).toBeUndefined()
+    expect(findProps(after, (props) => props.role === 'alert')?.children).toBe(
+      t('detail.plugin.operation.cancelRejected')
+    )
+    // Toolbar须继续挂载同一操作的control，不因快照不可取消而丢掉本地拒绝说明。
+    harness.current = { values: [], cursor: 0 }
+    const toolbar = PluginQueueToolbar({
+      t,
+      instanceId: 'isolated',
+      operations: [switching],
+      error: null,
+      onChanged
+    })
+    harness.current = null
+    expect(findProps(toolbar, (props) => props.presentation === 'control')?.operationId).toBe(
+      operation.operationId
+    )
+  })
+  it('updates the open confirmation when the queue empties without renewing approval or losing acknowledgements', async () => {
+    harness.preview.mockResolvedValue({
+      ok: true,
+      value: {
+        ...approval,
+        plan: { ...approval.plan, compatible: false },
+        report: { ...approval.report, verdict: 'warn' }
+      }
+    })
+    const view = dialog()
+    view.render()
+    view.effects()
+    await flush()
+    const ready = view.render()
+    expect(field(ready, 'queue-upgrade-confirm-submit').children).toBe('加入安装队列')
+    ;(field(ready, 'queue-upgrade-security-ack').onChange as (event: unknown) => void)({
+      target: { checked: true }
+    })
+    ;(
+      findProps(ready, (props) => typeof props.onRiskChange === 'function')!.onRiskChange as (
+        accepted: boolean
+      ) => void
+    )(true)
+    const empty = view.render(false)
+    expect(field(empty, 'queue-upgrade-confirm-submit').children).toBe('确认安装')
+    expect(field(empty, 'queue-upgrade-confirm-submit').disabled).toBe(false)
+    expect(field(empty, 'queue-upgrade-security-ack').checked).toBe(true)
+    view.effects()
+    expect(harness.preview).toHaveBeenCalledOnce()
+    const busyAgain = view.render(true)
+    expect(field(busyAgain, 'queue-upgrade-confirm-submit').children).toBe('加入安装队列')
+    expect(field(busyAgain, 'queue-upgrade-confirm-submit').disabled).toBe(false)
+    view.effects()
+    expect(harness.preview).toHaveBeenCalledOnce()
+    // 实时文案只改变展示，提交仍保留精确授权与同一主进程仲裁入口。
+    await click(field(empty, 'queue-upgrade-confirm-submit'))
+    expect(harness.enqueue).toHaveBeenCalledExactlyOnceWith(
+      'isolated',
+      expect.objectContaining({
+        approvalId: approval.approvalId,
+        securityAcknowledged: true,
+        compatibilityAcknowledged: true
+      })
+    )
+  })
   it('enqueues B from a cached approval while A can remain active, reporting acceptance rather than upgrading', async () => {
     const view = dialog()
     const waiting = view.render()
@@ -384,6 +489,7 @@ describe('queued exact-version confirmation', () => {
     const intentId = harness.enqueue.mock.calls[0]?.[1].operationId
     const unknown = view.render()
     expect(field(unknown, 'queue-upgrade-registry').disabled).toBe(true)
+    expect(field(view.render(false), 'queue-upgrade-confirm-submit').children).toBe('核对提交结果')
     await click(field(unknown, 'queue-upgrade-confirm-submit'))
     expect(harness.enqueue).toHaveBeenCalledOnce()
     expect(view.onClose).not.toHaveBeenCalled()

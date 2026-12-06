@@ -465,7 +465,11 @@ export const EN_MESSAGES = {
   'detail.plugin.operation.paused': 'Upgrade queue paused',
   'detail.plugin.queue.action': 'Queue upgrade',
   'detail.plugin.queue.title': 'Confirm queued upgrade',
-  'detail.plugin.queue.confirm': 'Confirm and enqueue',
+  'detail.plugin.queue.confirm': 'Add to install queue',
+  'detail.plugin.queue.installNow': 'Confirm installation',
+  'detail.plugin.queue.toolbar': 'Install queue ({count})',
+  'detail.plugin.queue.managerTitle': 'Install queue',
+  'detail.plugin.queue.empty': 'The install queue is empty',
   'detail.plugin.queue.accepted': '{name}@{version} added to queue',
   'detail.plugin.queue.waiting':
     'Preparing approval; waiting up to 30 seconds for a safe read window if needed.',

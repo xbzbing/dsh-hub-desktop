@@ -14,7 +14,9 @@ import PluginSecurityPanel from './PluginSecurityPanel'
 import { REGISTRY_CHOICES, registryLabel } from './registry-choices'
 
 /** A queue submission acknowledges one exact, opaque main-process approval, not completion. */
-export default function QueueUpgradeConfirmDialog(props: PluginQueueApprovalInput): ReactNode {
+export default function QueueUpgradeConfirmDialog(
+  props: PluginQueueApprovalInput & { queueBusy: boolean }
+): ReactNode {
   const { t, instanceId, name, version, onClose } = props
   const {
     registry,
@@ -36,7 +38,7 @@ export default function QueueUpgradeConfirmDialog(props: PluginQueueApprovalInpu
   const securityAck = approval !== null && securityNeedsAcknowledgement(approval.report)
   return (
     <Modal
-      title={t('detail.plugin.queue.title')}
+      title={t(props.queueBusy ? 'detail.plugin.queue.title' : 'detail.plugin.queue.installNow')}
       closeLabel={t('common.close')}
       onClose={() => {
         if (!submitting) onClose()
@@ -72,7 +74,9 @@ export default function QueueUpgradeConfirmDialog(props: PluginQueueApprovalInpu
                   ? 'detail.plugin.operation.waiting'
                   : uncertain
                     ? 'detail.plugin.queue.verifySubmission'
-                    : 'detail.plugin.queue.confirm'
+                    : props.queueBusy
+                      ? 'detail.plugin.queue.confirm'
+                      : 'detail.plugin.queue.installNow'
               )}
             </button>
           </span>

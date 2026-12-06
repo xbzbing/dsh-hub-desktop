@@ -34,12 +34,12 @@ const render = (snapshot: PluginOperationSnapshot, showMore = false, error: stri
   )
 
 describe('plugin operations in the activity bar', () => {
-  it('shows active preparation as a one-line summary with cancellation, without exposing its UUID', () => {
+  it('shows active preparation as a read-only one-line summary without exposing its UUID', () => {
     const html = render(operation)
     expect(html).toContain('detail-logbar')
     expect(html).toContain('plugin-operation-logbar')
     expect(html).toContain('example-plugin@2.0.0 · 准备资源与核验 · registry download')
-    expect(html).toContain('plugin-operation-cancel')
+    expect(html).not.toContain('plugin-operation-cancel')
     expect(html).not.toContain('example-operation')
   })
   it('only the More dialog exposes the full active-operation record', () => {
@@ -47,6 +47,7 @@ describe('plugin operations in the activity bar', () => {
     expect(html).toContain('example-operation')
     expect(html).toContain('log-more-body')
     expect(html.match(/data-testid="plugin-operation-panel"/g)).toHaveLength(2)
+    expect(html).not.toContain('plugin-operation-cancel')
   })
   it('does not offer cancellation after switching starts', () => {
     const html = render({ ...operation, phase: 'installing', canCancel: false })
@@ -70,7 +71,7 @@ describe('plugin operations in the activity bar', () => {
     expect(html).toContain('query unavailable')
     expect(html).toContain('不要重复操作')
   })
-  it('keeps executing A in the compact bar while More lists fixed B/C versions in FIFO order', () => {
+  it('keeps executing A in the bar without queue entries or controls in the log dialog', () => {
     const queued = (name: string, queuePosition: number): PluginOperationSnapshot => ({
       ...operation,
       operationId: `queued-${name}`,
@@ -96,14 +97,16 @@ describe('plugin operations in the activity bar', () => {
       )
     const compact = renderQueue(false)
     expect(compact).toContain('example-plugin@2.0.0 · 准备资源与核验')
-    expect(compact).toContain('2 项待执行')
-    expect(compact).toContain('查看队列')
+    expect(compact).not.toContain('plugin-queue-summary')
+    expect(compact).not.toContain('查看队列')
     expect(compact).not.toContain('queued-C')
     const full = renderQueue(true)
-    expect(full.indexOf('第 1 项 · B@2.0.0')).toBeLessThan(full.indexOf('第 2 项 · C@2.0.0'))
-    expect(full).toContain('plugin-queue-controls')
+    expect(full).not.toContain('queued-B')
+    expect(full).not.toContain('queued-C')
+    expect(full).not.toContain('plugin-queue-controls')
+    expect(full).not.toContain('plugin-operation-cancel')
   })
-  it('offers explicit resume for failure and changed confirmation, never while quarantined', () => {
+  it('never offers queue cancellation or resume in the log dialog, including paused states', () => {
     for (const code of ['failure', 'quarantined', 'confirmation-changed'] as const) {
       const html = render(
         {
@@ -114,12 +117,8 @@ describe('plugin operations in the activity bar', () => {
         },
         true
       )
-      expect(html).toContain('队列已暂停')
-      expect(html).toContain('plugin-operation-cancel')
-      // 确认变化的那一项已退出队列，其余项可以显式继续；隔离状态不能绕过。
-      expect(html.includes('plugin-queue-resume')).toBe(code !== 'quarantined')
-      if (code === 'confirmation-changed') expect(html).toContain('重新确认版本与风险')
-      if (code === 'quarantined') expect(html).toContain('不能继续队列')
+      expect(html).not.toContain('plugin-operation-cancel')
+      expect(html).not.toContain('plugin-queue-resume')
     }
   })
 })

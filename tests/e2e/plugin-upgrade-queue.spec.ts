@@ -186,9 +186,42 @@ test('活动升级期间可确认两个缓存目标入队，刷新后主进程�
   await expect(win.getByTestId('plugins-card').getByTestId('plugin-operation-panel')).toHaveCount(0)
   await expect(win.getByTestId('detail-logbar-body')).toContainText('demo-plugin@1.1.0')
   await expect(win.getByTestId('plugin-queue-summary')).toContainText('2')
-  await win.getByTestId('detail-logbar-more').click()
-  await expect(win.getByTestId('log-more-body')).toContainText('other-plugin')
-  await expect(win.getByTestId('log-more-body')).toContainText('third-plugin')
+  const header = win.getByTestId('plugins-card-header')
+  await expect(header.getByTestId('plugin-queue-open')).toHaveText('安装队列（3）')
+  await expect(header.getByTestId('plugin-operation-cancel')).toBeVisible()
+  await expect(win.getByTestId('detail-logbar').getByTestId('plugin-operation-cancel')).toHaveCount(
+    0
+  )
+  await expect(win.getByTestId('detail-logbar').getByTestId('plugin-queue-summary')).toHaveCount(0)
+  const originalSize = await win.evaluate(() => ({ width: innerWidth, height: innerHeight }))
+  for (const theme of ['light', 'dark'] as const) {
+    await win.emulateMedia({ colorScheme: theme })
+    await expect(win.locator('html')).toHaveAttribute('data-theme', theme)
+    for (const width of [1600, 1100, 768]) {
+      await win.setViewportSize({ width, height: 900 })
+      const layout = await header.evaluate((element) => {
+        const heading = element.querySelector('h3')!
+        const box = element.getBoundingClientRect()
+        return {
+          headingHeight: heading.getBoundingClientRect().height,
+          headingLineHeight: parseFloat(getComputedStyle(heading).lineHeight),
+          overflow: Array.from(element.querySelectorAll('button')).some((button) => {
+            const rect = button.getBoundingClientRect()
+            return rect.left < box.left - 1 || rect.right > box.right + 1
+          })
+        }
+      })
+      expect(layout.headingHeight).toBeLessThanOrEqual(layout.headingLineHeight + 1)
+      expect(layout.overflow).toBe(false)
+      await header.screenshot({
+        path: test.info().outputPath(`queue-header-${theme}-${width}.png`)
+      })
+    }
+  }
+  await win.setViewportSize(originalSize)
+  await header.getByTestId('plugin-queue-open').click()
+  await expect(win.getByTestId('plugin-queue-dialog')).toContainText('other-plugin')
+  await expect(win.getByTestId('plugin-queue-dialog')).toContainText('third-plugin')
   await win.screenshot({ path: test.info().outputPath('two-queued-upgrades.png') })
   await win.keyboard.press('Escape')
   await win.reload()
@@ -221,10 +254,13 @@ test('活动升级期间可确认两个缓存目标入队，刷新后主进程�
 test('未开始的排队项可以取消且不会预热、卸载或写入该插件', async () => {
   await startDirect()
   const second = await enqueue('other-plugin')
-  await win.getByTestId('detail-logbar-more').click()
-  const queued = win.getByTestId('log-more-body').getByTestId('plugin-operation-panel').filter({
-    hasText: second.operationId
-  })
+  await win.getByTestId('plugins-card-header').getByTestId('plugin-queue-open').click()
+  const queued = win
+    .getByTestId('plugin-queue-dialog')
+    .getByTestId('plugin-operation-panel')
+    .filter({
+      hasText: second.operationId
+    })
   await queued.getByTestId('plugin-operation-cancel').click()
   await expect
     .poll(
@@ -232,7 +268,7 @@ test('未开始的排队项可以取消且不会预热、卸载或写入该插�
     )
     .toBe('cancelled')
   await win.keyboard.press('Escape')
-  await win.getByTestId('detail-logbar').getByTestId('plugin-operation-cancel').click()
+  await win.getByTestId('plugins-card-header').getByTestId('plugin-operation-cancel').click()
   await expect
     .poll(async () => (await snapshots()).find((item) => item.name === 'demo-plugin')?.phase)
     .toBe('cancelled')
@@ -263,7 +299,7 @@ test('普通直接升级失败也暂停其后队列，手动继续只执行未�
     'demo-plugin@1.2.0',
     'demo-plugin@1.0.0'
   ])
-  await win.getByTestId('detail-logbar-more').click()
+  await win.getByTestId('plugins-card-header').getByTestId('plugin-queue-open').click()
   await expect(win.getByTestId('plugin-queue-resume')).toBeEnabled()
   await win.getByTestId('plugin-queue-resume').click()
   await win.keyboard.press('Escape')
@@ -311,5 +347,50 @@ test('正常退出 Hub 取消未开始项，重新打开不会自动重放队列
   )
   await win.getByTestId('detail-logbar-more').click()
   await expect(win.getByTestId('plugin-queue-resume')).toHaveCount(0)
+  await expect(win.getByTestId('plugins-card-header').getByTestId('plugin-queue-open')).toHaveCount(
+    0
+  )
   expect(await readMutations(fixture.mutationLog)).toEqual([])
+})
+
+test('第一项完成时，未关闭的第二项确认实时改为确认安装，提交仍只执行一次', async () => {
+  await startDirect()
+  await win.getByTestId('plugin-upgrade-other-plugin').click()
+  const versions = win.getByTestId('plugin-version-dialog')
+  await expect(versions).toBeVisible()
+  await versions.locator('input[value="1.1.0"]').check()
+  await win.getByTestId('plugin-version-continue').click()
+  const dialog = win.getByTestId('queue-upgrade-confirm-dialog')
+  const submit = dialog.getByTestId('queue-upgrade-confirm-submit')
+  await expect(submit).toBeEnabled({ timeout: E2E_TIMEOUT.operation })
+  await expect(submit).toHaveText('加入安装队列')
+  expect(await readMutations(fixture.mutationLog)).toEqual([])
+  await finishPreparationSoon()
+  await expect
+    .poll(async () => (await snapshots()).find((item) => item.name === 'demo-plugin')?.phase)
+    .toBe('done')
+  // 终态历史不算活动队列；保持原弹窗和精确版本，不能重新取数或重新授权。
+  await expect(dialog).toBeVisible()
+  await expect(dialog).toHaveAttribute('aria-label', '确认安装')
+  await expect(submit).toHaveText('确认安装')
+  await expect(submit).toBeEnabled()
+  await expect(dialog.getByTestId('install-confirm-version')).toContainText('1.1.0')
+  await dialog.screenshot({ path: test.info().outputPath('empty-queue-confirm-install.png') })
+  await submit.click()
+  await expect(dialog).toBeHidden()
+  await expect
+    .poll(async () => (await snapshots()).find((item) => item.name === 'other-plugin')?.phase)
+    .toBe('done')
+  expect((await snapshots()).filter((item) => item.name === 'other-plugin')).toHaveLength(1)
+  expect(
+    (await readMutations(fixture.mutationLog)).map((item) => [item.cmd, item.args[0]])
+  ).toEqual([
+    ['remove', 'demo-plugin'],
+    ['add', 'demo-plugin@1.1.0'],
+    ['remove', 'other-plugin'],
+    ['add', 'other-plugin@1.1.0']
+  ])
+  await expect(win.getByTestId('plugins-card-header').getByTestId('plugin-queue-open')).toHaveCount(
+    0
+  )
 })

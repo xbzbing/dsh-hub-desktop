@@ -72,7 +72,9 @@ describe('plugin card operation visibility', () => {
     ])
     expect(html).not.toContain('plugin-operation-panel')
     expect(html).not.toContain('registry download')
-    expect(html).not.toContain('plugin-operation-cancel')
+    expect(html).toContain('plugin-operation-cancel')
+    expect(html).toContain('plugin-queue-open')
+    expect(html.indexOf('plugin-queue-open')).toBeLessThan(html.indexOf('plugins-refresh-btn'))
     expect(html).not.toContain('old-failed-operation')
     expect(html).toMatch(/disabled=""[^>]*data-testid="plugins-install-btn"/)
   })
@@ -82,6 +84,17 @@ describe('plugin card operation visibility', () => {
     expect(html).not.toContain('安装精确版本')
     expect(html).not.toContain('plugin-operation-cancel')
     expect(html).toMatch(/disabled=""[^>]*data-testid="plugins-install-btn"/)
+  })
+  it('puts the queue count in the card header and removes it once all operations end', () => {
+    const waiting = {
+      ...operation,
+      operationId: 'queued-B',
+      phase: 'queued' as const,
+      queuePosition: 1
+    }
+    expect(card([operation, waiting])).toContain('安装队列（2）')
+    expect(card([operation, waiting])).toContain('1 项待执行')
+    expect(card([{ ...operation, phase: 'done' }])).not.toContain('plugin-queue-open')
   })
 })
 

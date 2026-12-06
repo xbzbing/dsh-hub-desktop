@@ -8,7 +8,6 @@ import {
   type PluginOperationsActivity
 } from '../../lib/use-plugin-operations'
 import PluginOperationPanel from './PluginOperationPanel'
-import PluginUpgradeQueueControls from './PluginUpgradeQueueControls'
 import { pluginQueuePresentation } from '../../lib/plugin-upgrade-queue-ui'
 
 export interface ActivityLogBarProps {
@@ -29,7 +28,10 @@ export default function ActivityLogBar(props: ActivityLogBarProps): ReactNode {
   const logBodyRef = useRef<HTMLDivElement | null>(null)
   const logMoreRef = useRef<HTMLDivElement | null>(null)
   const latestLine = activity?.at(-1)
-  const operations = props.pluginActivity?.operations.filter(isActivePluginOperation) ?? []
+  const operations =
+    props.pluginActivity?.operations.filter(
+      (item) => isActivePluginOperation(item) && item.phase !== 'queued' && item.phase !== 'paused'
+    ) ?? []
   const queue = pluginQueuePresentation(operations)
   const operation = queue.primary
   const operationError = props.pluginActivity?.error
@@ -65,7 +67,7 @@ export default function ActivityLogBar(props: ActivityLogBarProps): ReactNode {
               operationId={operation.operationId}
               error={operationError}
               presentation="logbar"
-              onChanged={props.pluginActivity.onChanged}
+              readOnly
             />
           ) : (
             <p
@@ -82,12 +84,6 @@ export default function ActivityLogBar(props: ActivityLogBarProps): ReactNode {
             </p>
           )}
         </div>
-        {queue.waiting.length > 0 && (
-          <span className="meta plugin-queue-summary" data-testid="plugin-queue-summary">
-            {t('detail.plugin.queue.count', { count: queue.waiting.length })}
-            {queue.paused.length > 0 && ` · ${t('detail.plugin.queue.paused')}`}
-          </span>
-        )}
         <button
           className="btn btn-ghost btn-sm"
           onClick={() => {
@@ -96,7 +92,7 @@ export default function ActivityLogBar(props: ActivityLogBarProps): ReactNode {
           }}
           data-testid="detail-logbar-more"
         >
-          {t(queue.waiting.length > 0 ? 'detail.plugin.queue.view' : 'detail.log.more')}
+          {t('detail.log.more')}
         </button>
       </div>
 
@@ -150,14 +146,6 @@ export default function ActivityLogBar(props: ActivityLogBarProps): ReactNode {
                 </p>
               ))
             )}
-            {operationInstanceId && queue.waiting.length > 0 && (
-              <PluginUpgradeQueueControls
-                t={t}
-                instanceId={operationInstanceId}
-                operations={operations}
-                onChanged={props.pluginActivity?.onChanged}
-              />
-            )}
             {operationInstanceId &&
               queue.ordered.map((item) => (
                 <PluginOperationPanel
@@ -167,7 +155,7 @@ export default function ActivityLogBar(props: ActivityLogBarProps): ReactNode {
                   operation={item}
                   operationId={item.operationId}
                   error={operationError}
-                  onChanged={props.pluginActivity?.onChanged}
+                  readOnly
                 />
               ))}
           </div>
