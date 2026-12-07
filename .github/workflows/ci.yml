@@ -16,6 +16,47 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      # 格式漂移在 Linux job 拦一次即可（与平台无关，不必在 Windows 重复）
+      - run: pnpm format:check
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+
+  contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: xbzbing/dsh-auth-gateway
+          path: dsh-auth-gateway
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test:contract
+        env:
+          DSH_AUTH_GATEWAY_SRC: ${{ github.workspace }}/dsh-auth-gateway
+
+  # E2E 按分片拆到独立 runner：同一个 runner 上并行两个 Electron 应用会互相夺焦，
+  # 悬停/高亮断言失败（ADR-0029）。分片之间由 runner 隔离，每个 job 仍只用 1 个 worker、窗口可见。
+  e2e-linux:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
       # Electron 44 起二进制按需下载（install 不再生成 dist）。缓存命中省掉每次约 100MB 的
       # GitHub Releases 下载，也降低 CDN 偶发 5xx 拖垮整轮 E2E 的概率；缺失时 globalSetup 会补下。
       - name: Cache Electron binary
@@ -25,20 +66,15 @@ jobs:
             node_modules/.pnpm/electron@*/node_modules/electron/dist
             node_modules/.pnpm/electron@*/node_modules/electron/path.txt
           key: electron-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-      - run: pnpm lint
-      # 格式漂移在 Linux job 拦一次即可（与平台无关，不必在 Windows 重复）
-      - run: pnpm format:check
-      - run: pnpm typecheck
-      - run: pnpm test
-      - run: pnpm build
       # Electron E2E 需要显示服务;Linux CI 无显示器,用 xvfb 虚拟屏(R4)。
       # safeStorage 依赖 Secret Service(dbus + gnome-keyring);缺失时凭据保险库
       # 降级为纯内存,与真实 Linux 桌面行为不一致,跨重启的用例会失败。
       # libsecret-1-0 是 gnome-libsecret 后端运行时 dlopen 的库,缺失会静默回退 basic_text。
-      - run: |
+      - name: Install E2E system deps
+        run: |
           sudo apt-get update
           sudo apt-get install -y gnome-keyring dbus-x11 libsecret-1-0
-      - name: Run E2E
+      - name: Run E2E shard
         env:
           # 无头环境无法点击下载确认原生对话框;本地实例启动按拒绝处理,快速到达确定终态
           DSH_HUB_E2E_DECLINE_DOWNLOAD: '1'
@@ -47,7 +83,7 @@ jobs:
           DSH_HUB_E2E_PASSWORD_STORE: gnome-libsecret
           # 断言钉中文,不随 runner 系统语言漂移
           DSH_HUB_E2E_LOCALE: zh-CN
-          # xvfb 只有一块虚拟屏且 runner 配置未知,保持串行;本地默认 4 个 worker
+          # 分片之间由 runner 隔离；单个 job 仍只用 1 个 worker（ADR-0029）
           DSH_HUB_E2E_WORKERS: '1'
         run: |
           dbus-run-session -- sh -c '
@@ -68,13 +104,13 @@ jobs:
               echo "Secret Service 不可用,凭据保险库会降级为纯内存"
               exit 1
             fi
-            xvfb-run -a pnpm test:e2e
+            xvfb-run -a pnpm test:e2e --shard=${{ matrix.shard }}/2
           '
       - name: Upload E2E timing reports
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: e2e-timing-reports-linux
+          name: e2e-timing-reports-linux-${{ matrix.shard }}
           path: |
             test-results/e2e-results.json
             test-results/e2e-timeline.json.gz
@@ -84,7 +120,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: e2e-failure-artifacts
+          name: e2e-failure-artifacts-linux-${{ matrix.shard }}
           path: |
             test-results/
             hub-data/ui-polish-shots/
@@ -92,26 +128,27 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  contract:
-    runs-on: ubuntu-latest
+  windows:
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/checkout@v7
-        with:
-          repository: xbzbing/dsh-auth-gateway
-          path: dsh-auth-gateway
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm test:contract
-        env:
-          DSH_AUTH_GATEWAY_SRC: ${{ github.workspace }}/dsh-auth-gateway
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
 
-  windows:
+  e2e-windows:
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -129,23 +166,20 @@ jobs:
             node_modules/.pnpm/electron@*/node_modules/electron/dist
             node_modules/.pnpm/electron@*/node_modules/electron/path.txt
           key: electron-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-      - run: pnpm lint
-      - run: pnpm typecheck
-      - run: pnpm test
-      - run: pnpm build
       # Windows 的 safeStorage 走 DPAPI,无需额外密钥环;无头下载确认同样按拒绝处理
-      - name: Run E2E
+      - name: Run E2E shard
         env:
           DSH_HUB_E2E_DECLINE_DOWNLOAD: '1'
           # 断言钉中文,不随 runner 系统语言漂移
           DSH_HUB_E2E_LOCALE: zh-CN
+          # 分片之间由 runner 隔离；单个 job 仍只用 1 个 worker（ADR-0029）
           DSH_HUB_E2E_WORKERS: '1'
-        run: pnpm test:e2e
+        run: pnpm test:e2e --shard=${{ matrix.shard }}/2
       - name: Upload E2E timing reports
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: e2e-timing-reports-windows
+          name: e2e-timing-reports-windows-${{ matrix.shard }}
           path: |
             test-results/e2e-results.json
             test-results/e2e-timeline.json.gz
@@ -155,7 +189,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: e2e-failure-artifacts-windows
+          name: e2e-failure-artifacts-windows-${{ matrix.shard }}
           path: |
             test-results/
             hub-data/ui-polish-shots/

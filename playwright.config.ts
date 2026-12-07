@@ -14,7 +14,7 @@ delete process.env['ELECTRON_RENDERER_URL']
  * 并行度：每个 spec 自己启动一个应用实例，数据目录按 spec 隔离（`DSH_HUB_DATA_DIR`），
  * 单实例锁也落在各自的数据目录上，因此可以跨 spec 并行；单文件内的用例仍串行。
  * 4 个 worker 实测把全量从 ~2m54s 压到 ~1m20s，再往上会因 CPU 争抢变慢。
- * CI 的 Linux 只在 xvfb 单屏下跑，仍按串行执行（见 .github/workflows/ci.yml）。
+ * CI 把 E2E 拆到两个独立 runner（每片 1 个 worker、窗口可见，ADR-0029）。
  */
 const WORKERS = Number.parseInt(process.env['DSH_HUB_E2E_WORKERS'] ?? '4', 10)
 
