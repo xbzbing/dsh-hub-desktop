@@ -37,6 +37,7 @@ import type { PluginProfileLease } from './plugin-live-contracts'
 import { createLauncher, type LaunchOptions } from './launch'
 import { createReadyMonitor } from './local-runtime-ready'
 import { createUpgradeOrchestrator } from './local-runtime-upgrade'
+import type { SystemDshInstaller } from './system-dsh-install'
 import { defaultNodeInvocation, resolveNodeFor } from './node-resolution'
 import {
   initialRestartProgress,
@@ -121,6 +122,14 @@ export interface LocalRuntimeOptions extends LaunchOptions {
    * 用于「dsh 版本变更后首次启动核对插件兼容性」这类与运行时版本绑定的准备工作。
    */
   beforeSpawn?: (instance: LocalInstance, version: string) => Promise<void>
+  /** 系统 dsh 的安装方式探测与原位 npm 升级；缺省时系统升级仍拒绝。 */
+  systemDsh?: SystemDshInstaller
+  /** 系统 dsh 原位升级的二次确认；缺省视为拒绝。 */
+  confirmSystemUpgrade?: (request: {
+    latest: string
+    current: string
+    prefix: string
+  }) => Promise<boolean>
 }
 
 export interface LocalRuntimeManager {
@@ -131,7 +140,8 @@ export interface LocalRuntimeManager {
    * 升级到 registry 最新可用版本（按版本比较取最大，含 rc/alpha 等预发布渠道 —— dsh 以
    * 预发布渠道持续发布，dist-tags.latest 常滞后）：解析版本 →（运行中先停）→ 安装 →
    * 回写注册表 →（升级前在运行则重启）。
-   * 公共空间且运行系统默认 dsh 的实例例外：先二次确认，确认后原位升级系统默认 dsh。
+   * 公共空间且运行系统默认 dsh 的实例例外：仅 npm 全局安装可由系统 npm 原位升级，
+   * 升级前需二次确认；其它安装方式拒绝并提示原安装器。
    * 调用立即返回并后台执行，进展经 onUpgradeProgress 回推；
    * 失败以 phase='error' 结束：隔离目录保留旧版，升级前在运行的实例停在停止态。
    */
@@ -818,6 +828,8 @@ export function createLocalRuntime(options: LocalRuntimeOptions): LocalRuntimeMa
   const upgradeInstance = createUpgradeOrchestrator({
     installer: options.installer,
     ...(options.pathProbe ? { pathProbe: options.pathProbe } : {}),
+    ...(options.systemDsh ? { systemDsh: options.systemDsh } : {}),
+    ...(options.confirmSystemUpgrade ? { confirmSystemUpgrade: options.confirmSystemUpgrade } : {}),
     store: options.store,
     emitUpgrade,
     upgradingIds,

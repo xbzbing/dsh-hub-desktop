@@ -126,6 +126,11 @@ export interface PluginManagerFake {
   setEnabled: MockFn
 }
 
+export interface SystemDshFake {
+  detect: MockFn
+  install: MockFn
+}
+
 export interface RegisterHarness {
   /** 本用例的临时注册表目录（各用例独立，afterEach 删除） */
   dir: string
@@ -140,6 +145,7 @@ export interface RegisterHarness {
   vaultFake: Record<string, MockFn>
   settingsFake: Record<string, MockFn>
   installerFake: InstallerFake
+  systemDshFake: SystemDshFake
   pluginManagerFake: PluginManagerFake
   promptBrokerFake: PromptBrokerFake
   externalDshScannerFake: { scan: MockFn }
@@ -224,6 +230,12 @@ export async function setupRegister(
     refreshEnv: vi.fn(async () => emptyEnvironmentDiff()),
     adopt: vi.fn(async () => undefined),
     upgradeInstance: vi.fn(async () => undefined)
+  }
+
+  // 默认「不可代管」：只有显式注入的用例才走 npm 全局升级。
+  const systemDshFake: SystemDshFake = {
+    detect: vi.fn(async () => ({ mode: 'unmanaged' })),
+    install: vi.fn(async () => undefined)
   }
 
   const tunnelsFake: TunnelsFake = {
@@ -459,6 +471,7 @@ export async function setupRegister(
     copyTokenToClipboard: copyTokenToClipboard as never,
     checkAppUpdate: checkAppUpdate as never,
     installer: installerFake as never,
+    systemDsh: systemDshFake as never,
     pluginManager: pluginManagerFake as never
   }
 
@@ -481,6 +494,7 @@ export async function setupRegister(
     vaultFake,
     settingsFake,
     installerFake,
+    systemDshFake,
     pluginManagerFake,
     promptBrokerFake,
     externalDshScannerFake,

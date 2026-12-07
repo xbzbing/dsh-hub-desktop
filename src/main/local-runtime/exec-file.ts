@@ -17,6 +17,8 @@ export interface CommandRunOptions {
   env?: NodeJS.ProcessEnv
   /** 子进程工作目录；缺省沿用当前进程目录。 */
   cwd?: string
+  /** 捕获输出的上限（字节）；缺省沿用 Node 的 1 MiB，长日志需显式放大。 */
+  maxBuffer?: number
   /** 本次执行的超时（毫秒）；不传则由调用方实现决定默认值。 */
   timeoutMs?: number
   signal?: AbortSignal

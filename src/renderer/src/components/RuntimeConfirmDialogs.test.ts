@@ -260,7 +260,7 @@ describe('RuntimeConfirmDialogs dependency builds', () => {
     expect(harness.unsubscribe).toHaveBeenCalledOnce()
   })
 
-  it('preserves download provenance and the legacy upgrade UI', () => {
+  it('preserves download provenance and shows the npm global upgrade target', () => {
     const download: RuntimeConfirmPromptPayload = {
       requestId: 'download-request',
       kind: 'dsh-download',
@@ -274,11 +274,13 @@ describe('RuntimeConfirmDialogs dependency builds', () => {
       requestId: 'legacy-request',
       kind: 'system-dsh-upgrade',
       current: '0.2.0',
-      latest: '0.3.0'
+      latest: '0.3.0',
+      prefix: '/usr/local'
     })
     element(tree, 'runtime-confirm-cancel').props.onClick()
     expect(html(render())).toContain('runtime-confirm-upgrade')
     expect(html(render())).toContain('当前 0.2.0，最新 0.3.0')
+    expect(html(render())).toContain('/usr/local')
   })
 
   it.each(['zh', 'en'] as const)(

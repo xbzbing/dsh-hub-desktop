@@ -2,7 +2,8 @@
  * 本机实例的 dsh 版本升级编排。
  *
  * 升级对象经 dsh-source-policy 判定，与版本检查、启动路径共用同一判据：
- * 系统 dsh 不归 Hub 管理：拒绝安装、停止与版本回写，提示使用原安装器手动升级。
+ * 系统 dsh 先探测安装方式：npm 全局安装用系统 npm 原位升级（二次确认后），
+ * 其余布局仍拒绝，提示使用原安装器手动升级。
  * 其余情况（隔离空间，或公共空间实际跑 hub 副本）都升级 hub 自己的运行时。
  */
 import type { DshVersionProgressEvent, LocalInstance } from '@shared/contracts'
@@ -16,12 +17,21 @@ import { InstanceStoreError, type InstanceStore } from '../registry/instance-sto
 import type { PathProbe } from './runtime-source'
 import type { LocalRuntimeManager } from './local-runtime'
 import { pluginMessage } from './plugin-messages'
+import type { SystemDshInstaller } from './system-dsh-install'
 
 export interface UpgradeOrchestratorDeps {
   installer: RuntimeInstaller
   pathProbe?: PathProbe
   /** 升级编排完成后回写 dshVersion。 */
   store: Pick<InstanceStore, 'update'>
+  /** 系统 dsh 的安装方式探测与原位 npm 升级；缺省时系统升级仍拒绝。 */
+  systemDsh?: SystemDshInstaller
+  /** 系统 dsh 原位升级的二次确认；缺省视为拒绝。 */
+  confirmSystemUpgrade?: (request: {
+    latest: string
+    current: string
+    prefix: string
+  }) => Promise<boolean>
   /** 升级进度发布。 */
   emitUpgrade(event: DshVersionProgressEvent): void
   /** 单飞守卫：同一实例的升级进行中重复触发直接忽略。 */
@@ -86,10 +96,37 @@ export function createUpgradeOrchestrator(deps: UpgradeOrchestratorDeps) {
         probePath: async () => (await pathProbe?.probe().catch(() => null)) ?? null
       })
       if (decision.usesSystemDsh) {
-        throw new InstanceStoreError(
-          'invalid-state',
-          pluginMessage('detail.version.reason.globalUnmanaged')
+        const system = decision.pathRuntime
+        if (system === null) {
+          throw new InstanceStoreError(
+            'invalid-state',
+            pluginMessage('detail.version.reason.globalUnmanaged')
+          )
+        }
+        const install = deps.systemDsh ? await deps.systemDsh.detect(system.command) : null
+        if (install?.mode !== 'npm-global') {
+          throw new InstanceStoreError(
+            'invalid-state',
+            pluginMessage('detail.version.reason.globalUnmanaged')
+          )
+        }
+        const newest = await installer.resolveLatestVersion()
+        // 确认在停实例之前：拒绝时不产生任何进度事件、不改任何状态。
+        const confirmed = await deps.confirmSystemUpgrade?.({
+          latest: newest,
+          current: system.version,
+          prefix: install.prefix
+        })
+        if (confirmed !== true) return
+        emitUpgrade({ instanceId: id, phase: 'checking', at: at() })
+        await runUpgrade(newest, (onProgress) =>
+          deps.systemDsh!.install({
+            install,
+            version: newest,
+            onProgress: (detail) => onProgress({ phase: 'installing', version: newest, detail })
+          })
         )
+        return
       }
       emitUpgrade({ instanceId: id, phase: 'checking', at: at() })
       const latest = await installer.resolveLatestVersion()

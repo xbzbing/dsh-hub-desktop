@@ -21,6 +21,7 @@ import type { LocalRuntimeManager } from '../local-runtime/local-runtime'
 import type { ExternalDshScanner } from '../local-runtime/external-dsh'
 import type { PathProbe } from '../local-runtime/runtime-source'
 import type { RuntimeInstaller } from '../local-runtime/runtime-installer'
+import type { SystemDshInstaller } from '../local-runtime/system-dsh-install'
 import type { PluginManager } from '../local-runtime/plugin-manager'
 import type { SshTunnelManager } from '../transport/ssh-tunnel'
 import type { HttpEndpointManager } from '../transport/http-endpoint'
@@ -150,6 +151,8 @@ export interface SpaceDeps {
 export interface VersionDeps {
   /** dsh 版本安装器；缺省时 check/list 返回 internal 错误信封。 */
   installer?: RuntimeInstaller
+  /** 系统 dsh 安装方式探测；缺省按「不可代管」处理。 */
+  systemDsh?: Pick<SystemDshInstaller, 'detect'>
 }
 
 /** dsh 插件管理通道依赖。 */

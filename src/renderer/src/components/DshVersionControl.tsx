@@ -61,7 +61,10 @@ export function DshVersionPanel({ control }: { control: DshVersionControl | null
     action = checkFailed ? 'check-retry' : 'upgrade-retry'
   } else if (versionCheck !== null) {
     const availableText = t('detail.version.available', { latest: versionCheck.latest })
-    description = ''
+    const systemNote =
+      versionCheck.systemPrefix === undefined
+        ? ''
+        : t('detail.version.systemNpmGlobal', { prefix: versionCheck.systemPrefix })
     statusTestId = 'version-check-result'
     if (!versionCheck.canUpgrade) {
       const reason = t(REASON_KEYS[versionCheck.reason ?? 'not-local'])
@@ -69,11 +72,13 @@ export function DshVersionPanel({ control }: { control: DshVersionControl | null
       description = versionCheck.hasUpdate ? reason : ''
     } else if (versionCheck.hasUpdate) {
       title = availableText
+      description = systemNote
       icon = 'refresh'
       tone = 'update'
       action = 'upgrade'
     } else {
       title = t('detail.version.upToDate')
+      description = systemNote
       icon = 'check'
       tone = 'success'
     }

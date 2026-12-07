@@ -21,6 +21,7 @@ import { createLocalRuntime } from './local-runtime/local-runtime'
 import { createExternalDshScanner } from './local-runtime/external-dsh'
 import type { LocalRuntimeManager } from './local-runtime/local-runtime'
 import { createRuntimeInstaller } from './local-runtime/runtime-installer'
+import { createSystemDshInstaller } from './local-runtime/system-dsh-install'
 import type {
   BundledPnpm,
   RuntimeInstaller,
@@ -30,6 +31,7 @@ import { isNativePnpmExecutable, runCommand, spawnPnpm } from './local-runtime/p
 import { resolveE2ERuntimeRegistry } from './local-runtime/runtime-e2e-registry'
 import { assertNativePnpmProfile } from './local-runtime/pnpm-profile-compatibility'
 import { createPluginManager } from './local-runtime/plugin-manager'
+import { mergeLoginPath, resolveLoginPathOnce } from './local-runtime/login-path'
 import { configurePluginMessages, pluginMessage } from './local-runtime/plugin-messages'
 import { acquirePluginMutationProfile } from './local-runtime/plugin-profile-admission'
 import { createPluginSecurityChecker } from './local-runtime/plugin-security'
@@ -82,6 +84,8 @@ export interface RuntimeController {
   httpEndpoints: HttpEndpointManager
   installer: RuntimeInstaller
   pathProbe: PathProbe
+  /** 系统 dsh 的安装方式探测与原位 npm 升级。 */
+  systemDsh: ReturnType<typeof createSystemDshInstaller>
   /** dsh 插件管理器（仅本机实例）。 */
   pluginManager: PluginManager
   /** 在状态订阅与窗口就位后拉起勾选了自动启动的本机实例 */
@@ -187,6 +191,17 @@ export function createRuntimeController(deps: RuntimeControllerDeps): RuntimeCon
     return promptBroker.requestConfirm(payload)
   }
   const pathProbe = createPathProbe()
+  /**
+   * 系统 dsh 的 npm 全局原位升级：npm 从登录 PATH 里找（GUI 启动也能看到 nvm/Homebrew），
+   * 找不到就不开放代管。安装只写探测到的 npm 全局 prefix，不动 Hub 自有运行时。
+   */
+  const systemDsh = createSystemDshInstaller({
+    path: async () => {
+      const loginPath = await resolveLoginPathOnce().catch(() => null)
+      return mergeLoginPath(process.env.PATH ?? '', loginPath ?? '', process.platform)
+    },
+    registry: () => runtimeRegistry() || undefined
+  })
   // E2E 注入点：更新内容取数默认真连 GitHub，无头测试不该依赖外网。
   // `DSH_HUB_E2E_RELEASE_NOTES` 指向一个文件，路径读入的 Markdown 作为固定正文。
   const e2eReleaseNotesPath = process.env['DSH_HUB_E2E_RELEASE_NOTES']
@@ -302,12 +317,16 @@ export function createRuntimeController(deps: RuntimeControllerDeps): RuntimeCon
     dataRoot: deps.dataRoot,
     store: deps.store,
     pathProbe,
+    systemDsh,
     pnpmBinDir,
     nodeFallbackBinDir,
     // 登录 shell 完整环境继承开关：运行中改设置即时生效（下次启动实例时读取）。
     inheritShellEnv: () => deps.readSettings().inheritShellEnv,
     confirmDownload: (version) =>
       confirmViaRenderer({ kind: 'dsh-download', version, registry: runtimeRegistry() }),
+    // 系统 dsh 原位升级会改写全局 npm 目录，所有使用该 dsh 的终端与实例都会跟随，必须二次确认。
+    confirmSystemUpgrade: ({ latest, current, prefix }) =>
+      confirmViaRenderer({ kind: 'system-dsh-upgrade', latest, current, prefix }),
     // dsh 运行时版本变更后的首次启动：核对已启用插件的 peer，自动禁用与新版不兼容的插件。
     beforeSpawn: async (instance, version) => {
       const result = await pluginManager.reconcileRuntime(instance, version)
@@ -406,6 +425,7 @@ export function createRuntimeController(deps: RuntimeControllerDeps): RuntimeCon
     httpEndpoints,
     installer,
     pathProbe,
+    systemDsh,
     pluginManager,
     startAutoStart
   }

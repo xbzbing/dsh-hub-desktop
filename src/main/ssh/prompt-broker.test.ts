@@ -113,7 +113,12 @@ describe('prompt-broker（用户提示代理）', () => {
   it('运行时确认:超时/无应答 → 拒绝（绝不静默下载或改写全局安装）', async () => {
     const { broker } = makeBroker()
     await expect(
-      broker.requestConfirm({ kind: 'system-dsh-upgrade', latest: '0.1.7', current: '0.1.6' })
+      broker.requestConfirm({
+        kind: 'system-dsh-upgrade',
+        latest: '0.1.7',
+        current: '0.1.6',
+        prefix: '/usr/local'
+      })
     ).resolves.toBe(false)
   })
 

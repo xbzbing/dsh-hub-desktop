@@ -386,7 +386,9 @@ export const ZH_MESSAGES = {
   'detail.version.phase.done': '已完成',
   'detail.version.reason.notLocal': '仅本地实例支持版本管理',
   'detail.version.reason.runtimeExternal': '外部接管的 dsh 由你自行管理',
-  'detail.version.reason.globalUnmanaged': '系统 dsh 不由 Hub 管理，请使用原安装器手动升级',
+  'detail.version.reason.globalUnmanaged': '系统 dsh 不是 npm 全局安装，请使用原安装器手动升级',
+  'detail.version.systemNpmGlobal':
+    '系统 dsh（npm 全局：{prefix}）将由 Hub 用系统 npm 原位升级，使用该 dsh 的终端与实例会跟随。',
   'detail.plugin.title': '插件管理',
   'detail.plugin.install': '安装插件',
   'detail.plugin.refresh': '刷新',
@@ -673,11 +675,11 @@ export const ZH_MESSAGES = {
   'runtime.confirm.downloadHint': '取消则跳过下载，本次启动取消。',
   'runtime.confirm.downloadRegistry': '下载来源：{registry}',
   'runtime.confirm.downloadRegistryDefault': '下载来源：安装器默认配置',
-  'runtime.confirm.upgradeTitle': '手动升级系统 dsh',
+  'runtime.confirm.upgradeTitle': '升级系统 dsh？',
   'runtime.confirm.upgradeBody':
-    '该实例使用公共空间 ~/.dsh，运行的是 PATH 上的系统 dsh（当前 {current}，最新 {latest}）。Hub 不修改系统安装，请使用原安装器手动升级。',
-  'runtime.confirm.upgradeAccept': '知道了',
-  'runtime.confirm.upgradeHint': 'Hub 不执行系统 dsh 升级。',
+    '该实例使用公共空间 ~/.dsh，运行的是 PATH 上的系统 dsh（当前 {current}，最新 {latest}）。将用系统 npm 原位升级到 {latest}，写入 {prefix}；所有使用该 dsh 的终端与实例都会跟随。升级期间本实例会先停止，完成后再启动。',
+  'runtime.confirm.upgradeAccept': '用系统 npm 升级',
+  'runtime.confirm.upgradeHint': '只写入该 npm 全局目录，不改动 Hub 自有运行时。',
   'runtime.confirm.buildTitle': '允许 dsh 依赖的安装脚本？',
   'runtime.confirm.buildBody':
     '安装 @deepseek-ai/dsh@{version} 需要运行以下依赖包的安装脚本，请逐项确认包名单。批准将按依赖的精确版本保存在当前 dsh 版本的私有 workspace，不适用于其他 dsh 版本或全局安装。',
@@ -1047,6 +1049,8 @@ export const ZH_MESSAGES = {
   'main.plugin.phase.undoInstall': '撤销未完成的新安装',
   'main.plugin.preflight.running': '升级前依赖预检',
   'main.plugin.preflight.failed': '升级前依赖预检失败：{reason}；未改动当前版本',
+  'main.dsh.systemInstallStarted': 'npm 全局安装 {package}@{version}（{prefix}）',
+  'main.dsh.systemInstallEntryMissing': '全局升级完成但未找到 dsh 入口：{entry}',
   'main.plugin.update.restoreFailed':
     '更新失败且恢复失败，插件实际状态需人工确认；安装失败：{reason}；恢复失败：{restoreReason}',
   'main.plugin.update.restored': '更新失败，已恢复旧版本 {version}及原启用态：{reason}',

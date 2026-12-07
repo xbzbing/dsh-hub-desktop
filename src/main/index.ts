@@ -457,6 +457,7 @@ void app.whenReady().then(async () => {
     http: httpEndpoints,
     auth,
     installer,
+    systemDsh: runtimeController.systemDsh,
     pluginManager,
     externalDshScanner: createExternalDshScanner({
       hubPid: process.pid,

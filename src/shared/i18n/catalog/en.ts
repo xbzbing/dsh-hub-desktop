@@ -412,7 +412,9 @@ export const EN_MESSAGES = {
   'detail.version.reason.notLocal': 'Only local instances support version management',
   'detail.version.reason.runtimeExternal': 'Externally managed dsh is maintained by you',
   'detail.version.reason.globalUnmanaged':
-    'System dsh is not managed by Hub; upgrade it manually with its original installer',
+    'System dsh is not an npm global install; upgrade it with its original installer',
+  'detail.version.systemNpmGlobal':
+    'System dsh (npm global: {prefix}) will be upgraded in place by Hub using system npm; terminals and instances using it will follow.',
   'detail.plugin.title': 'Plugins',
   'detail.plugin.install': 'Install plugin',
   'detail.plugin.refresh': 'Refresh',
@@ -726,11 +728,12 @@ export const EN_MESSAGES = {
   'runtime.confirm.downloadHint': 'Cancelling skips the download and stops this start.',
   'runtime.confirm.downloadRegistry': 'Download from: {registry}',
   'runtime.confirm.downloadRegistryDefault': 'Download from: default installer configuration',
-  'runtime.confirm.upgradeTitle': 'Upgrade system dsh manually',
+  'runtime.confirm.upgradeTitle': 'Upgrade system dsh?',
   'runtime.confirm.upgradeBody':
-    'This instance uses the shared ~/.dsh space and runs system dsh from PATH (current {current}, latest {latest}). Hub does not modify the system installation; upgrade it manually with its original installer.',
-  'runtime.confirm.upgradeAccept': 'Got it',
-  'runtime.confirm.upgradeHint': 'Hub does not upgrade system dsh.',
+    'This instance uses the shared ~/.dsh space and runs system dsh from PATH (current {current}, latest {latest}). Hub will upgrade it in place to {latest} with system npm, writing to {prefix}; terminals and instances using it will follow. The instance stops during the upgrade and starts again afterwards.',
+  'runtime.confirm.upgradeAccept': 'Upgrade with system npm',
+  'runtime.confirm.upgradeHint':
+    'Only that npm global directory is written; Hub runtimes are untouched.',
   'runtime.confirm.buildTitle': 'Allow dsh dependency install scripts?',
   'runtime.confirm.buildBody':
     'Installing @deepseek-ai/dsh@{version} requires install scripts from the following dependency packages. Review each package. Approval is saved for each exact dependency version in this dsh version’s private workspace, not for other dsh versions or global installations.',
@@ -1121,6 +1124,9 @@ export const EN_MESSAGES = {
   'main.plugin.preflight.running': 'Checking the dependency tree before upgrading',
   'main.plugin.preflight.failed':
     'Pre-upgrade dependency preflight failed: {reason}. The current version was not changed.',
+  'main.dsh.systemInstallStarted': 'npm global install {package}@{version} ({prefix})',
+  'main.dsh.systemInstallEntryMissing':
+    'Global upgrade finished but the dsh entry was not found: {entry}',
   'main.plugin.live.resultUnknown':
     'The running plugin operation has an unknown result. Hub will not retry or stop the instance; check the dsh plugin state first.',
   'main.plugin.live.failed': 'The dsh plugin operation did not complete: {reason}',

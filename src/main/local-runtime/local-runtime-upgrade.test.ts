@@ -504,6 +504,177 @@ describe('upgradeInstance 升级编排', () => {
     expect(store.update).not.toHaveBeenCalled()
   })
 
+  const npmGlobal = {
+    mode: 'npm-global' as const,
+    prefix: '/usr/local',
+    npm: {
+      command: '/usr/local/bin/node',
+      prefixArgs: ['/usr/local/lib/node_modules/npm/bin/npm-cli.js']
+    }
+  }
+
+  it('公共空间系统 dsh 为 npm 全局：确认后用系统 npm 原位升级并回写版本', async () => {
+    const store = {
+      update: vi.fn(async () => localInstance()),
+      get: vi.fn(async () => null)
+    }
+    const installer = makeFakeInstaller({ resolveLatestVersion: async () => '0.1.6' })
+    const systemDsh = {
+      detect: vi.fn(async () => npmGlobal),
+      install: vi.fn(async (input: { version: string; onProgress?: (detail: string) => void }) => {
+        input.onProgress?.('npm 全局安装')
+      })
+    }
+    const confirmSystemUpgrade = vi.fn(async () => true)
+    const manager = createLocalRuntime({
+      store,
+      installer,
+      systemDsh,
+      confirmSystemUpgrade,
+      dataRoot: '/tmp/hub-data',
+      spawnImpl: vi.fn(() => {
+        throw new Error('停止态升级不应拉起进程')
+      }) as never,
+      confirmDownload: async () => true,
+      pathProbe: {
+        probe: async () => ({ command: '/usr/local/bin/dsh', version: '0.1.5' }),
+        probeLauncher: async () => null
+      },
+      readyTimeoutMs: 2000
+    })
+    const events: DshVersionProgressEvent[] = []
+    manager.onUpgradeProgress((event) => events.push(event))
+
+    const instance = localInstance({ launcher: 'dush', useDefaultSpace: true, dshVersion: '0.1.4' })
+    await manager.upgradeInstance(instance)
+
+    expect(systemDsh.detect).toHaveBeenCalledWith('/usr/local/bin/dsh')
+    expect(confirmSystemUpgrade).toHaveBeenCalledWith({
+      latest: '0.1.6',
+      current: '0.1.5',
+      prefix: '/usr/local'
+    })
+    expect(systemDsh.install).toHaveBeenCalledWith(
+      expect.objectContaining({ install: npmGlobal, version: '0.1.6' })
+    )
+    expect(installer.ensureInstalled).not.toHaveBeenCalled()
+    expect(store.update).toHaveBeenCalledWith(instance.id, { dshVersion: '0.1.6' })
+    expect(events.map((event) => event.phase)).toEqual([
+      'checking',
+      'downloading',
+      'installing',
+      'done'
+    ])
+    expect(events.at(-1)).toMatchObject({ phase: 'done', version: '0.1.6' })
+  })
+
+  it('公共空间系统 dsh 升级：确认在停实例之前，停 → npm 安装 → 重启', async () => {
+    const child = new EventEmitter() as unknown as FakeChild
+    child.stdout = new PassThrough()
+    child.stderr = new PassThrough()
+    child.pid = 999986
+    child.killCall = []
+    child.kill = vi.fn(() => true) as never
+    const spawnImpl = vi.fn(() => child as unknown as SpawnedProcess)
+    const store = {
+      update: vi.fn(async () => localInstance()),
+      get: vi.fn(async () => null)
+    }
+    const installer = makeFakeInstaller({ resolveLatestVersion: async () => '0.1.6' })
+    const systemDsh = {
+      detect: vi.fn(async () => npmGlobal),
+      install: vi.fn(async (input: { onProgress?: (detail: string) => void }) => {
+        input.onProgress?.('npm 全局安装')
+      })
+    }
+    const confirmSystemUpgrade = vi.fn(async () => true)
+    const manager = createLocalRuntime({
+      store,
+      installer,
+      systemDsh,
+      confirmSystemUpgrade,
+      dataRoot: '/tmp/hub-data',
+      spawnImpl: spawnImpl as never,
+      probe: async () => true,
+      confirmDownload: async () => true,
+      pathProbe: {
+        probe: async () => ({ command: '/usr/local/bin/dsh', version: '0.1.5' }),
+        probeLauncher: async () => ({ command: '/tmp/dush', version: '0.1.1-rc.3' })
+      },
+      readyTimeoutMs: 2000
+    })
+
+    const instance = localInstance({ launcher: 'dush', useDefaultSpace: true })
+    const starting = manager.start(instance)
+    child.stdout.write(readyLine())
+    await starting
+    await waitForStatus(manager, instance.id, 'running')
+
+    const stopSpy = vi.spyOn(manager, 'stop').mockResolvedValue(undefined)
+    const startSpy = vi.spyOn(manager, 'start').mockResolvedValue(undefined)
+    const events: DshVersionProgressEvent[] = []
+    manager.onUpgradeProgress((event) => events.push(event))
+    await manager.upgradeInstance(instance)
+
+    expect(events.map((event) => event.phase)).toEqual([
+      'checking',
+      'downloading',
+      'installing',
+      'done'
+    ])
+    expect(stopSpy).toHaveBeenCalledWith(instance.id)
+    expect(startSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ id: instance.id, dshVersion: '0.1.6' })
+    )
+    const confirmOrder = confirmSystemUpgrade.mock.invocationCallOrder[0] as number
+    const stopOrder = stopSpy.mock.invocationCallOrder[0] as number
+    const installOrder = systemDsh.install.mock.invocationCallOrder[0] as number
+    const startOrder = startSpy.mock.invocationCallOrder[0] as number
+    expect(confirmOrder).toBeLessThan(stopOrder)
+    expect(stopOrder).toBeLessThan(installOrder)
+    expect(installOrder).toBeLessThan(startOrder)
+  })
+
+  it('公共空间系统 dsh 升级：用户拒绝确认时无进度、不安装、不停止', async () => {
+    const store = {
+      update: vi.fn(async () => localInstance()),
+      get: vi.fn(async () => null)
+    }
+    const installer = makeFakeInstaller({ resolveLatestVersion: async () => '0.1.6' })
+    const systemDsh = {
+      detect: vi.fn(async () => npmGlobal),
+      install: vi.fn(async () => undefined)
+    }
+    const confirmSystemUpgrade = vi.fn(async () => false)
+    const manager = createLocalRuntime({
+      store,
+      installer,
+      systemDsh,
+      confirmSystemUpgrade,
+      dataRoot: '/tmp/hub-data',
+      spawnImpl: vi.fn(() => {
+        throw new Error('停止态升级不应拉起进程')
+      }) as never,
+      confirmDownload: async () => true,
+      pathProbe: {
+        probe: async () => ({ command: '/usr/local/bin/dsh', version: '0.1.5' }),
+        probeLauncher: async () => null
+      },
+      readyTimeoutMs: 2000
+    })
+    const events: DshVersionProgressEvent[] = []
+    manager.onUpgradeProgress((event) => events.push(event))
+    const stopSpy = vi.spyOn(manager, 'stop')
+
+    await manager.upgradeInstance(localInstance({ launcher: 'dush', useDefaultSpace: true }))
+
+    expect(confirmSystemUpgrade).toHaveBeenCalledTimes(1)
+    expect(systemDsh.install).not.toHaveBeenCalled()
+    expect(stopSpy).not.toHaveBeenCalled()
+    expect(store.update).not.toHaveBeenCalled()
+    expect(events).toEqual([])
+  })
+
   it('公共空间实例当前跑 hub 副本时，升级的是 hub 运行时而非系统默认 dsh', async () => {
     const child = new EventEmitter() as unknown as FakeChild
     child.stdout = new PassThrough()

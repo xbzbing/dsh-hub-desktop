@@ -19,6 +19,7 @@ import { resolveSystemDshUsage, type DshRuntimeSource } from '../local-runtime/d
 import type { LocalRuntimeManager } from '../local-runtime/local-runtime'
 import type { PathProbe } from '../local-runtime/runtime-source'
 import { listInstalledVersions, type RuntimeInstaller } from '../local-runtime/runtime-installer'
+import type { SystemDshInstaller } from '../local-runtime/system-dsh-install'
 import type { PromptBroker } from '../ssh/prompt-broker'
 import { parseId, upgradeEligibility, type IpcWrap } from './ipc-utils'
 import { pluginMessage } from '../local-runtime/plugin-messages'
@@ -27,6 +28,8 @@ export interface VersionHandlerDeps {
   runtime: LocalRuntimeManager
   pathProbe?: PathProbe
   installer?: RuntimeInstaller
+  /** 系统 dsh 安装方式探测；缺省按「不可代管」处理。 */
+  systemDsh?: Pick<SystemDshInstaller, 'detect'>
   promptBroker: PromptBroker
 }
 
@@ -60,14 +63,25 @@ export function registerVersionHandlers(
         if (current === 'custom') current = null
         const eligibility = upgradeEligibility(record, status?.runtimeSource)
         let reason = eligibility.reason
+        let systemInstall: DshVersionCheck['systemInstall']
+        let systemPrefix: string | undefined
         // 公共空间可能跑系统 dsh：current 以 PATH 实测为准（注册表里的值不权威），
-        // 无论原安装器是什么都只提示手动升级，不修改系统安装。
+        // 先探测安装方式：npm 全局可用系统 npm 原位升级，其余仍只提示手动升级。
         // 来源未知时经 dsh-source-policy 按启动路径同款计划推导，避免把将要运行的 hub 副本误当系统 dsh。
         if (eligibility.canUpgrade && record.transport === 'local') {
           const decision = await resolveUsage(record, status?.runtimeSource)
           if (decision.usesSystemDsh) {
-            current = decision.pathRuntime?.version ?? null
-            reason = 'global-unmanaged'
+            const system = decision.pathRuntime
+            current = system?.version ?? null
+            const install =
+              system && deps.systemDsh ? await deps.systemDsh.detect(system.command) : null
+            if (install?.mode === 'npm-global') {
+              systemInstall = 'npm-global'
+              systemPrefix = install.prefix
+            } else {
+              systemInstall = 'unmanaged'
+              reason = 'global-unmanaged'
+            }
           }
         }
         const canUpgrade = reason === undefined
@@ -79,6 +93,8 @@ export function registerVersionHandlers(
           latest,
           hasUpdate,
           canUpgrade,
+          ...(systemInstall === undefined ? {} : { systemInstall }),
+          ...(systemPrefix === undefined ? {} : { systemPrefix }),
           ...(reason === undefined ? {} : { reason })
         }
       })
@@ -115,11 +131,18 @@ export function registerVersionHandlers(
       if (record.transport !== 'local' || !eligibility.canUpgrade) {
         throw new InstanceStoreError('invalid-input', '该实例不支持升级')
       }
-      if ((await resolveUsage(record, runtimeSource)).usesSystemDsh) {
-        throw new InstanceStoreError(
-          'invalid-state',
-          pluginMessage('detail.version.reason.globalUnmanaged')
-        )
+      const decision = await resolveUsage(record, runtimeSource)
+      if (decision.usesSystemDsh) {
+        const install =
+          decision.pathRuntime && deps.systemDsh
+            ? await deps.systemDsh.detect(decision.pathRuntime.command)
+            : null
+        if (install?.mode !== 'npm-global') {
+          throw new InstanceStoreError(
+            'invalid-state',
+            pluginMessage('detail.version.reason.globalUnmanaged')
+          )
+        }
       }
       // 触发即返回：停/装/重启的编排在 runtime 层，进展经 dsh:version-progress 回推。
       void deps.runtime.upgradeInstance(record)

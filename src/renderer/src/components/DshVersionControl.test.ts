@@ -163,6 +163,21 @@ describe('DshVersionPanel', () => {
     expect(value.runCheck).toHaveBeenCalledOnce()
   })
 
+  it('shows the npm global target for a managed system dsh', () => {
+    const { html } = panel(
+      control({
+        versionCheck: {
+          ...update,
+          systemInstall: 'npm-global',
+          systemPrefix: '/Users/x/.local'
+        }
+      })
+    )
+    expect(html).toContain('新版本 0.3.0 可用')
+    expect(html).toContain('系统 dsh（npm 全局：/Users/x/.local）')
+    expect(html).toContain('data-testid="upgrade-btn"')
+  })
+
   it.each([
     { reason: 'not-local', text: '仅本地实例支持版本管理' },
     { reason: 'runtime-external', text: '外部接管的 dsh 由你自行管理' },

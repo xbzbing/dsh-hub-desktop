@@ -140,11 +140,17 @@ export const DSH_VERSION_IPC = {
  * - `dsh-download`：hub 与 PATH 都没有可用 dsh，需下载后才能启动；`registry` 为
  *   生效镜像地址（空串 = 跟随安装器配置），对话框必须展示下载来源；
  * - `dsh-dependency-builds`：只批准主进程列出的依赖脚本；客户端仅回答同意或拒绝；
- * - `system-dsh-upgrade`：保留旧请求的展示兼容，不再由 Hub 生成。
+ * - `system-dsh-upgrade`：用系统 npm 原位升级 npm 全局安装的系统 dsh；`prefix` 是写入目标。
  */
 export type RuntimeConfirmPromptPayload =
   | { requestId: string; kind: 'dsh-download'; version: string; registry: string }
-  | { requestId: string; kind: 'system-dsh-upgrade'; latest: string; current: string }
+  | {
+      requestId: string
+      kind: 'system-dsh-upgrade'
+      latest: string
+      current: string
+      prefix: string
+    }
   | {
       requestId: string
       kind: 'dsh-dependency-builds'
@@ -176,8 +182,16 @@ export interface DshVersionCheck {
   /** 是否允许执行升级；false 时 reason 给出原因。 */
   canUpgrade: boolean
   /**
+   * 系统 dsh 的安装方式（仅当实例实际使用 PATH 上的系统 dsh 时给出）。
+   * `npm-global` = npm 全局安装，可由 Hub 用系统 npm 原位升级；
+   * `unmanaged` = 其它安装方式，交给原安装器。
+   */
+  systemInstall?: 'npm-global' | 'unmanaged'
+  /** npm 全局 prefix；`systemInstall === 'npm-global'` 时给出，供界面展示升级目标。 */
+  systemPrefix?: string
+  /**
    * 不可升级的原因代码：`runtime-external` = 外部接管的进程归用户所有；
-   * `global-unmanaged` = 系统来源的 dsh 由原安装器管理，hub 不代管升级。
+   * `global-unmanaged` = 系统 dsh 不是 npm 全局安装，hub 不代管升级。
    */
   reason?: 'not-local' | 'runtime-external' | 'global-unmanaged'
 }

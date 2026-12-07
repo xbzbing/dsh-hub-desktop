@@ -71,7 +71,8 @@ export default function RuntimeConfirmDialogs(): ReactNode {
             title: t('runtime.confirm.upgradeTitle'),
             body: t('runtime.confirm.upgradeBody', {
               latest: prompt.latest,
-              current: prompt.current
+              current: prompt.current,
+              prefix: prompt.prefix
             }),
             registry: null,
             hint: t('runtime.confirm.upgradeHint'),

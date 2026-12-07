@@ -288,6 +288,64 @@ describe('registerIpc：版本检查与升级编排', () => {
     expect(installerFake.resolveLatestVersion).toHaveBeenCalledTimes(1)
   })
 
+  it('check/upgrade：系统 dsh 是 npm 全局安装时开放代管升级并给出 prefix', async () => {
+    const detect = vi.fn(async () => ({
+      mode: 'npm-global' as const,
+      prefix: '/Users/x/.local',
+      npm: {
+        command: '/usr/local/bin/node',
+        prefixArgs: ['/usr/local/lib/node_modules/npm/bin/npm-cli.js']
+      }
+    }))
+    registerIpc(createInstanceStore({ dir }), {
+      ...ipcDeps,
+      pathProbe: {
+        probe: async () => ({ command: '/Users/x/.local/bin/dsh', version: '0.1.4' }),
+        probeLauncher: async () => null
+      },
+      systemDsh: { detect }
+    })
+    const created = (await invoke('instances:create', {
+      ...VALID_LOCAL,
+      launcher: 'dush',
+      useDefaultSpace: true,
+      dshVersion: '0.1.4'
+    })) as { ok: boolean; value: { id: string } }
+    if (!created.ok) throw new Error('创建失败')
+    currentStatus = {
+      id: created.value.id,
+      status: 'running',
+      runtimeSource: 'path',
+      at: new Date().toISOString()
+    }
+
+    const check = (await invoke('dsh-version:check', created.value.id)) as {
+      value: {
+        current: string | null
+        latest: string
+        hasUpdate: boolean
+        canUpgrade: boolean
+        systemInstall?: string
+        systemPrefix?: string
+        reason?: string
+      }
+    }
+    expect(check.value).toMatchObject({
+      current: '0.1.4',
+      latest: '0.1.5',
+      hasUpdate: true,
+      canUpgrade: true,
+      systemInstall: 'npm-global',
+      systemPrefix: '/Users/x/.local'
+    })
+    expect(check.value.reason).toBeUndefined()
+    expect(detect).toHaveBeenCalledWith('/Users/x/.local/bin/dsh')
+
+    // 探测通过：交给运行时编排（具体 npm 安装与二次确认在 runtime 层）。
+    expect(await invoke('dsh-version:upgrade', created.value.id)).toEqual({ ok: true, value: null })
+    expect(runtimeFake.upgradeInstance).toHaveBeenCalledTimes(1)
+  })
+
   it('check/upgrade：公共空间默认启动器未启动且计划复用 PATH 时，只检查更新，不代管系统安装', async () => {
     const store = createInstanceStore({ dir })
     const update = vi.spyOn(store, 'update')
