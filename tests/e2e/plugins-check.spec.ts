@@ -111,6 +111,24 @@ test('一键检查：批量进行中锁定单行检查按钮，结束后解锁',
   await expect(win.getByTestId('log-more')).toBeHidden()
 })
 
+test('检查进行中开始插件操作：剩余检查停止，忙碌不记成失败', async () => {
+  // 慢 view 制造批量检查窗口，再启停另一个插件抢占 profile。
+  await relaunch({ DSH_E2E_PLUGIN_VIEW_DELAY_MS: '2500' })
+  await expect(win.getByTestId('plugin-row-demo-plugin')).toBeVisible({
+    timeout: E2E_TIMEOUT.operation
+  })
+  await win.getByTestId('plugins-check-all-btn').click()
+  await expect(win.getByTestId('plugin-check-demo-plugin')).toBeDisabled({ timeout: 10_000 })
+  // 插件操作优先：检查收手，已发出的结果作废。
+  await win.getByTestId('plugin-toggle-other-plugin').click()
+  await expect(win.getByTestId('toast').filter({ hasText: '检查已停止' })).toBeVisible({
+    timeout: E2E_TIMEOUT.operation
+  })
+  // 「profile 忙碌」是预期状态，不是检查失败：行内不留红色错误。
+  await expect(win.getByTestId('plugin-check-error-demo-plugin')).toHaveCount(0)
+  await expect(win.getByTestId('plugin-check-error-other-plugin')).toHaveCount(0)
+})
+
 test('陈旧的检查记录（旧版本写入 / 已装版本更高）→ 不再显示过期提示', async () => {
   await openDetail(win)
   const stateDir = join(DATA_DIR, 'plugin-state')

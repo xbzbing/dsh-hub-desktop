@@ -439,6 +439,10 @@ export const EN_MESSAGES = {
   'detail.plugin.checkResult.skippedSource': 'source unsupported {count}',
   'detail.plugin.checkResult.skippedBusy': 'busy {count}',
   'detail.plugin.checkResult.upToDate': 'The current list is up to date',
+  /** 批量检查被插件操作打断：结果作废，只提示已检查多少项。 */
+  'detail.plugin.checkAbortedTitle': 'Check stopped',
+  'detail.plugin.checkAbortedBody':
+    'Checked {count}; a plugin operation is running, so the remaining checks stopped. Check again once it finishes.',
   'detail.plugin.profileBusy': 'A plugin operation is running on this profile',
   'detail.plugin.lockVersion': 'Lock version',
   'detail.plugin.unlockVersion': 'Unlock version',
@@ -708,6 +712,8 @@ export const EN_MESSAGES = {
     'Check warning: {count} plugin(s) incompatible with the current dsh ({list})',
   'detail.plugin.log.checkAllFailed': 'Update check failed for {count} plugin(s) ({list})',
   'detail.plugin.log.checkAllDone': 'Batch check complete: checked {count}, {detail}',
+  'detail.plugin.log.checkAllAborted':
+    'Check stopped: checked {count}, a plugin operation is running',
   'detail.plugin.exemptionGrantedTitle': 'Compatibility exemption granted',
   'detail.plugin.exemptionGrantedBody':
     '"{name}@{version}" is incompatible with dsh {dshVersion}; an exemption was granted at your action (risk accepted) and the plugin was enabled. It may crash or lose data.',

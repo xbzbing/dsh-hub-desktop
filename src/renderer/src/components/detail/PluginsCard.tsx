@@ -121,6 +121,13 @@ export default function PluginsCard(props: {
   const policyRevision = useRef(new Map<string, number>())
   const policyOverrides = useRef(new Map<string, PluginVersionLock | null>())
   const checksInFlight = useRef(new Set<string>())
+  /**
+   * 检查代号：插件操作一开始就自增，令在跑的检查结果作废。
+   * 否则安装/升级与检查撞车时，主进程的「profile 忙碌」会被记成逐行红色检查失败。
+   */
+  const checkGeneration = useRef(0)
+  /** 最近一次渲染的 profile 忙碌状态，供异步检查在发起前判断是否该停。 */
+  const profileBusyRef = useRef(false)
   const [restartPrompt, setRestartPrompt] = useState<RestartPrompt | null>(null)
   /** 上次「检查更新」完成时刻（对整卡的批量或单条检查都刷新）；null = 本会话尚未检查。 */
   const [lastCheckedAt, setLastCheckedAt] = useState<string | null>(null)
@@ -363,6 +370,12 @@ export default function PluginsCard(props: {
     }
   }, [operations, load])
   const profileBusy = localMutationPending || activeOperations.length > 0
+  useEffect(() => {
+    const wasBusy = profileBusyRef.current
+    profileBusyRef.current = profileBusy
+    // 插件操作抢占 profile：本批剩余检查停止，在飞结果作废，不以失败展示。
+    if (profileBusy && !wasBusy) checkGeneration.current++
+  }, [profileBusy])
   const eligibility = (plugin: PluginInfo): ReturnType<typeof pluginCheckEligibility> =>
     pluginCheckEligibility(
       plugin,
@@ -444,10 +457,20 @@ export default function PluginsCard(props: {
       return
     const revision = policyRevision.current.get(name) ?? 0
     if (policyOverrides.current.get(name)) return
+    const generation = checkGeneration.current
     checksInFlight.current.add(name)
     setChecks((prev) => ({ ...prev, [name]: { status: 'checking', result: null, error: null } }))
     const result = await BRIDGE.plugin.check(instanceId, name)
     checksInFlight.current.delete(name)
+    if (checkGeneration.current !== generation) {
+      // 期间开始了插件操作：结果作废并回到未检查，不把「profile 忙碌」显示成检查失败。
+      setChecks((prev) => {
+        const next = { ...prev }
+        delete next[name]
+        return next
+      })
+      return
+    }
     if ((policyRevision.current.get(name) ?? 0) !== revision || policyOverrides.current.get(name))
       return
     if (result.ok) {
@@ -471,6 +494,7 @@ export default function PluginsCard(props: {
    * 也不至于同时拉起过多子进程；批量期间单行检查按钮锁定，保证同一时刻只有系统检查在跑。
    * 范围跟随搜索结果；本地/GitHub 安装的插件由用户自行维护版本，不查 npm，批量时直接跳过。
    * 用户切换界面时本函数继续执行到结束（结果由主进程落盘，回来仍能看到标记）。
+   * 批量进行中又开始安装/升级时立刻收手：插件操作优先，剩余检查停止、在飞结果作废。
    * 信息栏按类别汇总各记一行（可升级 / 不兼容 / 失败），不逐插件刷屏。
    */
   const runCheckAll = async (): Promise<void> => {
@@ -486,6 +510,7 @@ export default function PluginsCard(props: {
       if (reason !== 'eligible') skipped[reason]++
     }
     if (targets.length === 0) return
+    const generation = ++checkGeneration.current
     setCheckingAll(true)
     try {
       for (const plugin of targets) {
@@ -499,6 +524,11 @@ export default function PluginsCard(props: {
       const failed: string[] = []
       let checkedCount = 0
       await runWithConcurrency(targets, CHECK_CONCURRENCY, async (plugin) => {
+        if (checkGeneration.current !== generation) return
+        if (profileBusyRef.current) {
+          skipped.busy++
+          return
+        }
         if (
           policyOverrides.current.get(plugin.name) ||
           scheduledRevisions.get(plugin.name) !== (policyRevision.current.get(plugin.name) ?? 0)
@@ -515,6 +545,7 @@ export default function PluginsCard(props: {
         checkedCount++
         const result = await BRIDGE.plugin.check(instanceId, plugin.name)
         checksInFlight.current.delete(plugin.name)
+        if (checkGeneration.current !== generation) return
         if (
           (policyRevision.current.get(plugin.name) ?? 0) !== revision ||
           policyOverrides.current.get(plugin.name)
@@ -537,6 +568,25 @@ export default function PluginsCard(props: {
           failed.push(`${plugin.name}: ${result.message}`)
         }
       })
+      if (checkGeneration.current !== generation) {
+        // 插件操作抢占了 profile：本批未落定的行回到未检查，结论只在信息栏留一条。
+        setChecks((prev) => {
+          const next = { ...prev }
+          for (const plugin of targets) {
+            const status = next[plugin.name]?.status
+            if (status === 'queued' || status === 'checking') delete next[plugin.name]
+          }
+          return next
+        })
+        setLastCheckedAt(new Date().toISOString())
+        logActivity(t('detail.plugin.log.checkAllAborted', { count: checkedCount }))
+        toast(
+          'info',
+          t('detail.plugin.checkAbortedTitle'),
+          t('detail.plugin.checkAbortedBody', { count: checkedCount })
+        )
+        return
+      }
       setLastCheckedAt(new Date().toISOString())
       // 结论只走右下角 toast 与底部信息栏：插件卡内不留批量检查的日志行。
       const summary = pluginCheckSummary(t, {

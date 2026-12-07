@@ -413,6 +413,10 @@ export const ZH_MESSAGES = {
   'detail.plugin.checkResult.skippedSource': '来源不支持 {count}',
   'detail.plugin.checkResult.skippedBusy': '忙碌 {count}',
   'detail.plugin.checkResult.upToDate': '当前列表已是最新',
+  /** 批量检查被插件操作打断：结果作废，只提示已检查多少项。 */
+  'detail.plugin.checkAbortedTitle': '检查已停止',
+  'detail.plugin.checkAbortedBody':
+    '已检查 {count} 项；有插件操作正在进行，其余检查已停止，完成后可重新检查。',
   'detail.plugin.profileBusy': '此 profile 正在执行插件操作',
   'detail.plugin.lockVersion': '锁定版本',
   'detail.plugin.unlockVersion': '解除锁定',
@@ -657,6 +661,7 @@ export const ZH_MESSAGES = {
     '检查异常：{count} 个插件新版与当前 dsh 不兼容（{list}）',
   'detail.plugin.log.checkAllFailed': '检查更新失败：{count} 个插件（{list}）',
   'detail.plugin.log.checkAllDone': '批量检查完成：已检查 {count} 项，{detail}',
+  'detail.plugin.log.checkAllAborted': '检查已停止：已检查 {count} 项，有插件操作正在进行',
   'detail.plugin.exemptionGrantedTitle': '已授予兼容豁免',
   'detail.plugin.exemptionGrantedBody':
     '「{name}@{version}」与 dsh {dshVersion} 不兼容，已按你的操作授予豁免（接受风险）并启用；运行可能崩溃或丢失数据。',
