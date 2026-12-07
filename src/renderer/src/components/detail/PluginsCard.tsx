@@ -22,6 +22,7 @@ import {
   classifyCheckOutcome,
   filterPluginNames,
   initialCheckState,
+  inventorySnapshotNotice,
   orderPluginsForDisplay,
   pluginApplyNotice,
   pluginCheckEligibility,
@@ -126,14 +127,13 @@ export default function PluginsCard(props: {
   /** 上次运行时核对中被自动禁用的插件（界面提示用）；null = 无。 */
   const [autoDisabled, setAutoDisabled] = useState<PluginAutoDisabled[] | null>(null)
   const [checkingAll, setCheckingAll] = useState(false)
+  /** 本次忙碌期是否已提示过「使用稳定清单快照」；拿到新清单后复位。 */
+  const inventoryNotified = useRef(false)
   /** 名称/包名搜索关键词：只影响列表展示与批量检查范围，不改数据。 */
   const [filter, setFilter] = useState('')
   /** 按关键词过滤后的列表，再把已禁用插件沉到末尾；两者都不改变组内的包名升序。 */
   const visiblePlugins =
     plugins === null ? null : orderPluginsForDisplay(filterPluginNames(plugins, filter))
-  const inventorySnapshotAt = plugins?.find(
-    (plugin) => plugin.inventorySnapshotAt
-  )?.inventorySnapshotAt
 
   /**
    * 拉取插件列表与持久化的检查状态。keepChecks=true 时保留内存里的检查结果（只按最新列表
@@ -158,6 +158,22 @@ export default function PluginsCard(props: {
             : (plugin.versionLock ?? (state.ok ? state.value.versionLocks?.[plugin.name] : null))
         }))
         setPlugins(currentPlugins)
+        // 忙碌期读回的是稳定清单快照：结论只在提示一次，卡片里不留快照日志行。
+        const snapshotAt = currentPlugins.find(
+          (plugin) => plugin.inventorySnapshotAt
+        )?.inventorySnapshotAt
+        const snapshotNotice = inventorySnapshotNotice({
+          snapshotAt,
+          notified: inventoryNotified.current
+        })
+        inventoryNotified.current = snapshotNotice.notified
+        if (snapshotNotice.notify && snapshotAt) {
+          toast(
+            'info',
+            t('detail.plugin.queue.inventoryCachedTitle'),
+            t('detail.plugin.queue.inventoryCached', { time: fmtLogTime(snapshotAt) })
+          )
+        }
         if (options?.keepChecks) {
           const names = currentPlugins
             .filter((plugin) => !plugin.versionLock && plugin.updateCheckable)
@@ -846,11 +862,6 @@ export default function PluginsCard(props: {
         </div>
       </div>
 
-      {inventorySnapshotAt && (
-        <p className="meta" role="status" data-testid="plugins-inventory-cached">
-          {t('detail.plugin.queue.inventoryCached', { time: fmtLogTime(inventorySnapshotAt) })}
-        </p>
-      )}
       {autoDisabled !== null && (
         <div className="plugin-auto-disabled" data-testid="plugins-auto-disabled">
           <Icon name="alert" />

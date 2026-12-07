@@ -523,6 +523,7 @@ export const EN_MESSAGES = {
     'Using the previously checked version catalog; approval and execution will revalidate it.',
   'detail.plugin.queue.inventoryCached':
     'Showing the stable inventory snapshot from {time}; refresh after active upgrades complete.',
+  'detail.plugin.queue.inventoryCachedTitle': 'Using a stable inventory snapshot',
   'detail.plugin.queue.uncertain':
     'Submission outcome is unknown. Check operation status; do not submit again.',
   'detail.plugin.queue.verifySubmission': 'Check submission status',

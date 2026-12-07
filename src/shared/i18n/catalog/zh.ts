@@ -487,6 +487,7 @@ export const ZH_MESSAGES = {
   'detail.plugin.queue.busy': '此插件已在执行或队列中',
   'detail.plugin.queue.cachedCatalog': '正在使用已检查的版本目录；排队确认与执行前会重新核验。',
   'detail.plugin.queue.inventoryCached': '显示 {time} 的稳定清单快照；活动升级结束后刷新。',
+  'detail.plugin.queue.inventoryCachedTitle': '使用稳定清单快照',
   'detail.plugin.queue.uncertain': '提交结果尚未确认，请核对活动状态，不要重复提交。',
   'detail.plugin.queue.verifySubmission': '核对提交结果',
   'detail.plugin.queue.intentLimit': '存在尚未核对的提交，请先核对已有操作结果。',

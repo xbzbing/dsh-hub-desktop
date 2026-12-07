@@ -193,6 +193,12 @@ test('活动升级期间可确认两个缓存目标入队，刷新后主进程�
   await expect(win.getByTestId('plugins-card').getByTestId('plugin-operation-panel')).toHaveCount(0)
   await expect(win.getByTestId('detail-logbar-body')).toContainText('demo-plugin@1.1.0')
   await expect(win.getByTestId('plugin-queue-summary')).toContainText('2')
+  // 忙碌期刷新读回的是稳定清单快照：卡片里不再渲染快照日志行，结论只提示一次 toast。
+  await win.getByTestId('plugins-refresh-btn').click()
+  await expect(win.getByTestId('toast').filter({ hasText: '使用稳定清单快照' })).toBeVisible({
+    timeout: E2E_TIMEOUT.operation
+  })
+  await expect(win.getByTestId('plugins-inventory-cached')).toHaveCount(0)
   const header = win.getByTestId('plugins-card-header')
   await expect(header.getByTestId('plugin-queue-open')).toHaveText('安装队列（3）')
   await expect(header.getByTestId('plugin-operation-cancel')).toHaveCount(0)

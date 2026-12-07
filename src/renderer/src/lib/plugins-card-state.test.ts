@@ -7,6 +7,7 @@ import {
   classifyCheckOutcome,
   filterPluginNames,
   initialCheckState,
+  inventorySnapshotNotice,
   orderPluginsForDisplay,
   pluginSourceKey,
   pluginApplyNotice,
@@ -444,5 +445,26 @@ describe('orderPluginsForDisplay（已禁用插件沉到末尾）', () => {
     expect(
       orderPluginsForDisplay(filterPluginNames(list, 'dsh-')).map((item) => item.name)
     ).toEqual(['dsh-beta', 'dsh-gamma', 'dsh-alpha', 'dsh-delta'])
+  })
+})
+
+describe('inventorySnapshotNotice（稳定清单快照的提示时机）', () => {
+  it('忙碌期首次拿到快照时提示一次，同一段快照刷新不再重复', () => {
+    const first = inventorySnapshotNotice({
+      snapshotAt: '2026-12-07T03:17:48.000Z',
+      notified: false
+    })
+    expect(first).toEqual({ notify: true, notified: true })
+    expect(
+      inventorySnapshotNotice({ snapshotAt: '2026-12-07T03:17:48.000Z', notified: first.notified })
+    ).toEqual({ notify: false, notified: true })
+  })
+
+  it('拿到新清单后复位，下次再出现快照时重新提示', () => {
+    const fresh = inventorySnapshotNotice({ snapshotAt: undefined, notified: true })
+    expect(fresh).toEqual({ notify: false, notified: false })
+    expect(
+      inventorySnapshotNotice({ snapshotAt: '2026-12-07T04:00:00.000Z', notified: false })
+    ).toEqual({ notify: true, notified: true })
   })
 })

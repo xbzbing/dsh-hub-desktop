@@ -198,6 +198,19 @@ export function classifyCheckOutcome(result: PluginUpdateCheck | null): CheckOut
 }
 
 /**
+ * 稳定清单快照的提示时机：一次忙碌期只提示一次，同一段快照的反复刷新不再弹 toast；
+ * 拿到新清单（没有快照）后复位，下次再出现快照时重新提示。
+ */
+export function inventorySnapshotNotice(input: {
+  snapshotAt: string | undefined
+  /** 本次忙碌期是否已经提示过。 */
+  notified: boolean
+}): { notify: boolean; notified: boolean } {
+  const hasSnapshot = input.snapshotAt !== undefined
+  return { notify: hasSnapshot && !input.notified, notified: hasSnapshot }
+}
+
+/**
  * 插件改动后的提示方案（纯函数，便于测试）。
  *
  * 判据来自主进程返回的实际生效结果：
