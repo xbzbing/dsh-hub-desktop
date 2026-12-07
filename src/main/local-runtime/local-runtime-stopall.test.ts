@@ -145,7 +145,9 @@ describe('stopAll 与排队中启动的取消', () => {
       spawnImpl: spawnImpl as never,
       probe: async () => true,
       readyTimeoutMs: 2000,
-      stopGraceMs: 30
+      // 停止宽限期拉长到明显超过新一代启动耗时：让「旧 stop 收尾」确定地晚于
+      // 「新 start 发出 running」，把启动与停止并发的顺序固定下来（不靠时序碰运气）。
+      stopGraceMs: 300
     })
     const instance = localInstance()
     const first = manager.start(instance)

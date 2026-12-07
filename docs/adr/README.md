@@ -38,3 +38,4 @@
 | [0026](./0026-e2e-behavior-layout-and-timing.md) | E2E 行为与桌面布局分层、受控中间态与耗时证据 | 已采纳 |
 | [0027](./0027-native-pnpm-runtime-installer.md) | 本地运行时与插件统一使用原生 pnpm，系统全局更新交原安装器 | 已采纳 |
 | [0028](./0028-system-dsh-npm-global-upgrade.md) | 系统 dsh 的 npm 全局原位升级（系统 npm、二次确认，限缩 0027 第 4 条） | 已采纳 |
+| [0029](./0029-ci-e2e-shards.md) | CI E2E 拆分为两个分片并行（完成 0026 第 6 条的分片评估） | 已采纳 |

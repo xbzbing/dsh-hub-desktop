@@ -1201,9 +1201,13 @@ export function createLocalRuntime(options: LocalRuntimeOptions): LocalRuntimeMa
       // SIGKILL 也无效的 D 态/僵尸,exit 事件永不触发 → 停在 spawnSettledPromise 的
       // 队列任务永不返回,之后所有实例的 start 全部永久排队(settled 标志保证此处重复无害)
       entry.settleSpawn?.()
-      emit(id, 'stopped', {
-        detail: exited && drained ? '已停止' : '已强制停止（SIGKILL）'
-      })
+      // 状态归当前条目所有:停止期间被新 start 接管时,新一代可能已经发出 running,
+      // 这里若再发 stopped 会把运行中的实例盖成已停止(启动与停止并发时的状态回退)。
+      if (entries.get(id) === undefined) {
+        emit(id, 'stopped', {
+          detail: exited && drained ? '已停止' : '已强制停止（SIGKILL）'
+        })
+      }
     },
 
     async adopt(instance, external) {
