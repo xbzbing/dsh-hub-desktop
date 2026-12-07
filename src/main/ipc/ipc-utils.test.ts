@@ -4,7 +4,8 @@ import {
   externalAccessToken,
   externalAccessUrl,
   tokenFromAccessUrl,
-  upgradeEligibility
+  upgradeEligibility,
+  wrap
 } from './ipc-utils'
 import { InstanceStoreError } from '../registry/instance-store'
 import type { InstanceRecord } from '@shared/contracts'
@@ -114,5 +115,41 @@ describe('upgradeEligibility', () => {
 
   it('非本地不可升级', () => {
     expect(upgradeEligibility(ssh, undefined)).toEqual({ canUpgrade: false, reason: 'not-local' })
+  })
+})
+
+describe('wrap', () => {
+  it('用户取消按 invalid-state 返回且不记内部错误日志', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      const task = async (): Promise<never> => {
+        throw new DOMException('Cancelled', 'AbortError')
+      }
+      await expect(wrap(task)).resolves.toEqual({
+        ok: false,
+        code: 'invalid-state',
+        message: '操作已取消'
+      })
+      expect(log).not.toHaveBeenCalled()
+    } finally {
+      log.mockRestore()
+    }
+  })
+
+  it('其它异常仍收敛为内部错误并记录日志', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      const task = async (): Promise<never> => {
+        throw new Error('boom')
+      }
+      await expect(wrap(task)).resolves.toEqual({
+        ok: false,
+        code: 'internal',
+        message: '内部错误，请查看应用日志'
+      })
+      expect(log).toHaveBeenCalledOnce()
+    } finally {
+      log.mockRestore()
+    }
   })
 })

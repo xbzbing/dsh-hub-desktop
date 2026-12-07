@@ -451,7 +451,7 @@ export const ZH_MESSAGES = {
   'detail.plugin.queue.managerTitle': '安装队列',
   'detail.plugin.queue.empty': '安装队列为空',
   'detail.plugin.queue.accepted': '{name}@{version} 已加入队列',
-  'detail.plugin.queue.waiting': '正在生成确认；需要时等待安全读取窗口，最长 30 秒。',
+  'detail.plugin.queue.waiting': '正在生成确认；必要时等待当前插件操作结束，最长 30 秒。',
   'detail.plugin.queue.cached': '基于 {time} 的已检查快照；执行前将重新核验版本、来源与风险。',
   'detail.plugin.queue.fresh': '已核验当前版本与来源；执行前仍会重新核验。',
   'detail.plugin.queue.note':
@@ -988,6 +988,9 @@ export const ZH_MESSAGES = {
   'detail.plugin.security.code.vuln.malware': '命中 {count} 个恶意软件通告',
   'detail.plugin.security.code.vuln.unavailable': '漏洞查询未完成',
   'detail.plugin.security.code.vuln.skipped': '漏洞检查未完成',
+
+  // —— 主进程：IPC 回执 ——
+  'main.ipc.cancelled': '操作已取消',
 
   // —— 主进程：插件更新与操作回执 ——
   'main.plugin.update.exactVersion': '更新目标必须是精确版本',

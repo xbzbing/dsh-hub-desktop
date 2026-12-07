@@ -71,6 +71,11 @@ export function profileOperationBusy(profile: string): boolean {
   return writes.has(profile) || reservations.has(profile)
 }
 
+/** 只表示有直接写入正在进行；队列预约不算，预览据此决定是否改用清单快照。 */
+export function profileWriteBusy(profile: string): boolean {
+  return writes.has(profile)
+}
+
 /**
  * 短暂让出给正在收尾的只读清单窗口：只用于已经通过 UI 互斥的直接操作。
  * 返回 false 表示截止时仍有写入或队列预约，调用方仍须按 busy 拒绝。
