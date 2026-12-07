@@ -38,6 +38,7 @@ import PluginQueueToolbar from './PluginQueueToolbar'
 import { canQueuePluginUpgrade } from '../../lib/plugin-upgrade-queue-ui'
 import { usePluginQueueCompletion } from '../../lib/plugin-queue-completion'
 import { pluginQueueIntents } from '../../lib/plugin-queue-intents'
+import { pluginCheckSummary } from '../../lib/plugin-check-summary'
 import {
   isActivePluginOperation,
   usePluginOperations,
@@ -119,7 +120,6 @@ export default function PluginsCard(props: {
   const policyRevision = useRef(new Map<string, number>())
   const policyOverrides = useRef(new Map<string, PluginVersionLock | null>())
   const checksInFlight = useRef(new Set<string>())
-  const [batchSummary, setBatchSummary] = useState<string | null>(null)
   const [restartPrompt, setRestartPrompt] = useState<RestartPrompt | null>(null)
   /** 上次「检查更新」完成时刻（对整卡的批量或单条检查都刷新）；null = 本会话尚未检查。 */
   const [lastCheckedAt, setLastCheckedAt] = useState<string | null>(null)
@@ -522,7 +522,16 @@ export default function PluginsCard(props: {
         }
       })
       setLastCheckedAt(new Date().toISOString())
-      setBatchSummary(t('detail.plugin.batchSummary', { count: checkedCount, ...skipped }))
+      // 结论只走右下角 toast 与底部信息栏：插件卡内不留批量检查的日志行。
+      const summary = pluginCheckSummary(t, {
+        checked: checkedCount,
+        updates: updated.length,
+        incompatible: incompatible.length,
+        failed: failed.length,
+        skipped
+      })
+      logActivity(summary.log)
+      toast(summary.kind, t('detail.plugin.checkResult.title'), summary.detail)
       const separator = t('common.listSeparator')
       if (updated.length > 0) {
         logActivity(
@@ -837,11 +846,6 @@ export default function PluginsCard(props: {
         </div>
       </div>
 
-      {batchSummary && (
-        <p className="meta" role="status" data-testid="plugins-batch-summary">
-          {batchSummary}
-        </p>
-      )}
       {inventorySnapshotAt && (
         <p className="meta" role="status" data-testid="plugins-inventory-cached">
           {t('detail.plugin.queue.inventoryCached', { time: fmtLogTime(inventorySnapshotAt) })}

@@ -429,8 +429,16 @@ export const EN_MESSAGES = {
   'detail.plugin.recheck': 'Check again',
   'detail.plugin.retryCheck': 'Retry check',
   'detail.plugin.checkCurrentList': 'Check current list ({count})',
-  'detail.plugin.batchSummary':
-    'Checked {count} · Skipped locked {locked} / unsupported {source} / busy {busy}',
+  /** 批量检查结论：只在右下角 toast 与底部信息栏出现，插件卡内不渲染检查日志。 */
+  'detail.plugin.checkResult.title': 'Check complete',
+  'detail.plugin.checkResult.updates': '{count} with updates available',
+  'detail.plugin.checkResult.incompatible': '{count} incompatible with this dsh',
+  'detail.plugin.checkResult.failed': '{count} check(s) failed',
+  'detail.plugin.checkResult.skipped': 'Skipped {count} ({reasons})',
+  'detail.plugin.checkResult.skippedLocked': 'locked {count}',
+  'detail.plugin.checkResult.skippedSource': 'source unsupported {count}',
+  'detail.plugin.checkResult.skippedBusy': 'busy {count}',
+  'detail.plugin.checkResult.upToDate': 'The current list is up to date',
   'detail.plugin.profileBusy': 'A plugin operation is running on this profile',
   'detail.plugin.lockVersion': 'Lock version',
   'detail.plugin.unlockVersion': 'Unlock version',
@@ -698,6 +706,7 @@ export const EN_MESSAGES = {
   'detail.plugin.log.checkAllIncompatible':
     'Check warning: {count} plugin(s) incompatible with the current dsh ({list})',
   'detail.plugin.log.checkAllFailed': 'Update check failed for {count} plugin(s) ({list})',
+  'detail.plugin.log.checkAllDone': 'Batch check complete: checked {count}, {detail}',
   'detail.plugin.exemptionGrantedTitle': 'Compatibility exemption granted',
   'detail.plugin.exemptionGrantedBody':
     '"{name}@{version}" is incompatible with dsh {dshVersion}; an exemption was granted at your action (risk accepted) and the plugin was enabled. It may crash or lose data.',

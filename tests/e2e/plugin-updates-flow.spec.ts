@@ -353,10 +353,11 @@ test('version lock persists across restart, suppresses all checks, and unlocking
   )
   expect(blocked.ok).toBe(false)
   await win.getByTestId('plugins-check-all-btn').click()
-  await expect(win.getByTestId('plugins-batch-summary')).toContainText(
-    '跳过锁定 1 / 来源不支持 1',
+  await expect(win.getByTestId('toast').filter({ hasText: '检查完成' })).toContainText(
+    '跳过 2 项（锁定 1、来源不支持 1）',
     { timeout: E2E_TIMEOUT.operation }
   )
+  await expect(win.getByTestId('plugins-batch-summary')).toHaveCount(0)
   expect(await viewsFor('demo-plugin')).toBe(baseline)
   await app.close()
   const relaunched = await launchPluginApp(DATA_DIR, ENV)

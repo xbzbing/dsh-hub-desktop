@@ -65,6 +65,10 @@ test('本地安装的插件：来源状态块说明原因，批量检查明确�
   await expect(win.getByTestId('plugin-upgrade-demo-plugin')).toBeVisible({ timeout: 30_000 })
   await expect(win.getByTestId(`plugin-uptodate-local-plugin`)).toHaveCount(0)
   await expect(win.getByTestId(`plugin-check-error-local-plugin`)).toHaveCount(0)
-  await expect(win.getByTestId('plugins-batch-summary')).toContainText('来源不支持 1')
+  // 检查结论只走右下角 toast 与底部信息栏，插件卡里不再渲染日志行。
+  await expect(win.getByTestId('plugins-batch-summary')).toHaveCount(0)
+  await expect(win.getByTestId('toast').filter({ hasText: '检查完成' })).toContainText(
+    '来源不支持 1'
+  )
   await expect(check).toHaveCount(0)
 })

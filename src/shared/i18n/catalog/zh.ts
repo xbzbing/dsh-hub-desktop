@@ -403,8 +403,16 @@ export const ZH_MESSAGES = {
   'detail.plugin.recheck': '重新检查',
   'detail.plugin.retryCheck': '重试检查',
   'detail.plugin.checkCurrentList': '检查当前列表（{count}）',
-  'detail.plugin.batchSummary':
-    '已检查 {count} 项 · 跳过锁定 {locked} / 来源不支持 {source} / 忙碌 {busy}',
+  /** 批量检查结论：只在右下角 toast 与底部信息栏出现，插件卡内不渲染检查日志。 */
+  'detail.plugin.checkResult.title': '检查完成',
+  'detail.plugin.checkResult.updates': '{count} 项有可用更新',
+  'detail.plugin.checkResult.incompatible': '{count} 项版本不兼容',
+  'detail.plugin.checkResult.failed': '{count} 项检查失败',
+  'detail.plugin.checkResult.skipped': '跳过 {count} 项（{reasons}）',
+  'detail.plugin.checkResult.skippedLocked': '锁定 {count}',
+  'detail.plugin.checkResult.skippedSource': '来源不支持 {count}',
+  'detail.plugin.checkResult.skippedBusy': '忙碌 {count}',
+  'detail.plugin.checkResult.upToDate': '当前列表已是最新',
   'detail.plugin.profileBusy': '此 profile 正在执行插件操作',
   'detail.plugin.lockVersion': '锁定版本',
   'detail.plugin.unlockVersion': '解除锁定',
@@ -647,6 +655,7 @@ export const ZH_MESSAGES = {
   'detail.plugin.log.checkAllIncompatible':
     '检查异常：{count} 个插件新版与当前 dsh 不兼容（{list}）',
   'detail.plugin.log.checkAllFailed': '检查更新失败：{count} 个插件（{list}）',
+  'detail.plugin.log.checkAllDone': '批量检查完成：已检查 {count} 项，{detail}',
   'detail.plugin.exemptionGrantedTitle': '已授予兼容豁免',
   'detail.plugin.exemptionGrantedBody':
     '「{name}@{version}」与 dsh {dshVersion} 不兼容，已按你的操作授予豁免（接受风险）并启用；运行可能崩溃或丢失数据。',
