@@ -16,3 +16,9 @@ allowBuilds:
 minimumReleaseAgeExclude:
   - electron@45.3.4
   - '@types/node@26.6.11'
+# 临时补丁:electron-builder 26.18.0 在 Windows 上经 makensis.cmd 调用编译器,
+# cross-spawn >= 7.1.0 会破坏含空格的 -X 参数,安装包构建报
+# "unterminated string parsing line at <command line>"(上游 #10676)。
+# 升级到已内置该修复的 electron-builder 后,删除本段与 patches/ 目录。
+patchedDependencies:
+  app-builder-lib@26.18.0: patches/app-builder-lib@26.18.0.patch

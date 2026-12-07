@@ -1,0 +1,21 @@
+diff --git a/out/toolsets/windows.js b/out/toolsets/windows.js
+index 8ac30ddbb6637079fc2490c3feba37ee6e1fc6aa..a768f7a6a8d7fe74800db65db7ce5dc06aa6cd26 100644
+--- a/out/toolsets/windows.js
++++ b/out/toolsets/windows.js
+@@ -196,8 +196,15 @@ async function getMakeNsisPath(nsis, customBinary) {
+         return { path: path.resolve(bundlePath, "linux", "makensis"), env };
+     };
+     const entrypointBundle = (bundlePath) => {
++        if (process.platform === "win32") {
++            // Launch the bundled compiler directly: with cross-spawn >= 7.1.0 the
++            // makensis.cmd wrapper loses quoted -X arguments and makensis fails with
++            // "unterminated string parsing line at <command line>".
++            const nsisDir = path.resolve(bundlePath, "windows");
++            return { path: path.resolve(nsisDir, "Bin", "makensis.exe"), env: { NSISDIR: nsisDir } };
++        }
+         // the entrypoint script auto-sets NSISDIR
+-        return { path: path.resolve(bundlePath, process.platform === "win32" ? "makensis.cmd" : "makensis") };
++        return { path: path.resolve(bundlePath, "makensis") };
+     };
+     const overridePath = await (0, builder_util_1.resolveEnvToolsetPath)("ELECTRON_BUILDER_NSIS_DIR", "directory");
+     if (overridePath != null) {
