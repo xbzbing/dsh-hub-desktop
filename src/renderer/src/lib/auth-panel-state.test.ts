@@ -5,11 +5,14 @@ import {
   applyAuthState,
   clearLock,
   closeAuthPanel,
+  endRelogin,
   initialAuthPanelModel,
   lockRemaining,
   lockSeconds,
   openAuthPanel,
-  shouldReopenWorkspace
+  shouldOpenWorkspaceAfterRelogin,
+  shouldReopenWorkspace,
+  startRelogin
 } from './auth-panel-state'
 import type { AuthPanelModel } from './auth-panel-state'
 
@@ -69,6 +72,33 @@ describe('auth-panel-state', () => {
     const done = applyAuthState(opened, event('inst-a', snapshot({ phase: 'connected' })), T0)
     expect(done.target).toBeNull()
     expect(done.state).toBeNull()
+  })
+
+  it('显式重新登录直接进入密码屏,探测/后台的 connected 不关闭面板', () => {
+    const opened = startRelogin(initialAuthPanelModel, { id: 'inst-a', name: '甲' })
+    expect(opened.relogin).toBe(true)
+    expect(opened.state?.phase).toBe('await-credentials')
+
+    const during = applyAuthState(opened, event('inst-a', snapshot({ phase: 'connected' })), T0)
+    expect(during.target?.id).toBe('inst-a')
+    expect(during.state?.phase).toBe('await-credentials')
+    expect(during.relogin).toBe(true)
+  })
+
+  it('重新登录面板已打开时,同实例的打开事件不重置面板', () => {
+    const opened = startRelogin(initialAuthPanelModel, { id: 'inst-a', name: '甲' })
+    expect(openAuthPanel(opened, { id: 'inst-a', name: '甲' })).toBe(opened)
+  })
+
+  it('提交成功解除重新登录保护后 connected 才关闭面板', () => {
+    const opened = startRelogin(initialAuthPanelModel, { id: 'inst-a', name: '甲' })
+    const done = applyAuthSnapshot(
+      endRelogin(opened),
+      'inst-a',
+      snapshot({ phase: 'connected' }),
+      T0
+    )
+    expect(done).toEqual(initialAuthPanelModel)
   })
 
   it('锁定换算为绝对到期时刻，剩余时间随时钟递减', () => {
@@ -145,6 +175,20 @@ describe('auth-panel-state', () => {
     expect(
       applyAuthState(initialAuthPanelModel, event('inst-a', snapshot({ phase: 'needs-auth' })), T0)
     ).toEqual(initialAuthPanelModel)
+  })
+})
+
+describe('shouldOpenWorkspaceAfterRelogin', () => {
+  const base = { workspaceConnected: true, workspaceOpen: false, overlayBusy: false }
+
+  it('连接过工作区且不在前台时重开', () => {
+    expect(shouldOpenWorkspaceAfterRelogin(base)).toBe(true)
+  })
+
+  it('未连接过工作区、已在前台或被遮挡时不重开', () => {
+    expect(shouldOpenWorkspaceAfterRelogin({ ...base, workspaceConnected: false })).toBe(false)
+    expect(shouldOpenWorkspaceAfterRelogin({ ...base, workspaceOpen: true })).toBe(false)
+    expect(shouldOpenWorkspaceAfterRelogin({ ...base, overlayBusy: true })).toBe(false)
   })
 })
 

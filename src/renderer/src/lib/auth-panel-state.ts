@@ -17,17 +17,55 @@ export interface AuthPanelModel {
   state: AuthStateSnapshot | null
   /** 锁定到期时刻(epoch ms);null 表示未锁定 */
   lockUntil: number | null
+  /**
+   * 显式「重新登录」：已连接实例从详情页发起时为 true。
+   * 期间探测/后台事件到达的 connected 不代表本次提交成功，归约不得关闭面板。
+   */
+  relogin: boolean
 }
 
 export const initialAuthPanelModel: AuthPanelModel = {
   target: null,
   state: null,
-  lockUntil: null
+  lockUntil: null,
+  relogin: false
 }
 
-/** 打开面板(详情页/浮层触发) */
+/** 打开面板(详情页/浮层触发)。重新登录面板已打开时，后台探测/信号不得重置它。 */
 export function openAuthPanel(model: AuthPanelModel, target: AuthPanelTarget): AuthPanelModel {
-  return { ...model, target, state: model.target?.id === target.id ? model.state : null }
+  if (model.target?.id === target.id && model.relogin) return model
+  return {
+    ...model,
+    target,
+    state: model.target?.id === target.id ? model.state : null,
+    relogin: false
+  }
+}
+
+/**
+ * 打开显式「重新登录」面板：已连接但用户要求重新认证，不先探测，
+ * 直接进入密码屏；探测/后台事件到达的 connected 不关闭面板，只有本次提交成功才关闭。
+ */
+export function startRelogin(model: AuthPanelModel, target: AuthPanelTarget): AuthPanelModel {
+  if (model.target?.id === target.id && model.relogin) return model
+  return {
+    target,
+    state: {
+      phase: 'await-credentials',
+      needsOnboarding: false,
+      otpEnabled: false,
+      lockedForMs: 0,
+      message: null,
+      lastErrorCode: null
+    },
+    lockUntil: null,
+    relogin: true
+  }
+}
+
+/** 本次提交的登录已成功：解除重新登录保护，让 connected 走正常关闭路径。 */
+export function endRelogin(model: AuthPanelModel): AuthPanelModel {
+  return model.relogin ? { ...model, relogin: false } : model
 }
 
 /** 关闭面板并清空锁定 */
@@ -39,7 +77,7 @@ export function closeAuthPanel(): AuthPanelModel {
  * 归约一次 `auth:state` 事件。
  * - 面板关闭 → 忽略(不因他人事件自动弹面板)
  * - 事件属于其它实例 → 忽略(串台防线)
- * - `connected` → 关闭面板
+ * - `connected` → 关闭面板(显式重新登录期间除外)
  */
 export function applyAuthState(
   model: AuthPanelModel,
@@ -50,12 +88,15 @@ export function applyAuthState(
   if (!target) return model
   if (event.instanceId !== target.id) return model
 
-  if (event.state.phase === 'connected') return closeAuthPanel()
+  if (event.state.phase === 'connected') {
+    return model.relogin ? model : closeAuthPanel()
+  }
 
   return {
     target,
     state: event.state,
-    lockUntil: event.state.lockedForMs > 0 ? now + event.state.lockedForMs : null
+    lockUntil: event.state.lockedForMs > 0 ? now + event.state.lockedForMs : null,
+    relogin: model.relogin
   }
 }
 
@@ -92,6 +133,18 @@ export function shouldReopenWorkspace(params: {
     !params.workspaceOpen &&
     !params.overlayBusy
   )
+}
+
+/**
+ * 显式重新登录成功后的落点：此前连接过工作区且不在前台时才自动重开，
+ * 否则只刷新已缓存视图。
+ */
+export function shouldOpenWorkspaceAfterRelogin(params: {
+  workspaceConnected: boolean
+  workspaceOpen: boolean
+  overlayBusy: boolean
+}): boolean {
+  return params.workspaceConnected && !params.workspaceOpen && !params.overlayBusy
 }
 
 /**

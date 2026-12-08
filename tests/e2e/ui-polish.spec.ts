@@ -922,19 +922,106 @@ test('从已连接的工作区重新登录成功后自动重开工作区', async
     // 模拟远端 dsh 重启：现有会话失效，探测将回落到登录态。
     gate.authed = false
 
-    // 从详情页触发重新登录：打开面板会探测并用已存密码静默复登，登录成功后
-    // （无论经静默复登还是显式提交）工作区都应自动重开，无需再手动点「打开工作区」。
+    // 从详情页触发重新登录：已连接态直接进入密码屏，用已存密码提交；登录成功后
+    // 工作区应自动重开，无需再手动点「打开工作区」。
     await win.getByTestId('login-btn').click()
-    // 若面板停在密码/已存密码屏，点「使用已存密码」；若已静默复登成功则面板已关闭。
-    const useStored = win.getByTestId('auth-use-stored')
-    try {
-      await useStored.waitFor({ state: 'visible', timeout: 3_000 })
-      await useStored.click()
-    } catch {
-      // 静默复登已在探测阶段完成 → 面板未出现或已关闭，直接等待工作区重开。
-    }
+    await expect(win.getByTestId('auth-panel')).toBeVisible()
+    await win.getByTestId('auth-use-stored').click()
+    await expect(win.getByTestId('auth-panel')).toBeHidden({ timeout: 10_000 })
     // 关键断言：出现工作区返回按钮 = 已自动回到工作区，而非停在详情页
     await expect(win.getByTestId('workspace-back-btn')).toBeVisible({ timeout: 20_000 })
+  } finally {
+    server.close()
+  }
+})
+
+test('已连接时点「重新登录」不被探测结果自动关闭', async () => {
+  // 有状态假网关：登录成功后 settings 延迟 500ms 返回。修复前打开面板会先探测，
+  // 密码屏短暂出现后由 connected 自动关闭；修复后已连接时直接进入密码屏并保持打开。
+  const gate = { authed: false }
+  const server = createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://x')
+    const hasCookie = (req.headers.cookie ?? '').includes('dsh_auth=')
+    if (url.pathname === '/' || url.pathname === '/dsh' || url.pathname === '/dsh/') {
+      if (hasCookie && gate.authed) {
+        res.writeHead(200, { 'content-type': 'text/html' })
+        res.end('<!doctype html><title>ws</title><p>authed</p>')
+        return
+      }
+      res.writeHead(302, { location: '/dsh/login' })
+      res.end()
+      return
+    }
+    if (url.pathname.endsWith('/login-api/settings')) {
+      if (hasCookie && gate.authed) {
+        setTimeout(() => {
+          res.writeHead(200, { 'content-type': 'application/json' })
+          res.end(
+            JSON.stringify({ ok: true, config: { 'dsh-auth-gateway': { otpEnabled: false } } })
+          )
+        }, 500)
+        return
+      }
+      res.writeHead(401, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ error: 'unauthenticated' }))
+      return
+    }
+    if (url.pathname.endsWith('/login/auth') && req.method === 'POST') {
+      gate.authed = true
+      res.writeHead(200, {
+        'content-type': 'application/json',
+        'set-cookie': 'dsh_auth=relogin; Path=/; HttpOnly'
+      })
+      res.end(JSON.stringify({ ok: true }))
+      return
+    }
+    res.writeHead(404)
+    res.end()
+  })
+  await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', resolveListen))
+  const address = server.address()
+  const port = typeof address === 'object' && address ? address.port : 0
+  try {
+    const created = await win.evaluate(async (p) => {
+      const r = await window.dshHub.instances.create({
+        transport: 'http',
+        name: '重登面板实例',
+        authMode: 'auto',
+        endpointUrl: `http://127.0.0.1:${p}/dsh`
+      })
+      if (!r.ok) throw new Error(`create failed: ${JSON.stringify(r)}`)
+      const s = await window.dshHub.runtime.start(r.value.id)
+      return { id: r.value.id, startOk: s.ok }
+    }, port)
+    expect(created.startOk).toBe(true)
+    await win.waitForTimeout(600)
+    await win.reload()
+    await expect(win.getByTestId('app-shell')).toBeVisible()
+    await backToOverview(win)
+    await win.getByTestId('instances-table').getByText('重登面板实例', { exact: true }).click()
+    await expect(win.getByTestId('view-detail')).toBeVisible()
+
+    // 首次登录 → connected，按钮变为「重新登录」
+    await win.getByTestId('login-btn').click()
+    await expect(win.getByTestId('auth-panel')).toBeVisible()
+    await win.getByTestId('auth-password').fill('pw1234')
+    await win.getByTestId('auth-submit').click()
+    await expect(win.getByTestId('auth-panel')).toBeHidden({ timeout: 10_000 })
+    await expect(win.getByTestId('login-btn')).toContainText('重新登录')
+
+    // 已连接时点「重新登录」：直接进入密码屏，且在探测往返时间之后仍然保持打开。
+    await win.getByTestId('login-btn').click()
+    await expect(win.getByTestId('auth-panel')).toBeVisible()
+    await expect(win.getByTestId('auth-password')).toBeVisible()
+    await expect(win.getByTestId('auth-password')).toHaveValue('')
+    await win.waitForTimeout(1200)
+    await expect(win.getByTestId('auth-panel')).toBeVisible()
+
+    // 提交后关闭面板，仍处于已连接态
+    await win.getByTestId('auth-password').fill('pw5678')
+    await win.getByTestId('auth-submit').click()
+    await expect(win.getByTestId('auth-panel')).toBeHidden({ timeout: 10_000 })
+    await expect(win.getByTestId('login-btn')).toContainText('重新登录')
   } finally {
     server.close()
   }

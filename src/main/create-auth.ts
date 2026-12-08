@@ -87,6 +87,10 @@ export function createAuthController(deps: AuthControllerDeps): AuthController {
       return await deps.proxy.fetchFor(record)
     },
     onState: (instanceId, state) => {
+      // `probe` 是客户端内部的瞬时相位：不广播给渲染层，也不写进审计基线。
+      // 否则登录面板会先按 probe 渲染、再被随后的 connected 关闭（一闪而过），
+      // 详情页按钮文案跟着闪变，每次探测还会被审计误记成一次 login-success。
+      if (state.phase === 'probe') return
       for (const win of BrowserWindow.getAllWindows()) {
         if (!win.isDestroyed()) {
           win.webContents.send(AUTH_IPC.state, {
