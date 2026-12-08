@@ -27,9 +27,25 @@ export interface NpmInvocation {
   env?: NodeJS.ProcessEnv
 }
 
-/** 系统 dsh 的安装方式；`npm-global` 才允许 Hub 代管升级。 */
+/**
+ * 系统 dsh 的安装方式；只有 `npm-global` 才允许 Hub 代管升级。
+ *
+ * `npm-global-no-npm` 与 `unmanaged` 一样不可代管，但布局确实是 npm 全局安装、只是找不到可用的
+ * 系统 npm：界面上不能把它说成「不是 npm 全局安装」，否则用户会去重装 dsh 而不是修 npm。
+ */
 export type SystemDshInstall =
-  { mode: 'npm-global'; prefix: string; npm: NpmInvocation } | { mode: 'unmanaged' }
+  | { mode: 'npm-global'; prefix: string; npm: NpmInvocation }
+  | { mode: 'npm-global-no-npm'; prefix: string }
+  | { mode: 'unmanaged' }
+
+/** 不可代管时的原因文案 key：布局命中但缺 npm 与「不是 npm 全局安装」要分开说。 */
+export function systemDshReasonKey(
+  mode: SystemDshInstall['mode'] | undefined
+): 'detail.version.reason.globalNpmMissing' | 'detail.version.reason.globalUnmanaged' {
+  return mode === 'npm-global-no-npm'
+    ? 'detail.version.reason.globalNpmMissing'
+    : 'detail.version.reason.globalUnmanaged'
+}
 
 /** PATH 里没有 npm 时也尝试的常见目录（GUI 启动、登录 PATH 解析失败的兜底）。 */
 const FALLBACK_BIN_DIRS = ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin']
@@ -110,15 +126,24 @@ function invocationFromNpm(
       : slashes(npmPath)
   if (!exists(cli)) return null
   const nodeName = platform === 'win32' ? 'node.exe' : 'node'
-  const node = pathDirsToSearch
-    .map((dir) => p.join(dir, nodeName))
-    .find((candidate) => exists(candidate))
+  /**
+   * node 优先取这份 npm 自带的那个：`npm.cmd` 与 `node.exe` 同目录，
+   * POSIX 下 `<prefix>/lib/node_modules/npm/bin` 对应 `<prefix>/bin/node`。
+   * 取不到再按 PATH 顺序找，最后回退应用内置 node 模式。
+   */
+  const ownNode =
+    platform === 'win32'
+      ? p.join(p.dirname(npmPath), nodeName)
+      : p.join(p.dirname(cli), '..', '..', '..', '..', 'bin', nodeName)
+  const node = [ownNode, ...pathDirsToSearch.map((dir) => p.join(dir, nodeName))].find(
+    (candidate) => exists(candidate)
+  )
   if (node !== undefined) return { command: node, prefixArgs: [cli] }
   return { command: nodeModeExecutable(), prefixArgs: [cli], env: { ELECTRON_RUN_AS_NODE: '1' } }
 }
 
 /** 在给定 PATH 中解析系统 npm；找不到返回 null。 */
-export function resolveSystemNpm(input: {
+export async function resolveSystemNpm(input: {
   path: string
   platform?: NodeJS.Platform
   exists?: (path: string) => boolean
@@ -136,13 +161,20 @@ export function resolveSystemNpm(input: {
     platform === 'win32'
       ? uniqueDirs.map((dir) => p.join(dir, 'npm.cmd'))
       : uniqueDirs.map((dir) => p.join(dir, 'npm'))
-  const npmPath = candidates.find((candidate) => exists(candidate))
-  if (npmPath === undefined) return Promise.resolve(null)
-  // 符号链接解析到 npm-cli.js；解析失败时按原路径当脚本（部分安装不做符号链接）。
   const realpathOf = input.realpath ?? realpath
-  return realpathOf(npmPath)
-    .catch(() => npmPath)
-    .then((resolved) => invocationFromNpm(resolved, uniqueDirs, platform, exists))
+  /**
+   * 首个能给出 npm-cli.js 的候选胜出，全部不可用才算没有系统 npm。
+   * Windows 的 `npm.cmd` 可能来自已删除的 node 安装（旁边的 `node_modules/npm` 已不存在），
+   * 这类候选要跳过并继续往后找；POSIX 上候选本身即可执行脚本，解析出的路径直接当脚本用。
+   */
+  for (const candidate of candidates) {
+    if (!exists(candidate)) continue
+    // 符号链接解析到 npm-cli.js；解析失败时按原路径当脚本（部分安装不做符号链接）。
+    const resolved = await realpathOf(candidate).catch(() => candidate)
+    const invocation = invocationFromNpm(resolved, uniqueDirs, platform, exists)
+    if (invocation !== null) return invocation
+  }
+  return null
 }
 
 export interface SystemDshInstallOptions {
@@ -164,7 +196,7 @@ export interface SystemDshInstallOptions {
 }
 
 export interface SystemDshInstaller {
-  /** 探测系统 dsh 的命令归属；npm 不可用时也算不可代管，避免先给升级入口再失败。 */
+  /** 探测系统 dsh 的命令归属；npm 不可用时不可代管，但会说明是「布局命中、缺 npm」。 */
   detect(command: string): Promise<SystemDshInstall>
   /** npm 全局原位升级；只写 prefix 下的 node_modules。 */
   install(input: {
@@ -252,7 +284,8 @@ export function createSystemDshInstaller(
       const prefix = npmGlobalPrefixFor(real, platform)
       if (prefix === null) return { mode: 'unmanaged' }
       const npm = await resolveNpm().catch(() => null)
-      if (npm === null) return { mode: 'unmanaged' }
+      // 布局是 npm 全局安装、但找不到可用的系统 npm：不可代管，但原因与「不是 npm 全局安装」不同。
+      if (npm === null) return { mode: 'npm-global-no-npm', prefix }
       return { mode: 'npm-global', prefix, npm }
     },
 

@@ -17,7 +17,7 @@ import { InstanceStoreError, type InstanceStore } from '../registry/instance-sto
 import type { PathProbe } from './runtime-source'
 import type { LocalRuntimeManager } from './local-runtime'
 import { pluginMessage } from './plugin-messages'
-import type { SystemDshInstaller } from './system-dsh-install'
+import { systemDshReasonKey, type SystemDshInstaller } from './system-dsh-install'
 
 export interface UpgradeOrchestratorDeps {
   installer: RuntimeInstaller
@@ -107,7 +107,7 @@ export function createUpgradeOrchestrator(deps: UpgradeOrchestratorDeps) {
         if (install?.mode !== 'npm-global') {
           throw new InstanceStoreError(
             'invalid-state',
-            pluginMessage('detail.version.reason.globalUnmanaged')
+            pluginMessage(systemDshReasonKey(install?.mode))
           )
         }
         const newest = await installer.resolveLatestVersion()

@@ -346,6 +346,56 @@ describe('registerIpc：版本检查与升级编排', () => {
     expect(runtimeFake.upgradeInstance).toHaveBeenCalledTimes(1)
   })
 
+  it('check/upgrade：系统 dsh 是 npm 全局布局但缺可用 npm → 独立原因，并指向修 npm', async () => {
+    const detect = vi.fn(async () => ({
+      mode: 'npm-global-no-npm' as const,
+      prefix: '/Users/x/.local'
+    }))
+    registerIpc(createInstanceStore({ dir }), {
+      ...ipcDeps,
+      pathProbe: {
+        probe: async () => ({ command: '/Users/x/.local/bin/dsh', version: '0.1.4' }),
+        probeLauncher: async () => null
+      },
+      systemDsh: { detect }
+    })
+    const created = (await invoke('instances:create', {
+      ...VALID_LOCAL,
+      launcher: 'dush',
+      useDefaultSpace: true,
+      dshVersion: '0.1.4'
+    })) as { ok: boolean; value: { id: string } }
+    if (!created.ok) throw new Error('创建失败')
+    currentStatus = {
+      id: created.value.id,
+      status: 'running',
+      runtimeSource: 'path',
+      at: new Date().toISOString()
+    }
+
+    const check = (await invoke('dsh-version:check', created.value.id)) as {
+      value: {
+        canUpgrade: boolean
+        systemInstall?: string
+        reason?: string
+      }
+    }
+    expect(check.value).toMatchObject({
+      canUpgrade: false,
+      systemInstall: 'npm-global-no-npm',
+      reason: 'global-npm-missing'
+    })
+    // 缺 npm 时不能带 prefix，否则界面会把它当「可由 Hub 原位升级」来展示。
+    expect((check.value as { systemPrefix?: string }).systemPrefix).toBeUndefined()
+    // 文案必须指向 npm，而不是让用户去重装 dsh。
+    expect(await invoke('dsh-version:upgrade', created.value.id)).toMatchObject({
+      ok: false,
+      code: 'invalid-state',
+      message: expect.stringContaining('找不到可用的系统 npm')
+    })
+    expect(runtimeFake.upgradeInstance).not.toHaveBeenCalled()
+  })
+
   it('check/upgrade：公共空间默认启动器未启动且计划复用 PATH 时，只检查更新，不代管系统安装', async () => {
     const store = createInstanceStore({ dir })
     const update = vi.spyOn(store, 'update')

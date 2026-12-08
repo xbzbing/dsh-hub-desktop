@@ -183,17 +183,19 @@ export interface DshVersionCheck {
   canUpgrade: boolean
   /**
    * 系统 dsh 的安装方式（仅当实例实际使用 PATH 上的系统 dsh 时给出）。
-   * `npm-global` = npm 全局安装，可由 Hub 用系统 npm 原位升级；
+   * `npm-global` = npm 全局安装且系统 npm 可用，可由 Hub 原位升级；
+   * `npm-global-no-npm` = 布局是 npm 全局安装，但找不到可用的系统 npm（不可代管，原因见 reason）；
    * `unmanaged` = 其它安装方式，交给原安装器。
    */
-  systemInstall?: 'npm-global' | 'unmanaged'
+  systemInstall?: 'npm-global' | 'npm-global-no-npm' | 'unmanaged'
   /** npm 全局 prefix；`systemInstall === 'npm-global'` 时给出，供界面展示升级目标。 */
   systemPrefix?: string
   /**
    * 不可升级的原因代码：`runtime-external` = 外部接管的进程归用户所有；
-   * `global-unmanaged` = 系统 dsh 不是 npm 全局安装，hub 不代管升级。
+   * `global-unmanaged` = 系统 dsh 不是 npm 全局安装，hub 不代管升级；
+   * `global-npm-missing` = 系统 dsh 是 npm 全局安装，但找不到可用的系统 npm。
    */
-  reason?: 'not-local' | 'runtime-external' | 'global-unmanaged'
+  reason?: 'not-local' | 'runtime-external' | 'global-unmanaged' | 'global-npm-missing'
 }
 
 /** dsh 版本升级进度阶段。 */

@@ -13,5 +13,6 @@ export const PHASE_KEYS = {
 export const REASON_KEYS = {
   'not-local': 'detail.version.reason.notLocal',
   'runtime-external': 'detail.version.reason.runtimeExternal',
-  'global-unmanaged': 'detail.version.reason.globalUnmanaged'
+  'global-unmanaged': 'detail.version.reason.globalUnmanaged',
+  'global-npm-missing': 'detail.version.reason.globalNpmMissing'
 } as const satisfies Record<NonNullable<DshVersionCheck['reason']>, MessageKey>

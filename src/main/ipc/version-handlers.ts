@@ -19,7 +19,7 @@ import { resolveSystemDshUsage, type DshRuntimeSource } from '../local-runtime/d
 import type { LocalRuntimeManager } from '../local-runtime/local-runtime'
 import type { PathProbe } from '../local-runtime/runtime-source'
 import { listInstalledVersions, type RuntimeInstaller } from '../local-runtime/runtime-installer'
-import type { SystemDshInstaller } from '../local-runtime/system-dsh-install'
+import { systemDshReasonKey, type SystemDshInstaller } from '../local-runtime/system-dsh-install'
 import type { PromptBroker } from '../ssh/prompt-broker'
 import { parseId, upgradeEligibility, type IpcWrap } from './ipc-utils'
 import { pluginMessage } from '../local-runtime/plugin-messages'
@@ -78,6 +78,10 @@ export function registerVersionHandlers(
             if (install?.mode === 'npm-global') {
               systemInstall = 'npm-global'
               systemPrefix = install.prefix
+            } else if (install?.mode === 'npm-global-no-npm') {
+              // 布局命中但缺 npm：不可代管，但安装方式仍是 npm 全局，原因单独说明。
+              systemInstall = 'npm-global-no-npm'
+              reason = 'global-npm-missing'
             } else {
               systemInstall = 'unmanaged'
               reason = 'global-unmanaged'
@@ -140,7 +144,7 @@ export function registerVersionHandlers(
         if (install?.mode !== 'npm-global') {
           throw new InstanceStoreError(
             'invalid-state',
-            pluginMessage('detail.version.reason.globalUnmanaged')
+            pluginMessage(systemDshReasonKey(install?.mode))
           )
         }
       }

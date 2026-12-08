@@ -504,6 +504,53 @@ describe('upgradeInstance 升级编排', () => {
     expect(store.update).not.toHaveBeenCalled()
   })
 
+  it('公共空间系统 dsh 是 npm 全局布局但缺 npm：报缺 npm，不弹确认也不安装', async () => {
+    const store = {
+      update: vi.fn(async () => localInstance()),
+      get: vi.fn(async () => null)
+    }
+    const installer = makeFakeInstaller({
+      resolveLatestVersion: async () => '0.1.6'
+    })
+    const confirmDownload = vi.fn(async () => true)
+    const confirmSystemUpgrade = vi.fn(async () => true)
+    const manager = createLocalRuntime({
+      store,
+      installer,
+      dataRoot: '/tmp/hub-data',
+      spawnImpl: vi.fn(() => {
+        throw new Error('不应拉起进程')
+      }) as never,
+      confirmDownload,
+      confirmSystemUpgrade,
+      systemDsh: {
+        detect: async () => ({ mode: 'npm-global-no-npm' as const, prefix: '/usr/local' }),
+        install: vi.fn(async () => undefined)
+      },
+      pathProbe: {
+        probe: async () => ({ command: '/usr/local/bin/dsh', version: '0.1.5' }),
+        probeLauncher: async () => null
+      },
+      readyTimeoutMs: 2000
+    })
+    const events: DshVersionProgressEvent[] = []
+    manager.onUpgradeProgress((event) => events.push(event))
+
+    await manager.upgradeInstance(localInstance({ launcher: 'dush', useDefaultSpace: true }))
+
+    expect(events.at(-1)).toMatchObject({
+      phase: 'error',
+      error: expect.stringContaining('找不到可用的系统 npm')
+    })
+    expect(events.map((event) => event.phase)).toEqual(['error'])
+    // 确认是「会改动全局目录」的最后一道人情，缺 npm 时不该先问到人。
+    expect(confirmSystemUpgrade).not.toHaveBeenCalled()
+    expect(confirmDownload).not.toHaveBeenCalled()
+    expect(installer.install).not.toHaveBeenCalled()
+    expect(installer.ensureInstalled).not.toHaveBeenCalled()
+    expect(store.update).not.toHaveBeenCalled()
+  })
+
   const npmGlobal = {
     mode: 'npm-global' as const,
     prefix: '/usr/local',

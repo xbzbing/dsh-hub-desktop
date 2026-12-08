@@ -4,6 +4,7 @@ import {
   npmGlobalEntry,
   npmGlobalPrefixFor,
   resolveSystemNpm,
+  systemDshReasonKey,
   type NpmInvocation
 } from './system-dsh-install'
 
@@ -109,6 +110,48 @@ describe('系统 npm 解析', () => {
     })
   })
 
+  it('首个存在的 npm 给不出 npm-cli.js 时继续尝试后面的候选', async () => {
+    // Windows 常见形态：PATH 里残留已删版本管理器的 npm.cmd，旁边的 node_modules/npm 已不存在。
+    const platform = 'win32' as const
+    const stale = 'C:\\stale'
+    const good = 'C:\\nodejs'
+    const files = new Set([
+      `${stale}\\npm.cmd`,
+      `${good}\\npm.cmd`,
+      `${good}\\node_modules\\npm\\bin\\npm-cli.js`,
+      `${good}\\node.exe`
+    ])
+    const invocation = await resolveSystemNpm({
+      path: `${stale};${good}`,
+      platform,
+      exists: (path) => files.has(path),
+      realpath: async (path) => path
+    })
+    expect(invocation).toEqual({
+      command: `${good}\\node.exe`,
+      prefixArgs: [`${good}\\node_modules\\npm\\bin\\npm-cli.js`]
+    })
+  })
+
+  it('node 取这份 npm 自带的那个，不用 PATH 里更早的旧 node', async () => {
+    const platform = 'linux' as const
+    const global = '/usr/local/lib/node_modules/npm/bin/npm-cli.js'
+    const files = new Set([
+      '/usr/local/bin/npm',
+      '/usr/local/bin/node',
+      global,
+      // PATH 更靠前的旧 node（例如另一个版本管理器）不应被选中。
+      '/opt/old/bin/node'
+    ])
+    const invocation = await resolveSystemNpm({
+      path: '/opt/old/bin:/usr/local/bin',
+      platform,
+      exists: (path) => files.has(path),
+      realpath: async (path) => (path === '/usr/local/bin/npm' ? global : path)
+    })
+    expect(invocation).toEqual({ command: '/usr/local/bin/node', prefixArgs: [global] })
+  })
+
   it('找不到 npm 时返回 null，不猜位置', async () => {
     expect(
       await resolveSystemNpm({
@@ -129,7 +172,7 @@ describe('系统 dsh 探测', () => {
     expect(install).toEqual({ mode: 'npm-global', prefix: '/Users/x/.local', npm })
   })
 
-  it('符号链接解析失败、非 npm 布局或缺少 npm 都视为不可代管', async () => {
+  it('符号链接解析失败或非 npm 布局 → 不可代管', async () => {
     expect(
       await installer({ realpath: async () => Promise.reject(new Error('ENOENT')) }).detect(
         '/opt/homebrew/bin/dsh'
@@ -140,9 +183,28 @@ describe('系统 dsh 探测', () => {
         '/opt/homebrew/bin/dsh'
       )
     ).toEqual({ mode: 'unmanaged' })
-    expect(await installer({ resolveNpm: async () => null }).detect('/usr/local/bin/dsh')).toEqual({
-      mode: 'unmanaged'
-    })
+  })
+
+  it('布局是 npm 全局安装但找不到可用 npm → 可区分的原因，不冒充「不是 npm 全局安装」', async () => {
+    const install = await installer({
+      realpath: async () => '/Users/x/.local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js',
+      resolveNpm: async () => null
+    }).detect('/Users/x/.local/bin/dsh')
+    expect(install).toEqual({ mode: 'npm-global-no-npm', prefix: '/Users/x/.local' })
+    // 非 npm 布局仍归「不可代管」，两者不能混为一谈。
+    expect(
+      await installer({
+        realpath: async () => '/opt/homebrew/Cellar/dsh/0.2.3/bin/dsh',
+        resolveNpm: async () => null
+      }).detect('/opt/homebrew/bin/dsh')
+    ).toEqual({ mode: 'unmanaged' })
+  })
+
+  it('原因文案按模式区分：缺 npm 指向修 npm，其它指向原安装器', () => {
+    expect(systemDshReasonKey('npm-global-no-npm')).toBe('detail.version.reason.globalNpmMissing')
+    expect(systemDshReasonKey('unmanaged')).toBe('detail.version.reason.globalUnmanaged')
+    expect(systemDshReasonKey(undefined)).toBe('detail.version.reason.globalUnmanaged')
+    expect(systemDshReasonKey('npm-global')).toBe('detail.version.reason.globalUnmanaged')
   })
 })
 

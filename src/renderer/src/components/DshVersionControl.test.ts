@@ -181,7 +181,8 @@ describe('DshVersionPanel', () => {
   it.each([
     { reason: 'not-local', text: '仅本地实例支持版本管理' },
     { reason: 'runtime-external', text: '外部接管的 dsh 由你自行管理' },
-    { reason: 'global-unmanaged', text: '请使用原安装器手动升级' }
+    { reason: 'global-unmanaged', text: '请使用原安装器手动升级' },
+    { reason: 'global-npm-missing', text: '找不到可用的系统 npm' }
   ] as const)('explains $reason without allowing an upgrade', ({ reason, text }) => {
     for (const hasUpdate of [false, true]) {
       const { html } = panel(

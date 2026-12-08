@@ -17,8 +17,10 @@
 1. 版本检查先探测系统 dsh 的安装方式：只认 npm 全局布局
    （POSIX `<prefix>/lib/node_modules/@deepseek-ai/dsh/...`，Windows `<prefix>/node_modules/@deepseek-ai/dsh/...`）。
    布局匹配且系统 npm 可用时返回 `systemInstall = npm-global` 与 `systemPrefix`，允许升级；
-   其余布局（pnpm 虚拟存储、Homebrew、本地依赖等）返回 `systemInstall = unmanaged`，保持 `global-unmanaged`
-   提示，由原安装器处理。
+   布局匹配但找不到可用的系统 npm 时返回 `systemInstall = npm-global-no-npm` 与独立的
+   `global-npm-missing` 原因（指向修 npm 或修登录 PATH，而不是暗示重装 dsh）；
+   其余布局（pnpm 虚拟存储、Homebrew、本地依赖等）返回 `systemInstall = unmanaged`，保持
+   `global-unmanaged` 提示，由原安装器处理。
 2. 升级使用**系统 npm**（登录环境 PATH 中的 npm，以 node 直跑 `npm-cli.js`），执行
    `npm install -g --prefix <prefix> @deepseek-ai/dsh@<latest>`；不随包分发 npm，不写 Hub 自有运行时目录。
 3. 升级前必须二次确认，对话框展示当前/目标版本与写入的 prefix；拒绝或超时不产生任何进度、不改动实例。
