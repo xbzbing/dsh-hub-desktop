@@ -327,6 +327,54 @@ describe('plugin version catalog', () => {
     }
   })
 
+  it('reuses a cached version manifest on the next read and re-evaluates it for the running dsh', async () => {
+    const { reader, runPlugin } = build(
+      { versions: ['1.1.0'] },
+      { '1.1.0': manifest('1.1.0', { peerDependencies: { '@deepseek-ai/dsh': '>=0.3.0' } }) }
+    )
+    const first = await reader.read(INSTANCE, CURRENT, RESOLVED, 'npmjs')
+    expect(first.versions[0]).toMatchObject({ compatible: false, dshPeer: '>=0.3.0' })
+    expect(runPlugin).toHaveBeenCalledTimes(2)
+
+    // 第二次读取：目录仍要现查，逐版本 manifest 命中缓存，不再起子进程。
+    const second = await reader.read(INSTANCE, CURRENT, RESOLVED, 'npmjs')
+    expect(runPlugin).toHaveBeenCalledTimes(3)
+    expect(runPlugin.mock.calls.at(-1)?.[1]).toEqual([
+      'view',
+      CURRENT.name,
+      'versions',
+      'time',
+      'dist-tags',
+      '--json'
+    ])
+    expect(second.versions[0]).toMatchObject({ compatible: false, dshPeer: '>=0.3.0' })
+
+    // 同一份 manifest 按另一个 dsh 版本重算兼容性，不复用上次的结论。
+    const other = await reader.read(INSTANCE, CURRENT, { ...RESOLVED, version: '0.3.1' }, 'npmjs')
+    expect(runPlugin).toHaveBeenCalledTimes(4)
+    expect(other.versions[0]).toMatchObject({ compatible: true, dshPeer: '>=0.3.0' })
+  })
+
+  it('does not cache a manifest whose identity does not match the query', async () => {
+    const runPlugin = vi.fn<PluginVersionCatalogDeps['runPlugin']>(async (_instance, args) =>
+      result(args[1] === CURRENT.name ? { versions: ['1.1.0'] } : { version: '9.9.9' })
+    )
+    const reader = createPluginVersionCatalogReader({ runPlugin })
+    await reader.read(INSTANCE, CURRENT, RESOLVED, 'npmjs')
+    expect(runPlugin).toHaveBeenCalledTimes(2)
+    await reader.read(INSTANCE, CURRENT, RESOLVED, 'npmjs')
+    // 身份不符的应答不能当命中用：第二次仍要现查。
+    expect(runPlugin).toHaveBeenCalledTimes(4)
+  })
+
+  it('does not share cached manifests across registries', async () => {
+    const { reader, runPlugin } = build({ versions: ['1.1.0'] })
+    await reader.read(INSTANCE, CURRENT, RESOLVED, 'npmjs')
+    expect(runPlugin).toHaveBeenCalledTimes(2)
+    await reader.read(INSTANCE, CURRENT, RESOLVED, 'npmmirror')
+    expect(runPlugin).toHaveBeenCalledTimes(4)
+  })
+
   it('rejects unsafe package names and unknown installed versions before running a command', async () => {
     const { reader, runPlugin } = build({ versions: [] })
     await expect(
