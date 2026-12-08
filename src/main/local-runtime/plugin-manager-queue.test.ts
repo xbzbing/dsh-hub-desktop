@@ -348,9 +348,10 @@ describe('confirmed upgrades through the real manager queue', () => {
     expect(approval.plan.dshVersion).toBe('0.2.0')
   })
   it('keeps an enqueued approval usable after the preview TTL elapses', async () => {
+    // fake Date 必须先于 setup：确认模块创建时捕获的就是假时钟。
+    vi.useFakeTimers({ toFake: ['Date'] })
     const fixture = setup()
     await fixture.checked()
-    vi.useFakeTimers({ toFake: ['Date'] })
     try {
       const hold = deferred(),
         entered = deferred()
@@ -371,6 +372,37 @@ describe('confirmed upgrades through the real manager queue', () => {
       await fixture.manager.drainUpgradeQueues()
       const rows = await fixture.manager.operations(fixture.instance)
       expect(rows.map((row) => row.phase)).toEqual(['done', 'done'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+  it('rejects an enqueue after its own preview TTL and accepts one within it', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const fixture = setup()
+    await fixture.checked()
+    try {
+      const base = Date.now()
+      const late = await fixture.preview('alpha-plugin')
+      vi.setSystemTime(base + 11 * 60_000)
+      await expect(
+        fixture.manager.enqueueUpgrade(fixture.instance, {
+          approvalId: late.approvalId,
+          operationId: randomUUID(),
+          securityAcknowledged: false,
+          compatibilityAcknowledged: false
+        })
+      ).rejects.toThrow(/已过期/)
+
+      const fresh = await fixture.preview('beta-plugin')
+      vi.setSystemTime(base + 20 * 60_000)
+      const accepted = await fixture.manager.enqueueUpgrade(fixture.instance, {
+        approvalId: fresh.approvalId,
+        operationId: randomUUID(),
+        securityAcknowledged: false,
+        compatibilityAcknowledged: false
+      })
+      expect(['queued', 'running', 'done']).toContain(accepted.phase)
+      await fixture.manager.drainUpgradeQueues()
     } finally {
       vi.useRealTimers()
     }
