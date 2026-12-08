@@ -3,7 +3,7 @@
 > 本文是发布的**操作口径**：策略与门槛见 [release-policy.md](./release-policy.md)，
 > 机器校验见 `pnpm release:check`（离线演练）；发布主路径是 `.github/workflows/release.yml`，
 > 本地 `pnpm release:publish` 为兜底。每次发布按本文逐步执行；流程变化须回写本文，不留口头版本。
-> 最近一次完整走通（CI 路径）：v0.2.1（2026-12-08）；本地兜底路径：v0.1.17（2026-11-19）。
+> 最近一次完整走通（CI 路径）：v0.2.2（2026-12-08）；本地兜底路径：v0.1.17（2026-11-19）。
 
 ## 0. 前置
 
@@ -43,6 +43,7 @@ CI=true pnpm release:check -- --pre
 ### 3.1 主路径（Release workflow）
 
 在 Actions 页面触发后，workflow 在 `windows-latest` 上执行 `pnpm dist:win`，把安装包复制到 `dist/upload/`，再用 `node scripts/release/checksums.mjs dist/upload` 生成清单并交给发布脚本校验。构建日志里可核对 `[release] sha256 <digest>  DSH-Hub-Setup-<version>.exe`。
+v0.2.2 在 `windows-latest` 原生构建：exe 133,301,057 字节，SHA-256 `237d221a…598e6e1`；比 v0.2.1 多 3,075 字节，来自检查更新的窗口占用信号、清单缓存与系统 dsh 报错区分的代码变化。
 v0.2.1 在 `windows-latest` 原生构建：exe 133,297,982 字节，SHA-256 `0a4b7960…320a6f0`；比 v0.2.0 多 477 字节，来自重新登录面板与认证状态广播的代码变化。
 v0.2.0 在 `windows-latest` 原生构建：exe 133,297,505 字节，SHA-256 `d300d50e…4ea200f`；比 v0.1.20 多 12,176,691 字节，来自随包原生 pnpm 12.26.0 与其上游 node-gyp payload 取代此前的 npm 与 JS 版 pnpm。
 v0.1.20 在 `windows-latest` 原生构建：exe 121,120,814 字节，SHA-256 `c28f7066…b0465`；v0.1.19 为 120,748,034 字节，多出的 372,780 字节来自 Vite 8 / React 19 的载荷变化。GitHub 资产的 `digest` 与 `SHA256SUMS.txt` 一致可作上传后的交叉校验。
