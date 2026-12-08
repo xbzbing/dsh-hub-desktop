@@ -163,6 +163,7 @@ export function createPluginUpgradeQueue(
               return item.work(control)
             })
           },
+          { mutates: true },
           windowWaitMs
         )
       } catch (error) {
@@ -218,10 +219,16 @@ export function createPluginUpgradeQueue(
       const state = stateFor(profile)
       state.readers++
       try {
-        return await withPluginProfileWindow(profile, state.reservation.token, signal, async () => {
-          assertOpen()
-          return work()
-        })
+        return await withPluginProfileWindow(
+          profile,
+          state.reservation.token,
+          signal,
+          async () => {
+            assertOpen()
+            return work()
+          },
+          { mutates: false }
+        )
       } finally {
         state.readers--
         prune(state)

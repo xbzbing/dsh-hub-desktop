@@ -135,6 +135,7 @@ const bridge: DshHubBridge = {
     cancelOperation: (id, operationId) =>
       ipcRenderer.invoke(PLUGIN_IPC.cancelOperation, id, operationId),
     checkState: (id: string) => ipcRenderer.invoke(PLUGIN_IPC.checkState, id),
+    profileWindow: (id: string) => ipcRenderer.invoke(PLUGIN_IPC.profileWindow, id),
     install: (id: string, spec: string, options?: PluginInstallOptions) =>
       ipcRenderer.invoke(PLUGIN_IPC.install, id, spec, options),
     securityCheck: (id: string, spec: string, options?: PluginSecurityOptions) =>

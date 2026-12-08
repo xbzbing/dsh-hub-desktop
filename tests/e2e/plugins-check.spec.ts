@@ -131,6 +131,92 @@ test('检查进行中开始插件操作：剩余检查停止，忙碌不记成�
   await expect(win.getByTestId('plugin-toggle-demo-plugin')).toHaveAttribute('aria-checked', 'true')
 })
 
+test('检查进行中离开详情页再回来并发起插件操作：仍提示检查已停止，忙碌不记成失败', async () => {
+  // 发起检查的插件卡被卸载后，它的批量检查仍在后台跑；新挂载上发起的插件操作同样要让那批检查收手。
+  await relaunch({ DSH_E2E_PLUGIN_VIEW_DELAY_MS: '4000' })
+  await expect(win.getByTestId('plugin-row-demo-plugin')).toBeVisible({
+    timeout: E2E_TIMEOUT.operation
+  })
+  await win.getByTestId('plugins-check-all-btn').click()
+  await expect(win.getByTestId('plugin-check-demo-plugin')).toBeDisabled({ timeout: 10_000 })
+
+  // 离开详情页（旧卡卸载）再回来（新卡挂载）。
+  await win.getByTestId('settings-btn').click()
+  await expect(win.getByTestId('view-settings')).toBeVisible({ timeout: E2E_TIMEOUT.operation })
+  await win.getByTestId('brand').click()
+  await openDetail(win)
+
+  // 在新卡上启停插件：旧卡那批检查必须按主进程的写窗口状态收手。
+  await win.getByTestId('plugin-toggle-demo-plugin').click()
+  await expect(win.getByTestId('toast').filter({ hasText: '检查已停止' })).toBeVisible({
+    timeout: E2E_TIMEOUT.operation
+  })
+  // 「profile 忙碌」是预期状态，不是检查失败：行内不留红色错误，信息栏也没有失败汇总。
+  await expect(win.getByTestId('plugin-check-error-demo-plugin')).toHaveCount(0)
+  await win.getByTestId('detail-logbar-more').click()
+  await expect(win.getByTestId('log-more-body')).not.toContainText('检查更新失败')
+  await win.keyboard.press('Escape')
+  // 恢复启用状态，后续用例仍以默认配置观察该插件。
+  await win.getByTestId('plugin-toggle-demo-plugin').click()
+  await expect(win.getByTestId('plugin-toggle-demo-plugin')).toHaveAttribute('aria-checked', 'true')
+})
+
+test('检查进行中锁定版本：属于插件操作，剩余检查停止', async () => {
+  // 版本锁定经主进程写窗口串行化，与安装/升级同一类：批量检查必须收手。
+  await relaunch({ DSH_E2E_PLUGIN_VIEW_DELAY_MS: '2500' })
+  await expect(win.getByTestId('plugin-row-demo-plugin')).toBeVisible({
+    timeout: E2E_TIMEOUT.operation
+  })
+  await win.getByTestId('plugins-check-all-btn').click()
+  await expect(win.getByTestId('plugin-check-demo-plugin')).toBeDisabled({ timeout: 10_000 })
+  await win.getByTestId('plugin-version-lock-demo-plugin').click()
+  await expect(win.getByTestId('toast').filter({ hasText: '检查已停止' })).toBeVisible({
+    timeout: E2E_TIMEOUT.operation
+  })
+  await expect(win.getByTestId('plugin-check-error-demo-plugin')).toHaveCount(0)
+  // 解除锁定，后续用例仍以默认配置观察该插件。
+  await win.getByTestId('plugin-version-lock-demo-plugin').click()
+  await expect(win.getByTestId('plugin-version-lock-demo-plugin')).toHaveAttribute(
+    'aria-pressed',
+    'false'
+  )
+})
+
+test('检查进行中打开安装确认区（只读窗口）：批量检查不停止，占用造成的失败不记成失败', async () => {
+  // 确认区挂载即取 packageInfo，占用 profile 的只读窗口；它不是插件操作，不应让批量检查收手。
+  await relaunch({ DSH_E2E_PLUGIN_VIEW_DELAY_MS: '3000' })
+  await expect(win.getByTestId('plugin-row-demo-plugin')).toBeVisible({
+    timeout: E2E_TIMEOUT.operation
+  })
+  await win.getByTestId('plugins-check-all-btn').click()
+  await expect(win.getByTestId('plugin-check-demo-plugin')).toBeDisabled({ timeout: 10_000 })
+
+  // 批量检查在跑时打开安装对话框并进入确认区。
+  await win.getByTestId('plugins-install-btn').click()
+  await win.getByTestId('install-plugin-input').fill('demo-plugin')
+  await win.getByTestId('install-plugin-submit').click()
+  await expect(win.getByTestId('install-confirm-version')).toBeVisible({
+    timeout: E2E_TIMEOUT.operation
+  })
+
+  // 批量检查照常跑完：没有「检查已停止」，也没有把只读占用记成检查失败。
+  await expect(win.getByTestId('plugins-check-all-btn')).toBeEnabled({
+    timeout: E2E_TIMEOUT.operation
+  })
+  await expect(win.getByTestId('toast').filter({ hasText: '检查已停止' })).toHaveCount(0)
+  // 不安装：先收起对话框（模态层会挡住信息栏），后续用例仍以默认配置观察该插件。
+  await win.getByTestId('install-plugin-cancel').click()
+  await expect(win.getByTestId('install-plugin-dialog')).toHaveCount(0)
+  await expect(win.getByTestId('plugin-check-error-demo-plugin')).toHaveCount(0)
+  await win.getByTestId('detail-logbar-more').click()
+  await expect(win.getByTestId('log-more-body')).toContainText('批量检查完成')
+  // 撞上只读占用的那一项计入「跳过」，不是失败。
+  await expect(win.getByTestId('log-more-body')).toContainText('跳过')
+  await expect(win.getByTestId('log-more-body')).not.toContainText('检查更新失败')
+  await win.keyboard.press('Escape')
+  await expect(win.getByTestId('log-more')).toBeHidden()
+})
+
 test('陈旧的检查记录（旧版本写入 / 已装版本更高）→ 不再显示过期提示', async () => {
   await openDetail(win)
   const stateDir = join(DATA_DIR, 'plugin-state')

@@ -38,6 +38,7 @@ import type {
   PluginSecurityReport,
   PluginCheckSnapshot,
   PluginEnableResult,
+  PluginProfileWindowState,
   PluginUpdateCheck,
   PluginUpgradeOptions,
   PluginQueuePreviewOptions,
@@ -261,6 +262,8 @@ export interface DshHubBridge {
     cancelOperation: (id: string, operationId: string) => Promise<IpcResult<{ cancelled: boolean }>>
     /** 读取持久化的检查状态（可升级标记 + 在飞检查），挂载时恢复。 */
     checkState: (id: string) => Promise<IpcResult<PluginCheckSnapshot>>
+    /** 读取该实例 profile 的窗口状态（占用情况 + 操作窗口与全部窗口的取得次数）。 */
+    profileWindow: (id: string) => Promise<IpcResult<PluginProfileWindowState>>
     /** 安装插件；spec 为 npm 名 / name@version / github: / file: 形态。 */
     install: (
       id: string,

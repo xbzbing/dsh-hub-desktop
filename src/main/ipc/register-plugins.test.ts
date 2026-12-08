@@ -181,6 +181,32 @@ describe('registerIpc：插件管理', () => {
     expect(Object.keys(result.value.updates)).toEqual(['p'])
   })
 
+  it('plugin:profileWindow：转发写窗口状态（检查据此判断是否被插件操作抢占）', async () => {
+    const created = (await invoke('instances:create', VALID_LOCAL)) as {
+      ok: boolean
+      value: { id: string }
+    }
+    if (!created.ok) throw new Error('创建失败')
+    pluginManagerFake.profileWindow.mockReturnValueOnce({
+      busy: true,
+      epoch: 7,
+      operationBusy: false,
+      operationEpoch: 3
+    })
+    const result = (await invoke('plugin:profileWindow', created.value.id)) as {
+      ok: boolean
+      value: { busy: boolean; epoch: number; operationBusy: boolean; operationEpoch: number }
+    }
+    expect(result.ok).toBe(true)
+    expect(result.value).toEqual({
+      busy: true,
+      epoch: 7,
+      operationBusy: false,
+      operationEpoch: 3
+    })
+    expect(pluginManagerFake.profileWindow).toHaveBeenCalledTimes(1)
+  })
+
   it('plugin:upgrade：显式版本经校验后转发（缺省 options 也补空对象）', async () => {
     const created = (await invoke('instances:create', VALID_LOCAL)) as {
       ok: boolean

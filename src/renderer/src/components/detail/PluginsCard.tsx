@@ -41,6 +41,11 @@ import { usePluginQueueCompletion } from '../../lib/plugin-queue-completion'
 import { pluginQueueIntents } from '../../lib/plugin-queue-intents'
 import { pluginCheckSummary } from '../../lib/plugin-check-summary'
 import {
+  checkRejectionWasOccupancy,
+  pluginOperationPreempts,
+  type ProfileWindowSnapshot
+} from '../../lib/plugin-check-window'
+import {
   isActivePluginOperation,
   usePluginOperations,
   type PluginOperationsActivity
@@ -122,12 +127,11 @@ export default function PluginsCard(props: {
   const policyOverrides = useRef(new Map<string, PluginVersionLock | null>())
   const checksInFlight = useRef(new Set<string>())
   /**
-   * 检查代号：插件操作一开始就自增，令在跑的检查结果作废。
-   * 否则安装/升级与检查撞车时，主进程的「profile 忙碌」会被记成逐行红色检查失败。
+   * 检查代号：新一批检查开始时自增，令上一批仍在跑的结果作废。
    */
   const checkGeneration = useRef(0)
-  /** 最近一次渲染的 profile 忙碌状态，供异步检查在发起前判断是否该停。 */
-  const profileBusyRef = useRef(false)
+  /** 批量检查的同步占位：与渲染无关，保证连点两次也只起一批。 */
+  const batchRunning = useRef(false)
   const [restartPrompt, setRestartPrompt] = useState<RestartPrompt | null>(null)
   /** 上次「检查更新」完成时刻（对整卡的批量或单条检查都刷新）；null = 本会话尚未检查。 */
   const [lastCheckedAt, setLastCheckedAt] = useState<string | null>(null)
@@ -370,12 +374,6 @@ export default function PluginsCard(props: {
     }
   }, [operations, load])
   const profileBusy = localMutationPending || activeOperations.length > 0
-  useEffect(() => {
-    const wasBusy = profileBusyRef.current
-    profileBusyRef.current = profileBusy
-    // 插件操作抢占 profile：本批剩余检查停止，在飞结果作废，不以失败展示。
-    if (profileBusy && !wasBusy) checkGeneration.current++
-  }, [profileBusy])
   const eligibility = (plugin: PluginInfo): ReturnType<typeof pluginCheckEligibility> =>
     pluginCheckEligibility(
       plugin,
@@ -418,6 +416,20 @@ export default function PluginsCard(props: {
   }
 
   /**
+   * 读主进程的 profile 写窗口状态：当前是否被插件操作占用，以及窗口取得次数（epoch）。
+   * 读不到（IPC 失败）按「未知」返回 null，调用方不据此改变决定。
+   */
+  const readProfileWindow = async (): Promise<ProfileWindowSnapshot> => {
+    if (!BRIDGE) return null
+    // 读不到就重试一次；仍读不到按「未知」处理，调用方不据此改变决定。
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const result = await BRIDGE.plugin.profileWindow(instanceId).catch(() => null)
+      if (result !== null && result.ok) return result.value
+    }
+    return null
+  }
+
+  /**
    * 一次检查结果写入底部信息栏：有更新与异常（不兼容 / 无法判定）各记一条；
    * 「已是最新」不记 —— 每次检查都写会让信息栏被无信息量的行刷满。
    */
@@ -457,18 +469,36 @@ export default function PluginsCard(props: {
       return
     const revision = policyRevision.current.get(name) ?? 0
     if (policyOverrides.current.get(name)) return
+    // 先同步占位再读窗口：随后开始的批量检查不会把这一行重复排进去。
     const generation = checkGeneration.current
     checksInFlight.current.add(name)
+    const window = await readProfileWindow()
+    if (window?.busy === true) {
+      // profile 正被占用（插件操作或只读预览）：不发起，也不把它当成检查结果。
+      checksInFlight.current.delete(name)
+      toast('info', t('detail.plugin.checkAbortedTitle'), t('detail.plugin.profileBusy'))
+      return
+    }
     setChecks((prev) => ({ ...prev, [name]: { status: 'checking', result: null, error: null } }))
     const result = await BRIDGE.plugin.check(instanceId, name)
     checksInFlight.current.delete(name)
     if (checkGeneration.current !== generation) {
-      // 期间开始了插件操作：结果作废并回到未检查，不把「profile 忙碌」显示成检查失败。
+      // 期间开始了新一批检查：结果作废并回到未检查。
       setChecks((prev) => {
         const next = { ...prev }
         delete next[name]
         return next
       })
+      return
+    }
+    if (!result.ok && checkRejectionWasOccupancy(result, window, await readProfileWindow())) {
+      // 失败来自窗口占用：回到未检查，不把「profile 忙碌」显示成检查失败。
+      setChecks((prev) => {
+        const next = { ...prev }
+        delete next[name]
+        return next
+      })
+      toast('info', t('detail.plugin.checkAbortedTitle'), t('detail.plugin.profileBusy'))
       return
     }
     if ((policyRevision.current.get(name) ?? 0) !== revision || policyOverrides.current.get(name))
@@ -494,11 +524,14 @@ export default function PluginsCard(props: {
    * 也不至于同时拉起过多子进程；批量期间单行检查按钮锁定，保证同一时刻只有系统检查在跑。
    * 范围跟随搜索结果；本地/GitHub 安装的插件由用户自行维护版本，不查 npm，批量时直接跳过。
    * 用户切换界面时本函数继续执行到结束（结果由主进程落盘，回来仍能看到标记）。
-   * 批量进行中又开始安装/升级时立刻收手：插件操作优先，剩余检查停止、在飞结果作废。
+   * 是否被插件操作抢占以主进程的 profile 窗口状态为准（发起前、返回后各读一次），因此与本卡是否
+   * 还挂载无关——用户切走再回来发起的操作同样能让本批收手：
+   * - 操作窗口（安装/升级/卸载/启用禁用/版本锁定/队列执行）出现即收手，剩余检查停止；
+   * - 只读窗口（确认区预览、队列预约）不收手：撞上占用的那一次失败不算数，计入「跳过」。
    * 信息栏按类别汇总各记一行（可升级 / 不兼容 / 失败），不逐插件刷屏。
    */
   const runCheckAll = async (): Promise<void> => {
-    if (!BRIDGE || visiblePlugins === null || checkingAll) return
+    if (!BRIDGE || visiblePlugins === null || checkingAll || batchRunning.current) return
     // 只检查当前搜索结果里的插件：与列表展示一致，用户搜到谁就查谁。
     const targets = visiblePlugins.filter((plugin) => eligibility(plugin) === 'eligible')
     const scheduledRevisions = new Map(
@@ -510,9 +543,14 @@ export default function PluginsCard(props: {
       if (reason !== 'eligible') skipped[reason]++
     }
     if (targets.length === 0) return
-    const generation = ++checkGeneration.current
+    // 同步占位：读取窗口之前就锁定，连点两次不会起两批。
+    batchRunning.current = true
     setCheckingAll(true)
+    const generation = ++checkGeneration.current
     try {
+      const startWindow = await readProfileWindow()
+      /** 本批期间出现过插件操作：剩余检查停止。 */
+      let preempted = false
       for (const plugin of targets) {
         setChecks((prev) => ({
           ...prev,
@@ -524,9 +562,20 @@ export default function PluginsCard(props: {
       const failed: string[] = []
       let checkedCount = 0
       await runWithConcurrency(targets, CHECK_CONCURRENCY, async (plugin) => {
-        if (checkGeneration.current !== generation) return
-        if (profileBusyRef.current) {
+        if (preempted || checkGeneration.current !== generation) return
+        // 发起前问主进程：出现过插件操作就此收手；只是被只读窗口占用则这一项先不查。
+        const before = await readProfileWindow()
+        if (pluginOperationPreempts(startWindow, before)) {
+          preempted = true
+          return
+        }
+        if (before?.busy === true) {
           skipped.busy++
+          setChecks((prev) => {
+            const next = { ...prev }
+            delete next[plugin.name]
+            return next
+          })
           return
         }
         if (
@@ -542,10 +591,25 @@ export default function PluginsCard(props: {
           ...prev,
           [plugin.name]: { status: 'checking', result: null, error: null }
         }))
-        checkedCount++
         const result = await BRIDGE.plugin.check(instanceId, plugin.name)
         checksInFlight.current.delete(plugin.name)
         if (checkGeneration.current !== generation) return
+        // 返回后再问一次：操作窗口出现即整批收手；这次失败若来自本次检查期间的占用则不算失败。
+        // 成功的检查结果照常记录。
+        const after = await readProfileWindow()
+        const operation = pluginOperationPreempts(startWindow, after)
+        if (operation) preempted = true
+        if (!result.ok && (operation || checkRejectionWasOccupancy(result, before, after))) {
+          // 「已检查」只计有结论的项：这一项作废，回到未检查，计入跳过。
+          skipped.busy++
+          setChecks((prev) => {
+            const next = { ...prev }
+            delete next[plugin.name]
+            return next
+          })
+          return
+        }
+        checkedCount++
         if (
           (policyRevision.current.get(plugin.name) ?? 0) !== revision ||
           policyOverrides.current.get(plugin.name)
@@ -568,7 +632,8 @@ export default function PluginsCard(props: {
           failed.push(`${plugin.name}: ${result.message}`)
         }
       })
-      if (checkGeneration.current !== generation) {
+      if (checkGeneration.current !== generation) return
+      if (preempted || pluginOperationPreempts(startWindow, await readProfileWindow())) {
         // 插件操作抢占了 profile：本批未落定的行回到未检查，结论只在信息栏留一条。
         setChecks((prev) => {
           const next = { ...prev }
@@ -580,6 +645,15 @@ export default function PluginsCard(props: {
         })
         setLastCheckedAt(new Date().toISOString())
         logActivity(t('detail.plugin.log.checkAllAborted', { count: checkedCount }))
+        // 收手前已记录的真实失败仍要留痕，否则行内红字在信息栏里没有对应条目。
+        if (failed.length > 0) {
+          logActivity(
+            t('detail.plugin.log.checkAllFailed', {
+              count: failed.length,
+              list: failed.join(t('common.listSeparator'))
+            })
+          )
+        }
         toast(
           'info',
           t('detail.plugin.checkAbortedTitle'),
@@ -624,6 +698,7 @@ export default function PluginsCard(props: {
         )
       }
     } finally {
+      batchRunning.current = false
       setCheckingAll(false)
     }
   }

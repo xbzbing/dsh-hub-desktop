@@ -19,6 +19,7 @@ import type {
   LocalInstance,
   PluginCheckSnapshot,
   PluginEnableResult,
+  PluginProfileWindowState,
   PluginInfo,
   PluginInstallOptions,
   PluginInstallPlan,
@@ -79,6 +80,7 @@ import { createDshEntryResolver } from './plugin-dsh-entry'
 import { createCheckStateWriter } from './plugin-check-state'
 import { createPluginCommandRunner } from './plugin-command'
 import { createProfileLockGuard } from './profile-lock'
+import { profileWindowState } from './plugin-profile-window'
 import { createInstallPlanResolver } from './plugin-install-plan'
 import { createProfileBundleStore } from './profile-bundles'
 import { userLayerDisablesHmr } from './profile-hmr'
@@ -277,6 +279,12 @@ export interface PluginManager {
   ): Promise<PluginMutationResult>
   /** 读取该实例的持久化检查状态（含在飞检查），供渲染层挂载时恢复标记。 */
   checkState(instance: LocalInstance): Promise<PluginCheckSnapshot>
+  /**
+   * 该实例 profile 的窗口状态：当前是否被占用（操作窗口或只读窗口 / 预约），以及两类窗口各自的
+   * 取得次数（见 PluginProfileWindowState）。渲染层的检查在发起前与返回后各读一次，
+   * 据此决定不发起、整批收手或把这次失败记为跳过。
+   */
+  profileWindow(instance: LocalInstance): PluginProfileWindowState
   /** 启用/禁用插件（改 profile 的 bundles，保留 dependencies）；返回变更后的状态。 */
   setEnabled(instance: LocalInstance, name: string, enabled: boolean): Promise<PluginEnableResult>
   /**
@@ -1148,6 +1156,10 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
         done()
       }
     },
+    profileWindow(instance): PluginProfileWindowState {
+      return profileWindowState(profileKey(instance))
+    },
+
     async checkState(instance): Promise<PluginCheckSnapshot> {
       const state = await stateStore.read(instance.id)
       return {

@@ -83,6 +83,7 @@ describe('registerIpc', () => {
       'plugin:operations',
       'plugin:cancelOperation',
       'plugin:checkState',
+      'plugin:profileWindow',
       'plugin:install',
       'plugin:resolveInstall',
       'plugin:securityCheck',

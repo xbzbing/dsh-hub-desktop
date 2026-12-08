@@ -33,6 +33,7 @@ import {
   type PluginVersionCatalog,
   type PluginVersionLock,
   type PluginOperationSnapshot,
+  type PluginProfileWindowState,
   type PluginUpgradeQueueApproval
 } from '@shared/contracts'
 import { InstanceStoreError, requireInstance, type InstanceStore } from '../registry/instance-store'
@@ -101,6 +102,16 @@ export function registerPluginHandlers(
         const instance = await requireLocal(id)
         if (!deps.pluginManager) throw new InstanceStoreError('internal', '插件管理能力不可用')
         return deps.pluginManager.checkState(instance)
+      })
+  )
+
+  ipcMain.handle(
+    PLUGIN_IPC.profileWindow,
+    (_event, id: unknown): Promise<IpcResult<PluginProfileWindowState>> =>
+      wrap(async () => {
+        const instance = await requireLocal(id)
+        if (!deps.pluginManager) throw new InstanceStoreError('internal', '插件管理能力不可用')
+        return deps.pluginManager.profileWindow(instance)
       })
   )
 

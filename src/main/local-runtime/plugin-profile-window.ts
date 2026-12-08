@@ -1,11 +1,22 @@
 import { InstanceStoreError } from '../registry/instance-store'
 import { isManagedProfileUnknown } from './plugin-managed-command'
 import { pluginMessage } from './plugin-messages'
+import type { PluginProfileWindowState } from '@shared/contracts'
 
-const writes = new Set<string>()
+/** 当前持有窗口的 profile → 是否属于会改动 profile 或插件策略的操作。只读预览窗口记 false。 */
+const writes = new Map<string, boolean>()
 const reservations = new Map<string, symbol>()
+/**
+ * 每个 profile 的窗口取得次数：窗口每被取得一次就加一（含只读预览）。
+ * 读方据此判断「两次读取之间是否出现过占用」——即使那次占用已经结束。
+ * 条目按 profile 目录常驻（数量等于用过的 profile 数），删除会破坏单调性，因此不清理。
+ */
+const epochs = new Map<string, number>()
+/** 其中属于操作的窗口取得次数。 */
+const operationEpochs = new Map<string, number>()
 interface Waiter {
   token?: symbol
+  mutates: boolean
   claim(): void
   reject(error: Error): void
 }
@@ -51,6 +62,12 @@ function refused(profile: string, token?: symbol): Error | null {
   return null
 }
 
+function acquire(profile: string, mutates: boolean): void {
+  writes.set(profile, mutates)
+  epochs.set(profile, (epochs.get(profile) ?? 0) + 1)
+  if (mutates) operationEpochs.set(profile, (operationEpochs.get(profile) ?? 0) + 1)
+}
+
 function release(profile: string): void {
   writes.delete(profile)
   const rows = waiters.get(profile)
@@ -59,7 +76,7 @@ function release(profile: string): void {
     const error = refused(profile, next.token)
     if (error) next.reject(error)
     else {
-      writes.add(profile)
+      acquire(profile, next.mutates)
       next.claim()
       break
     }
@@ -69,6 +86,17 @@ function release(profile: string): void {
 
 export function profileOperationBusy(profile: string): boolean {
   return writes.has(profile) || reservations.has(profile)
+}
+
+/** 该 profile 的写窗口状态：当前是否被占用，以及窗口取得次数（epoch）。 */
+export function profileWindowState(profile: string): PluginProfileWindowState {
+  const held = writes.get(profile)
+  return {
+    busy: held !== undefined || reservations.has(profile),
+    epoch: epochs.get(profile) ?? 0,
+    operationBusy: held === true,
+    operationEpoch: operationEpochs.get(profile) ?? 0
+  }
 }
 
 /** 只表示有直接写入正在进行；队列预约不算，预览据此决定是否改用清单快照。 */
@@ -95,6 +123,9 @@ export function reservePluginProfile(profile: string): { token: symbol; release(
   if (error) throw error
   const token = Symbol()
   reservations.set(profile, token)
+  // 预约只表示队列在这个 profile 上有状态（可能有排队项，也可能只有只读预览）：
+  // 计入占用次数，不计入操作次数——真正的操作由执行它的窗口标记。
+  epochs.set(profile, (epochs.get(profile) ?? 0) + 1)
   return {
     token,
     release() {
@@ -109,7 +140,7 @@ export async function withPluginProfile<T>(profile: string, work: () => Promise<
   if (error) throw error
   if (writes.has(profile))
     throw new InstanceStoreError('invalid-state', pluginMessage('main.plugin.operation.busy'))
-  writes.add(profile)
+  acquire(profile, true)
   try {
     return await work()
   } finally {
@@ -123,13 +154,15 @@ export async function withPluginProfileWindow<T>(
   token: symbol,
   signal: AbortSignal,
   work: () => Promise<T>,
+  options: { mutates: boolean },
   waitMs = 30_000
 ): Promise<T> {
   signal.throwIfAborted()
   const error = refused(profile, token)
   if (error) throw error
-  if (!writes.has(profile) && !waiters.get(profile)?.length) writes.add(profile)
-  else {
+  if (!writes.has(profile) && !waiters.get(profile)?.length) {
+    acquire(profile, options.mutates)
+  } else {
     await new Promise<void>((resolve, reject) => {
       const rows = waiters.get(profile) ?? []
       if (rows.length >= 40) {
@@ -145,6 +178,7 @@ export async function withPluginProfileWindow<T>(
       }
       const waiter: Waiter = {
         token,
+        mutates: options.mutates,
         claim() {
           cleanup()
           resolve()

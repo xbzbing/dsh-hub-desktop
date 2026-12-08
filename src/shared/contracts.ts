@@ -232,6 +232,8 @@ export const PLUGIN_IPC = {
   cancelOperation: 'plugin:cancelOperation',
   /** 读取持久化的检查状态（可升级标记 + 在飞检查），渲染层挂载时恢复。 */
   checkState: 'plugin:checkState',
+  /** 读取该实例 profile 的窗口状态（占用情况 + 操作窗口与全部窗口的取得次数）。 */
+  profileWindow: 'plugin:profileWindow',
   /** 安装插件；spec 为 npm 名 / name@version / github: / file: 形态。 */
   install: 'plugin:install',
   /**
@@ -720,6 +722,24 @@ export interface PluginCheckRecord {
  * 插件检查状态快照：渲染层挂载时恢复「可升级标记」与「检查中…」。
  * 检查在后台跑到结束（切换界面不中止），持久化让标记跨页面与跨重启保留。
  */
+/**
+ * profile 写窗口状态。
+ *
+ * 窗口分两类：会改动 profile 或插件策略的**操作窗口**（安装 / 升级 / 卸载 / 启用禁用 / 版本锁定 /
+ * 队列执行），以及**只读窗口**（确认区的元数据预览、队列预约）。两者都会让主进程拒绝期间的检查更新，
+ * 因此各有一个取得次数；检查据此区分「被操作抢占」与「只是撞上只读占用」。
+ */
+export interface PluginProfileWindowState {
+  /** 当前是否有任何窗口或预约占用该 profile。 */
+  busy: boolean
+  /** 窗口取得次数（含只读窗口与预约；单调递增）。 */
+  epoch: number
+  /** 当前是否有操作窗口占用该 profile。 */
+  operationBusy: boolean
+  /** 操作窗口取得次数（单调递增）。 */
+  operationEpoch: number
+}
+
 export interface PluginCheckSnapshot {
   /** 上次完成检查的时刻（ISO）；null = 尚未检查过。 */
   lastCheckedAt: string | null

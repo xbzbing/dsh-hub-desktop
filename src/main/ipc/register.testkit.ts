@@ -114,6 +114,7 @@ export interface PluginManagerFake {
   operations: MockFn
   cancelOperation: MockFn
   checkState: MockFn
+  profileWindow: MockFn
   install: MockFn
   resolveInstall: MockFn
   securityCheck: MockFn
@@ -361,6 +362,12 @@ export async function setupRegister(
       publishedAt: null
     })),
     checkState: vi.fn(async () => ({ lastCheckedAt: null, updates: {}, checking: [] })),
+    profileWindow: vi.fn(() => ({
+      busy: false,
+      epoch: 0,
+      operationBusy: false,
+      operationEpoch: 0
+    })),
     install: vi.fn(async () => ({ hasHostSide: false })),
     resolveInstall: vi.fn(async () => ({
       installSpec: 'demo-plugin@1.1.0',
