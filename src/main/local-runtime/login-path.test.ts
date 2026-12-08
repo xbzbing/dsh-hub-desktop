@@ -13,18 +13,28 @@ describe('resolveLoginPath（macOS/Linux：登录 shell 导出）', () => {
       stdout: 'rc noise without newline__DSH_LOGIN_PATH__=/custom/bin:/usr/bin\n',
       stderr: ''
     })
-    const got = await resolveLoginPath({ run, platform: 'darwin', shell: '/bin/zsh' })
+    const env = { SHELL: '/bin/zsh' }
+    const got = await resolveLoginPath({ run, platform: 'darwin', shell: '/bin/zsh', env })
     expect(got).toBe('/custom/bin:/usr/bin')
-    expect(run).toHaveBeenCalledWith('/bin/zsh', [
-      '-lc',
-      expect.stringContaining('__DSH_LOGIN_PATH__')
-    ])
+    expect(run).toHaveBeenCalledWith(
+      '/bin/zsh',
+      ['-lc', expect.stringContaining('__DSH_LOGIN_PATH__')],
+      { env }
+    )
   })
 
   it('缺省 shell 取 env.SHELL', async () => {
     const run = runReturning({ code: 0, stdout: '__DSH_LOGIN_PATH__=/a\n', stderr: '' })
-    await resolveLoginPath({ run, platform: 'linux', env: { SHELL: '/usr/bin/fish' } })
-    expect(run).toHaveBeenCalledWith('/usr/bin/fish', expect.anything())
+    const env = { SHELL: '/usr/bin/fish' }
+    await resolveLoginPath({ run, platform: 'linux', env })
+    expect(run).toHaveBeenCalledWith('/usr/bin/fish', expect.anything(), { env })
+  })
+
+  it('把调用方注入的环境交给登录 shell（env 不只是用来取 SHELL）', async () => {
+    const run = runReturning({ code: 0, stdout: '__DSH_LOGIN_PATH__=/a\n', stderr: '' })
+    const env = { SHELL: '/bin/zsh', PATH: '/custom/bin' }
+    await resolveLoginPath({ run, platform: 'darwin', env })
+    expect(run).toHaveBeenCalledWith('/bin/zsh', expect.anything(), { env })
   })
 
   it('shell 退出非 0 / 输出无标记 → null', async () => {
@@ -51,12 +61,16 @@ describe('resolveLoginPath（Windows：注册表 User + Machine）', () => {
     })
     const got = await resolveLoginPath({ run, platform: 'win32', env: {} })
     expect(got).toBe('C:\\Windows\\system32;C:\\Users\\me\\bin')
-    expect(run).toHaveBeenCalledWith('powershell.exe', [
-      '-NoProfile',
-      '-NonInteractive',
-      '-Command',
-      expect.stringContaining('GetEnvironmentVariable')
-    ])
+    expect(run).toHaveBeenCalledWith(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        expect.stringContaining('GetEnvironmentVariable')
+      ],
+      { env: {} }
+    )
   })
 
   it('单侧缺失只取非空一侧', async () => {

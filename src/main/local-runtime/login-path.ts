@@ -28,7 +28,10 @@ export interface LoginPathOptions {
   /** 命令执行器（注入便于测试）；缺省用 execFile，带超时。 */
   run?: CommandRunner
   platform?: NodeJS.Platform
-  /** `%VAR%` 展开与登录 shell 名的环境来源；缺省 process.env。 */
+  /**
+   * 整份子进程环境：登录 shell / PowerShell 以它执行，`%VAR%` 展开与 `SHELL` 取值也来自它。
+   * 缺省 process.env；传入即替换而非合并，需要基于进程环境改一两项时由调用方自行合并。
+   */
   env?: NodeJS.ProcessEnv
   /** 登录 shell 可执行文件；缺省 env.SHELL ?? /bin/zsh（仅 macOS/Linux 用到）。 */
   shell?: string
@@ -120,7 +123,8 @@ async function loginShellPath(
   shell?: string
 ): Promise<string | null> {
   const loginShell = shell ?? env['SHELL'] ?? '/bin/zsh'
-  const result = await run(loginShell, ['-lc', `printf '%s\\n' '${MARKER}='"$PATH"`])
+  // 登录 shell 以调用方给定的整份环境执行：SHELL 与 PATH 都从这份环境推导。
+  const result = await run(loginShell, ['-lc', `printf '%s\\n' '${MARKER}='"$PATH"`], { env })
   if (result.code !== 0) return null
   for (const line of result.stdout.split('\n')) {
     const at = line.indexOf(`${MARKER}=`)
@@ -131,12 +135,11 @@ async function loginShellPath(
 
 /** Windows：注册表 User + Machine 的 Path；单侧缺失只取非空一侧。 */
 async function registryPath(run: CommandRunner, env: NodeJS.ProcessEnv): Promise<string | null> {
-  const result = await run('powershell.exe', [
-    '-NoProfile',
-    '-NonInteractive',
-    '-Command',
-    REGISTRY_PATH_SCRIPT
-  ])
+  const result = await run(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-Command', REGISTRY_PATH_SCRIPT],
+    { env }
+  )
   if (result.code !== 0) return null
   const at = result.stdout.indexOf(SPLIT_MARKER)
   if (at < 0) return null
@@ -161,6 +164,11 @@ function lookupEnv(env: NodeJS.ProcessEnv, name: string): string | undefined {
   return undefined
 }
 
-const defaultRun: CommandRunner = (command, args) =>
-  // 启动失败与超时/信号终止 reject；执行失败（非零退出）由调用方看退出码
-  execFileResult(command, args, { timeout: LOGIN_PATH_TIMEOUT_MS, maxBuffer: 1024 * 1024 })
+const defaultRun: CommandRunner = (command, args, options) =>
+  // 启动失败与超时/信号终止 reject；执行失败（非零退出）由调用方看退出码。
+  // env 缺省为进程环境（与直接继承等价），显式传入时按调用方的环境执行。
+  execFileResult(command, args, {
+    timeout: LOGIN_PATH_TIMEOUT_MS,
+    maxBuffer: 1024 * 1024,
+    ...(options?.env === undefined ? {} : { env: options.env })
+  })
