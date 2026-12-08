@@ -32,7 +32,14 @@ export interface DshEntryDeps {
  * （与实例的 hub 归属一致，判定宁可拦下不误放行），再回落 PATH 实测。
  */
 export function createDshEntryResolver(deps: DshEntryDeps) {
-  return async function resolveDshEntry(instance: LocalInstance): Promise<DshCommandEntry> {
+  /**
+   * 并发合并：同一时刻对同一来源判据的解析只做一次探测（`which` + `dsh --version`），
+   * 后到者复用先到者的在飞结果。解析完成后立即丢弃，不做跨时间缓存——
+   * 「解析期间 dsh 被替换」仍由下一次解析发现。
+   */
+  const inFlight = new Map<string, Promise<DshCommandEntry>>()
+
+  async function probeEntry(instance: LocalInstance): Promise<DshCommandEntry> {
     const followSystemDsh = followsSystemDsh(instance.useDefaultSpace, instance.launcher)
     const [installed, pathRuntime] = await Promise.all([
       // 跟随系统 dsh 时 hub 副本不参与决策（与启动路径一致：不装副本、不理会固定版本）。
@@ -62,5 +69,18 @@ export function createDshEntryResolver(deps: DshEntryDeps) {
       'invalid-state',
       '未找到可用的 dsh：hub 隔离目录与 PATH 上都没有已安装的运行时'
     )
+  }
+
+  return async function resolveDshEntry(instance: LocalInstance): Promise<DshCommandEntry> {
+    const key = JSON.stringify([instance.useDefaultSpace, instance.launcher, instance.dshVersion])
+    const pending = inFlight.get(key)
+    if (pending !== undefined) return pending
+    const task = probeEntry(instance)
+    inFlight.set(key, task)
+    try {
+      return await task
+    } finally {
+      if (inFlight.get(key) === task) inFlight.delete(key)
+    }
   }
 }

@@ -115,6 +115,30 @@ describe('createDshEntryResolver', () => {
     expect(entry).toEqual({ entry: '/usr/local/bin/dsh', version: '0.3.0' })
   })
 
+  it('并发解析同一来源判据只探测一次；解析完成后不缓存', async () => {
+    let probes = 0
+    const installer = {
+      listInstalled: async (): Promise<InstalledRuntime[]> => [installed('0.2.0')]
+    } as unknown as RuntimeInstaller
+    const pathProbe = {
+      probe: async (): Promise<PathRuntime | null> => {
+        probes += 1
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        return PATH_DSH
+      }
+    }
+    const resolve = createDshEntryResolver({ installer, pathProbe })
+    const [first, second] = await Promise.all([resolve(LOCAL), resolve(LOCAL)])
+    expect(probes).toBe(1)
+    expect(first).toEqual(second)
+    // 顺序调用各自重新探测：dsh 被替换仍由下一次解析发现。
+    await resolve(LOCAL)
+    expect(probes).toBe(2)
+    // 判据不同（固定版本不同）不共享在飞结果。
+    await Promise.all([resolve({ ...LOCAL, dshVersion: '0.2.0' }), resolve(LOCAL)])
+    expect(probes).toBe(4)
+  })
+
   it('PATH 探测失败时按「PATH 上没有」处理', async () => {
     const resolve = resolver({ probeFails: true, installed: [installed('0.2.0')] })
     const entry = await resolve(LOCAL)
