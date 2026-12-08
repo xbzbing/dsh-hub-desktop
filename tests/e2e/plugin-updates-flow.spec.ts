@@ -475,9 +475,20 @@ test('background preparation keeps disabled version controls neutral and explain
   await expect(
     win.getByTestId('plugins-card-header').getByTestId('plugin-operation-cancel')
   ).toHaveCount(0)
-  await expect(
-    more.locator('.detail-logmore__line').filter({ hasText: 'demo-plugin@1.1.0 · 准备资源与核验' })
-  ).toHaveCount(1)
+  // 准备阶段的详情要等预检开始才会写入：轮询先看到相位行，再看到「相位 + 详情」行，
+  // 两条都是合法历史。这里校验同一签名的行没有被重复追加（时间戳不同，只比较消息文本）。
+  const progressLines = more
+    .locator('.detail-logmore__line')
+    .filter({ hasText: 'demo-plugin@1.1.0 · 准备资源与核验' })
+  await expect
+    .poll(async () => {
+      const messages = (await progressLines.allInnerTexts()).map((line) =>
+        line.replace(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\s+/, '')
+      )
+      if (messages.length === 0) return 'missing'
+      return new Set(messages).size === messages.length ? 'unique' : 'duplicated'
+    })
+    .toBe('unique')
   await win.keyboard.press('Escape')
   await expect(win.getByTestId('log-more')).toBeHidden()
   await win.getByTestId('plugins-card-header').getByTestId('plugin-queue-open').click()
