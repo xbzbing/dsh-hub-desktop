@@ -52,6 +52,11 @@ import { resolveShellEnvOnce } from './shell-env'
 import { evaluateDshPeers, npmUrlFrom } from './peer-compatibility'
 import { createPluginStateStore, createPluginStateCoordinator } from './plugin-state'
 import { createPluginUpdatePolicy } from './plugin-update-policy'
+import {
+  createProfileInventoryCache,
+  type ProfileDependencyEntry,
+  type ProfileInventory
+} from './plugin-inventory-cache'
 import { createPluginVersionCatalogReader } from './plugin-version-catalog'
 import { createPluginOperations } from './plugin-operations'
 import { createPluginUpgradeConfirmations } from './plugin-upgrade-confirmation'
@@ -329,6 +334,26 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
   /** 检查状态落盘（合并逻辑见 plugin-check-state）。 */
   const checkStateWriter = createCheckStateWriter(stateStore)
   const bundleStore = options.bundleStore ?? createProfileBundleStore()
+  /**
+   * profile 清单缓存（判据见 plugin-inventory-cache）。写路径在前后显式作废，
+   * 因此本进程发起的任何 profile 变更都不会被旧清单顶替。
+   */
+  const inventory = createProfileInventoryCache({
+    profileDir: profileKey,
+    fingerprint: fingerprintOf,
+    busy: (dir) => pluginOperations.busy(dir),
+    load: loadInventory
+  })
+  /** 改加载清单同样会改写 package.json：写完立即作废清单缓存。 */
+  const profileBundleWriter: ProfileBundleStore = {
+    read: (dir) => bundleStore.read(dir),
+    async setEnabled(dir, name, enabled, insertAt) {
+      const bundles = await bundleStore.setEnabled(dir, name, enabled, insertAt)
+      // 调用方可能传未规范化的目录（软链路径）：按缓存键的同一口径作废。
+      inventory.invalidate(canonicalProfilePath(dir))
+      return bundles
+    }
+  }
   /** dsh 可执行入口解析（判据见 plugin-dsh-entry）。 */
   const resolveDshEntry = createDshEntryResolver({
     installer: options.installer,
@@ -355,9 +380,21 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
     ? async (instance, args, entry, registry, commandOptions) => {
         if (pluginCommandMutatesPackages(args, commandOptions?.ignoreScripts))
           await assertPnpmProfile?.(profileKey(instance), entry.entry)
-        return options.runManagedPlugin!(instance, args, entry, registry, commandOptions)
+        inventory.invalidate(profileKey(instance))
+        try {
+          return await options.runManagedPlugin!(instance, args, entry, registry, commandOptions)
+        } finally {
+          inventory.invalidate(profileKey(instance))
+        }
       }
-    : commands.runManagedPlugin
+    : async (instance, args, entry, registry, commandOptions) => {
+        inventory.invalidate(profileKey(instance))
+        try {
+          return await commands.runManagedPlugin(instance, args, entry, registry, commandOptions)
+        } finally {
+          inventory.invalidate(profileKey(instance))
+        }
+      }
   const supportsManagedProbe = options.supportsManagedProbe ?? commands.supportsManagedProbe
   const packageInfoFetchers = options.packageInfoFetchers ?? createPackageInfoFetchers()
   /** 未显式指定安装源时的默认档位（由设置项注入；缺省国内镜像）。 */
@@ -391,7 +428,12 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
             )
           await assertPnpmProfile(request.lease.profileDir, request.entry)
         }
-        return options.executeLive!(request, control)
+        inventory.invalidate(request.lease.profileDir)
+        try {
+          return await options.executeLive!(request, control)
+        } finally {
+          inventory.invalidate(request.lease.profileDir)
+        }
       }
     : createLivePluginExecutor(liveOptions)
   const executeLiveAuxiliary: ReturnType<typeof createLivePluginAuxiliaryExecutor> =
@@ -406,12 +448,17 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
               )
             await assertPnpmProfile(request.lease.profileDir, request.entry)
           }
-          return options.executeLiveAuxiliary!(request, control)
+          inventory.invalidate(request.lease.profileDir)
+          try {
+            return await options.executeLiveAuxiliary!(request, control)
+          } finally {
+            inventory.invalidate(request.lease.profileDir)
+          }
         }
       : createLivePluginAuxiliaryExecutor(liveOptions)
   const updateCore = createPluginUpdateExecutor({
     profileDir: profileKey,
-    bundleStore,
+    bundleStore: profileBundleWriter,
     readManifest,
     listPlugins,
     runPlugin,
@@ -433,10 +480,8 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
       await checkStateWriter.syncCheckAfterUpgrade(instance.id, name, published)
     },
     installedRegistry: async (instance, name, resolved, fallback) => {
-      const result = await runPlugin(instance, ['list', '--json'], resolved)
-      const raw: unknown = JSON.parse(result.stdout || '[]')
-      const first = Array.isArray(raw) ? (raw[0] as ProfileListEntry | undefined) : undefined
-      const source = first?.dependencies?.[name]?.resolved
+      const { dependencies } = await inventory.read(instance, resolved)
+      const source = dependencies[name]?.resolved
       if (typeof source === 'string') {
         try {
           const host = new URL(source).hostname
@@ -601,13 +646,12 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
 
   async function packageIdentities(
     instance: LocalInstance,
-    entry: { entry: string; version: string }
+    entry: { entry: string; version: string },
+    known?: ProfileInventory
   ): Promise<Map<string, string>> {
-    const result = await runPlugin(instance, ['list', '--json'], entry)
-    const raw: unknown = JSON.parse(result.stdout || '[]')
-    const first = Array.isArray(raw) ? (raw[0] as ProfileListEntry | undefined) : undefined
+    const { dependencies } = known ?? (await inventory.read(instance, entry))
     const rows = await Promise.all(
-      Object.entries(first?.dependencies ?? {}).map(async ([name, item]) => {
+      Object.entries(dependencies).map(async ([name, item]) => {
         const file = await stat(
           join(profileKey(instance), 'node_modules', ...name.split('/'), 'package.json')
         ).catch(() => null)
@@ -646,15 +690,15 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
       previousIdentity !== undefined &&
       (await packageIdentities(instance, entry)).get(plugin.name) === previousIdentity
     if (unchanged) {
-      await bundleStore.setEnabled(profile, plugin.name, true)
+      await profileBundleWriter.setEnabled(profile, plugin.name, true)
       return
     }
     if (error instanceof Error)
       error.message = `${error.message} ${pluginMessage('main.plugin.update.enableRestoreManual')}`
   }
 
-  async function profileFingerprint(instance: LocalInstance): Promise<string> {
-    const dir = profileKey(instance)
+  /** profile 目录的内容指纹：依赖或加载清单的任何变更都会改写这两个文件。 */
+  async function fingerprintOf(dir: string): Promise<string> {
     const contents = await Promise.all(
       ['package.json', 'pnpm-lock.yaml'].map((name) =>
         readFile(join(dir, name)).catch(() => Buffer.alloc(0))
@@ -665,6 +709,10 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
       .update('\0')
       .update(contents[1] ?? '')
       .digest('hex')
+  }
+
+  async function profileFingerprint(instance: LocalInstance): Promise<string> {
+    return fingerprintOf(profileKey(instance))
   }
 
   async function assertUnlocked(instance: LocalInstance, name: string): Promise<void> {
@@ -692,7 +740,10 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
     if (pluginOperations.busy(profileKey(instance)))
       throw new InstanceStoreError('invalid-state', pluginMessage('main.plugin.catalog.busy'))
     const resolved = await resolveDshEntry(instance)
-    const current = (await listPlugins(instance, 'zh', resolved)).find((item) => item.name === name)
+    // 指纹先于清单取：清单读取与目录读取都落在同一份 profile 内容上，否则按「检查期间已变更」拒绝。
+    const fingerprint = await profileFingerprint(instance)
+    const beforePlugins = await listPlugins(instance, 'zh', resolved)
+    const current = beforePlugins.find((item) => item.name === name)
     if (!current)
       throw new InstanceStoreError(
         'not-found',
@@ -703,19 +754,16 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
         'invalid-state',
         pluginMessage('main.plugin.catalog.sourceManaged')
       )
-    const fingerprint = await profileFingerprint(instance)
     const catalog = await versionCatalog.read(instance, current, resolved, registry)
     await assertUnlocked(instance, name)
-    const afterPlugins = await listPlugins(instance, 'zh', resolved)
-    const after = afterPlugins.find((item) => item.name === name)
     const finalEntry = await resolveDshEntry(instance)
     await assertRequestContext(instance, resolved)
+    // 目录读取期间 profile 未变（指纹与 dsh 入口一致）时，清单必然与读取前相同：不再重跑
+    // `list --json`，直接复用读取前的清单。任一判据不成立即按「检查期间已变更」拒绝。
     if (
       pluginOperations.busy(profileKey(instance)) ||
       finalEntry.version !== resolved.version ||
-      (await profileFingerprint(instance)) !== fingerprint ||
-      after?.version !== current.version ||
-      after?.installSource !== current.installSource
+      (await profileFingerprint(instance)) !== fingerprint
     )
       throw new InstanceStoreError(
         'invalid-state',
@@ -726,7 +774,7 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
         'invalid-state',
         pluginMessage('main.plugin.catalog.changedDuringCheck')
       )
-    upgradeConfirmations.rememberCatalog(instance, resolved, afterPlugins, catalog)
+    upgradeConfirmations.rememberCatalog(instance, resolved, beforePlugins, catalog)
     return catalog
   }
 
@@ -815,6 +863,12 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
     name: string,
     resolved: { entry: string; version: string }
   ): Promise<boolean> {
+    // 顶层 node_modules 读得到包清单时直接判定（与 infoFromPath 同一判据）：省掉一次 `list --json`。
+    const manifest = readManifest(join(profileKey(instance), 'node_modules', ...name.split('/')))
+    if (manifest !== null) {
+      const patch = manifest.dsh?.bundle?.patch
+      return typeof patch === 'string' && patch !== ''
+    }
     const plugins = await listPlugins(instance, 'zh', resolved)
     return plugins.find((plugin) => plugin.name === name)?.hasHostSide ?? false
   }
@@ -824,6 +878,30 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
     locale: PluginLocale,
     resolved: { entry: string; version: string }
   ): Promise<PluginInfo[]> {
+    return assemblePlugins(instance, locale, await inventory.read(instance, resolved))
+  }
+
+  /** 按已读到的清单装配各插件信息（读各插件 manifest / icon / locale，不走缓存）。 */
+  function assemblePlugins(
+    instance: LocalInstance,
+    locale: PluginLocale,
+    snapshot: ProfileInventory
+  ): PluginInfo[] {
+    const { dependencies, bundles } = snapshot
+    // profile 顶层 node_modules：list --json 的 path 字段在 pnpm 布局下可能指向 .pnpm 虚拟 store，
+    // scoped 包（@scope/name）在其中的 <scope>/<name> 子目录不存在；顶层软链才是可靠读取位置。
+    const { home, profile } = homeAndProfile(instance)
+    const profileNodeModules = join(home, 'profiles', profile, 'node_modules')
+    return Object.entries(dependencies)
+      .map(([name, entry]) => infoFromPath(name, entry, profileNodeModules, locale, bundles))
+      .sort((a, b) => a.name.localeCompare(b.name))
+  }
+
+  /** 起一次 `list --json` 子进程取原始依赖映射与加载清单（缓存未命中时由缓存调用）。 */
+  async function loadInventory(
+    instance: LocalInstance,
+    resolved: { entry: string; version: string }
+  ): Promise<ProfileInventory> {
     const result = await runPlugin(instance, ['list', '--json'], resolved, undefined, {
       timeoutMs: PLUGIN_LIST_TIMEOUT_MS
     })
@@ -834,17 +912,12 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
       throw new Error('无法解析插件列表输出')
     }
     const first = Array.isArray(parsed) ? (parsed[0] as ProfileListEntry | undefined) : undefined
-    const deps = first?.dependencies ?? {}
-    // profile 顶层 node_modules：list --json 的 path 字段在 pnpm 布局下可能指向 .pnpm 虚拟 store，
-    // scoped 包（@scope/name）在其中的 <scope>/<name> 子目录不存在；顶层软链才是可靠读取位置。
     const { home, profile } = homeAndProfile(instance)
-    const profileNodeModules = join(home, 'profiles', profile, 'node_modules')
     // 加载清单决定「启用/禁用」状态；清单读不到（profile 尚未初始化）时按「未知」处理，
     // 由 infoFromPath 视作启用，避免把全部插件误显示为已禁用。
     const bundles = (await bundleStore.read(join(home, 'profiles', profile)))?.bundles ?? null
-    return Object.entries(deps)
-      .map(([name, entry]) => infoFromPath(name, entry, profileNodeModules, locale, bundles))
-      .sort((a, b) => a.name.localeCompare(b.name))
+    const dependencies: Record<string, ProfileDependencyEntry> = first?.dependencies ?? {}
+    return { dependencies, bundles }
   }
 
   /** 安全检查：设置关闭/未注入时返回 disabled；已装列表只用于名称仿冒与升级发布者对比。 */
@@ -937,7 +1010,7 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
       const at = bundles.indexOf(name)
       if (at >= 0) bundleIndex[name] = at
     }
-    await bundleStore.setEnabled(profileDir, name, enabled, insertAt)
+    await profileBundleWriter.setEnabled(profileDir, name, enabled, insertAt)
     // 手动重新启用后不再是「待处理」的自动禁用项：状态与界面提示条同步清除该插件。
     await stateStore
       .update(instance.id, (latest) => ({
@@ -1128,7 +1201,7 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
         const at = profileBundles.bundles.indexOf(name)
         if (at >= 0) bundleIndex[name] = at
         try {
-          await bundleStore.setEnabled(profileDir, name, false)
+          await profileBundleWriter.setEnabled(profileDir, name, false)
         } catch (error) {
           // 单个插件写失败（例如锁竞争）不影响其它插件，也不阻断实例启动。
           console.error('[plugin] 自动禁用不兼容插件失败：', name, error)
@@ -1264,8 +1337,9 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
               control
             )
           }
-          const before = await listPlugins(instance, 'zh', entry)
-          const beforeIdentities = await packageIdentities(instance, entry)
+          const beforeSnapshot = await inventory.read(instance, entry)
+          const before = assemblePlugins(instance, 'zh', beforeSnapshot)
+          const beforeIdentities = await packageIdentities(instance, entry, beforeSnapshot)
           await assertRequestContext(instance, entry)
           await guardSecurity(instance, spec, registry, options.securityAcknowledged === true)
           const managed = await supportsManagedProbe(instance, entry)
@@ -1318,7 +1392,8 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
               ? before.find((item) => item.name === sourceName)
               : undefined
             const oldSourceIdentity = sourceName ? beforeIdentities.get(sourceName) : undefined
-            if (oldSource) await bundleStore.setEnabled(profileKey(instance), oldSource.name, false)
+            if (oldSource)
+              await profileBundleWriter.setEnabled(profileKey(instance), oldSource.name, false)
             try {
               await control.setPhase(
                 'installing',
@@ -1339,8 +1414,9 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
                 'validating',
                 pluginMessage('main.plugin.phase.validatingSource')
               )
-              const plugins = await listPlugins(instance, 'zh', entry)
-              const afterIdentities = await packageIdentities(instance, entry)
+              const afterSnapshot = await inventory.read(instance, entry)
+              const plugins = assemblePlugins(instance, 'zh', afterSnapshot)
+              const afterIdentities = await packageIdentities(instance, entry, afterSnapshot)
               const changed = plugins.filter(
                 (item) => beforeIdentities.get(item.name) !== afterIdentities.get(item.name)
               )
@@ -1360,7 +1436,7 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
                   'invalid-state',
                   pluginMessage('main.plugin.update.sourceResultUnknown')
                 )
-              await bundleStore.setEnabled(profileKey(instance), installed.name, false)
+              await profileBundleWriter.setEnabled(profileKey(instance), installed.name, false)
               const manifest = readManifest(
                 join(profileKey(instance), 'node_modules', ...installed.name.split('/'))
               )
@@ -1386,7 +1462,11 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
                     : 'main.plugin.phase.sourceEnableNextStart'
                 )
               )
-              await bundleStore.setEnabled(profileKey(instance), installed.name, desiredEnabled)
+              await profileBundleWriter.setEnabled(
+                profileKey(instance),
+                installed.name,
+                desiredEnabled
+              )
               return { hasHostSide: installed.hasHostSide, application: 'restart-required' }
             } catch (error) {
               if (error instanceof PnpmProfileAdmissionError) throw error
@@ -1519,10 +1599,11 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
               )
             }
             await control.closeCancellation()
-            const before = await listPlugins(instance, 'zh', resolved)
-            const beforeIdentities = await packageIdentities(instance, resolved)
+            const beforeSnapshot = await inventory.read(instance, resolved)
+            const before = assemblePlugins(instance, 'zh', beforeSnapshot)
+            const beforeIdentities = await packageIdentities(instance, resolved, beforeSnapshot)
             const previous = before.find((item) => item.name === name) ?? null
-            await bundleStore.setEnabled(profileKey(instance), name, false)
+            await profileBundleWriter.setEnabled(profileKey(instance), name, false)
             try {
               await control.setPhase('removing', pluginMessage('main.plugin.phase.removing'))
               await lease?.assertCurrent()

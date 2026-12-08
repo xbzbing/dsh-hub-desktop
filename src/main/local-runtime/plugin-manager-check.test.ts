@@ -97,7 +97,8 @@ describe('createPluginManager.check', () => {
       'https://registry.npmmirror.com',
       '--config.@xbzbing:registry=https://registry.npmmirror.com'
     ])
-    expect(run.mock.calls.filter((call) => call[1].includes('list'))).toHaveLength(2)
+    // 目录读取期间 profile 指纹未变：清单复用读取前那一份，不再重跑 `list --json`。
+    expect(run.mock.calls.filter((call) => call[1].includes('list'))).toHaveLength(1)
   })
 
   it('registry 未收录已装版本：publishedAt=null，不覆盖已有快照', async () => {
