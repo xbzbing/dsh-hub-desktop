@@ -73,6 +73,11 @@ export interface LocalRuntimeOptions extends LaunchOptions {
   readyTimeoutMs?: number
   stopGraceMs?: number
   /**
+   * Windows 下确认整棵进程树已停止：只有 taskkill 成功且直接子进程退出才返回 true。
+   * 未提供时沿用无法确认子树的回收路径，未确认的进程会继续阻塞插件操作。
+   */
+  killTreeAndWait?: (child: SpawnedProcess, timeoutMs: number) => Promise<boolean>
+  /**
    * 等待整棵进程树排空的上限（POSIX）。
    *
    * dsh 收到 SIGTERM 后走异步优雅退出，最长 5 秒（dsh 的
@@ -223,6 +228,7 @@ export function createLocalRuntime(options: LocalRuntimeOptions): LocalRuntimeMa
   const inheritShellEnv = options.inheritShellEnv ?? ((): boolean => true)
   const readyTimeoutMs = options.readyTimeoutMs ?? 60_000
   const stopGraceMs = options.stopGraceMs ?? 3_000
+  const killTreeAndWait = options.killTreeAndWait
   // dsh 的优雅退出上限是 5s（dsh 内部 PROCESS_SHUTDOWN_TIMEOUT_MS）；
   // 多留 1s 余量，超时后升级强杀整组。
   const drainTimeoutMs = options.drainTimeoutMs ?? 6_000
@@ -1167,32 +1173,58 @@ export function createLocalRuntime(options: LocalRuntimeOptions): LocalRuntimeMa
         clearTimeout(entry.timer)
         entry.timer = null
       }
-      killTree(entry, 'SIGTERM')
-      const exited = await waitForExit(entry, stopGraceMs)
-      let confirmedExited = exited
-      if (!exited) {
-        killTree(entry, 'SIGKILL')
-        confirmedExited = await waitForExit(entry, 1_000)
+      const child = entry.child
+      // Windows 的 taskkill 是整树强杀：只有 taskkill 成功且直接子进程退出，
+      // 才有证据把该进程树从待确认集合移除；仅凭 exit 事件无法证明子树已排空。
+      let treeStopConfirmed =
+        process.platform === 'win32' && child !== null && confirmedTreeStops.has(child)
+      if (
+        !treeStopConfirmed &&
+        process.platform === 'win32' &&
+        child !== null &&
+        killTreeAndWait !== undefined
+      ) {
+        treeStopConfirmed = await killTreeAndWait(child, stopGraceMs)
       }
-      // 包装器先死、dsh 子进程还在优雅退出时，「子进程退出」不等于「实例已停」：
-      // dsh 仍占着工作区端口。此时宣布停止完成，紧随其后的 start 会撞端口，
-      // 且旧 dsh 会被外部探测当成用户自己的 dsh 上报（见 docs/adr/0012）。
-      // 因此停止语义是「整棵进程树排空」：等进程组里没有存活成员为止。
-      const drained = await waitForTreeDrain(entry)
-      let confirmedDrained = drained
-      if (!drained) {
-        // 排空超时：升级为强杀整组。强杀后进程组必然排空（内核回收），
-        // 仍留一次短等待确认 —— 确认不了也不阻塞停止流程。
-        killTree(entry, 'SIGKILL')
-        confirmedDrained = await waitForTreeDrain(entry, 1_000)
+      let exited: boolean
+      let drained: boolean
+      let confirmedExited: boolean
+      let confirmedDrained: boolean
+      if (treeStopConfirmed && child !== null) {
+        confirmedTreeStops.add(child)
+        exited = true
+        drained = true
+        confirmedExited = true
+        confirmedDrained = true
+      } else {
+        killTree(entry, 'SIGTERM')
+        exited = await waitForExit(entry, stopGraceMs)
+        confirmedExited = exited
+        if (!exited) {
+          killTree(entry, 'SIGKILL')
+          confirmedExited = await waitForExit(entry, 1_000)
+        }
+        // 包装器先死、dsh 子进程还在优雅退出时，「子进程退出」不等于「实例已停」：
+        // dsh 仍占着工作区端口。此时宣布停止完成，紧随其后的 start 会撞端口，
+        // 且旧 dsh 会被外部探测当成用户自己的 dsh 上报（见 docs/adr/0012）。
+        // 因此停止语义是「整棵进程树排空」：等进程组里没有存活成员为止。
+        const treeDrained = await waitForTreeDrain(entry)
+        drained = treeDrained
+        confirmedDrained = treeDrained
+        if (!treeDrained) {
+          // 排空超时：升级为强杀整组。强杀后进程组必然排空（内核回收），
+          // 仍留一次短等待确认 —— 确认不了也不阻塞停止流程。
+          killTree(entry, 'SIGKILL')
+          confirmedDrained = await waitForTreeDrain(entry, 1_000)
+        }
       }
       if (
-        process.platform !== 'win32' &&
+        child !== null &&
+        child.pid !== undefined &&
         confirmedExited &&
-        confirmedDrained &&
-        entry.child?.pid !== undefined
+        (process.platform === 'win32' ? confirmedTreeStops.has(child) : confirmedDrained)
       ) {
-        unconfirmedChildren.get(id)?.delete(entry.child)
+        unconfirmedChildren.get(id)?.delete(child)
         if (unconfirmedChildren.get(id)?.size === 0) unconfirmedChildren.delete(id)
       }
       // 身份守卫:stop 期间可能有新 start 替换了条目,只删除自己持有的旧条目

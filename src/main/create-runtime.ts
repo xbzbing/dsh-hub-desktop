@@ -50,6 +50,7 @@ import { createPromptBroker } from './ssh/prompt-broker'
 import type { PromptBroker } from './ssh/prompt-broker'
 import { createHttpEndpoints } from './transport/http-endpoint'
 import type { HttpEndpointManager } from './transport/http-endpoint'
+import { killProcessTreeAndWait } from './transport/spawn'
 import type { InstanceProxy } from './proxy/instance-proxy'
 import { createSshTunnels } from './transport/ssh-tunnel'
 import type { SshTunnelManager } from './transport/ssh-tunnel'
@@ -318,6 +319,7 @@ export function createRuntimeController(deps: RuntimeControllerDeps): RuntimeCon
     store: deps.store,
     pathProbe,
     systemDsh,
+    killTreeAndWait: killProcessTreeAndWait,
     pnpmBinDir,
     nodeFallbackBinDir,
     // 登录 shell 完整环境继承开关：运行中改设置即时生效（下次启动实例时读取）。

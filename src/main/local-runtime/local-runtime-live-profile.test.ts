@@ -12,7 +12,7 @@ import { localInstance, makeFakeChild, makeFakeInstaller, readyLine } from './lo
 import type { FakeChild } from './local-runtime.testkit'
 import { canonicalProfilePath } from './profile-path'
 import type { Entry } from './entry'
-import type { SpawnLike } from '../transport/spawn'
+import type { SpawnLike, SpawnedProcess } from '../transport/spawn'
 
 const processState = vi.hoisted(() => ({
   waitExit: vi.fn(async () => true),
@@ -62,6 +62,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.useRealTimers()
+  vi.unstubAllGlobals()
   await Promise.all(managers.splice(0).map((manager) => manager.stopAll()))
   expect(dirname(resolve(dataRoot))).toBe(resolve(tmpdir()))
   await rm(dataRoot, { recursive: true, force: true })
@@ -492,6 +493,36 @@ describe('non-stopping plugin profile lease', () => {
     expect(h.children.every((child) => child.killCall.length === 0)).toBe(true)
     expect(h.manager.statusOf(h.instance.id)?.status).toBe('running')
     expect(processState.drain).not.toHaveBeenCalled()
+  })
+
+  it('clears the old Windows tree after a confirmed tree stop and allows a later live lease', async () => {
+    const killTreeAndWait = vi.fn(async (child: SpawnedProcess) => {
+      child.kill('SIGTERM')
+      return true
+    })
+    const h = harness({ killTreeAndWait })
+    await h.boot()
+    vi.stubGlobal('process', { ...process, platform: 'win32' })
+    await h.manager.stop(h.instance.id)
+    expect(killTreeAndWait).toHaveBeenCalledWith(h.children[0], 1)
+    await h.boot()
+    const lease = await h.manager.acquirePluginProfile(h.instance)
+    expect(lease.mode).toBe('live')
+    lease.release()
+  })
+
+  it('keeps an unconfirmed Windows tree blocking a later live lease', async () => {
+    const killTreeAndWait = vi.fn(async () => false)
+    const h = harness({ killTreeAndWait })
+    await h.boot()
+    vi.stubGlobal('process', { ...process, platform: 'win32' })
+    await h.manager.stop(h.instance.id)
+    expect(killTreeAndWait).toHaveBeenCalledWith(h.children[0], 1)
+    await h.boot()
+    await expect(h.manager.acquirePluginProfile(h.instance)).rejects.toMatchObject({
+      code: 'invalid-state'
+    })
+    expect(h.children[0]?.killCall).toEqual(['SIGTERM'])
   })
 
   it.each(['offline', 'live'] as const)(
