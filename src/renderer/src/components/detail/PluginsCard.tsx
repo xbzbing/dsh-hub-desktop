@@ -793,7 +793,8 @@ export default function PluginsCard(props: {
       setRowBusy(name, { upgrading: false })
       if (!result.ok) {
         logActivity(t('detail.plugin.log.upgradeFailed', { name, msg: result.message }))
-        toast('err', t('detail.plugin.upgradeFailed', { msg: result.message }))
+        // 标题只留插件名，失败原因与处置建议放明细行，避免长文案挤爆标题。
+        toast('err', t('detail.plugin.upgradeFailed', { msg: name }), result.message)
         pluginOperationFeedback.acknowledge(instanceId, operationId)
         return { ok: false, message: result.message }
       }
