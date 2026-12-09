@@ -184,7 +184,8 @@ describe('plugin preflight', () => {
     expect(log).toContain('===== dsh-hub-preflight @')
     expect(log).toContain('No matching version found for dsh-openviking-manager@0.9.0')
     expect(log).toContain('Progress: resolved 1')
-    expect(statSync(dayFile).mode & 0o777).toBe(0o600)
+    // Windows 不按 POSIX 位掩码报告文件模式，0600 断言只在 POSIX 上有意义。
+    if (process.platform !== 'win32') expect(statSync(dayFile).mode & 0o777).toBe(0o600)
   })
 
   it('still rejects with a classified failure when the log cannot be written', async () => {
