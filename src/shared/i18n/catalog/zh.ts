@@ -1051,6 +1051,20 @@ export const ZH_MESSAGES = {
   'main.plugin.phase.undoInstall': '撤销未完成的新安装',
   'main.plugin.preflight.running': '升级前依赖预检',
   'main.plugin.preflight.failed': '升级前依赖预检失败：{reason}；未改动当前版本',
+  'main.plugin.preflight.missingDepNpmjs':
+    '安装源 {registry} 上找不到 profile 已有依赖 {pkg}@{version}，与目标插件 {target} 无关；未改动当前版本。解决办法：核对该版本是否已在 npmjs 发布（可能刚发布或已撤回），确认后重试；pnpm 原文已写入日志目录的 plugin-operations.<日期>.log',
+  'main.plugin.preflight.missingDepNpmmirror':
+    '安装源 {registry} 上找不到 profile 已有依赖 {pkg}@{version}，与目标插件 {target} 无关；未改动当前版本。解决办法：该版本可能尚未同步到镜像，可在升级确认弹窗把安装源切换为「npmjs（官方源）」后重试；pnpm 原文已写入日志目录的 plugin-operations.<日期>.log',
+  'main.plugin.preflight.missingTargetNpmjs':
+    '安装源 {registry} 上没有 {target}@{version}；未改动当前版本。解决办法：核对该版本是否已在 npmjs 发布（可能刚发布或已撤回），确认后重试；pnpm 原文已写入日志目录的 plugin-operations.<日期>.log',
+  'main.plugin.preflight.missingTargetNpmmirror':
+    '安装源 {registry} 上没有 {target}@{version}；未改动当前版本。解决办法：确认版本号，或在升级确认弹窗把安装源切换为「npmjs（官方源）」后重试；pnpm 原文已写入日志目录的 plugin-operations.<日期>.log',
+  'main.plugin.preflight.supplyChainNpmjs':
+    '安装源 {registry} 上有依赖未通过供应链发布年龄校验（{passed}/{total} 条）；未改动当前版本。解决办法：相关依赖可能刚发布，稍后再重试；pnpm 原文已写入日志目录的 plugin-operations.<日期>.log',
+  'main.plugin.preflight.supplyChainNpmmirror':
+    '安装源 {registry} 上有依赖未通过供应链发布年龄校验（{passed}/{total} 条）；未改动当前版本。解决办法：镜像元数据可能滞后，可在升级确认弹窗把安装源切换为「npmjs（官方源）」后重试；pnpm 原文已写入日志目录的 plugin-operations.<日期>.log',
+  'main.plugin.preflight.network':
+    '依赖获取过程中发生网络失败（可能涉及安装源 {registry} 或其它依赖源）；未改动当前版本。解决办法：检查网络或代理后重试；pnpm 原文已写入日志目录的 plugin-operations.<日期>.log',
   'main.dsh.systemInstallStarted': 'npm 全局安装 {package}@{version}（{prefix}）',
   'main.dsh.systemInstallEntryMissing': '全局升级完成但未找到 dsh 入口：{entry}',
   'main.plugin.update.restoreFailed':

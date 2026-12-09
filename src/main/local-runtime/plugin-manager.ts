@@ -44,6 +44,7 @@ import { securityHardBlocked, securityNeedsAcknowledgement } from '@shared/plugi
 import { execFileResult } from './exec-file'
 import type { CommandRunner } from './exec-file'
 import { createPluginPreflight, PluginPreflightError } from './plugin-preflight'
+import { preflightFailureMessage } from './plugin-preflight-message'
 import type { PnpmInvocation } from './pnpm-invocation'
 import type { RuntimeInstaller } from './runtime-installer'
 import type { PathProbe } from './runtime-source'
@@ -524,7 +525,7 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
     return result
   }
 
-  /** 升级前只读解析预检：失败时拒绝升级，现有版本与 profile 文件保持不变。 */
+  /** 升级前依赖解析预检：失败时拒绝升级，现有版本与 profile 清单、锁文件保持不变。 */
   const preflightPlugin = options.pnpmPreflight
     ? createPluginPreflight({
         invocation: options.pnpmPreflight,
@@ -551,10 +552,7 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
       })
     } catch (error) {
       if (error instanceof PluginPreflightError)
-        throw new InstanceStoreError(
-          'invalid-state',
-          pluginMessage('main.plugin.preflight.failed', { reason: error.message })
-        )
+        throw new InstanceStoreError('invalid-state', preflightFailureMessage(error, registry))
       throw error
     }
   }

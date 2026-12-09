@@ -1126,6 +1126,20 @@ export const EN_MESSAGES = {
   'main.plugin.preflight.running': 'Checking the dependency tree before upgrading',
   'main.plugin.preflight.failed':
     'Pre-upgrade dependency preflight failed: {reason}. The current version was not changed.',
+  'main.plugin.preflight.missingDepNpmjs':
+    'Profile dependency {pkg}@{version} was not found on {registry}, unrelated to target plugin {target}. The current version was not changed. Fix: check whether that version is already published on npmjs (just published or unpublished), then retry. Full pnpm output was written to plugin-operations.<date>.log in the log directory.',
+  'main.plugin.preflight.missingDepNpmmirror':
+    'Profile dependency {pkg}@{version} was not found on {registry}, unrelated to target plugin {target}. The current version was not changed. Fix: the version may not be mirrored yet; switch the install source to npmjs in the upgrade confirmation dialog and retry. Full pnpm output was written to plugin-operations.<date>.log in the log directory.',
+  'main.plugin.preflight.missingTargetNpmjs':
+    '{target}@{version} is not available on {registry}. The current version was not changed. Fix: check whether that version is already published on npmjs (just published or unpublished), then retry. Full pnpm output was written to plugin-operations.<date>.log in the log directory.',
+  'main.plugin.preflight.missingTargetNpmmirror':
+    '{target}@{version} is not available on {registry}. The current version was not changed. Fix: double-check the version, or switch the install source to npmjs in the upgrade confirmation dialog and retry. Full pnpm output was written to plugin-operations.<date>.log in the log directory.',
+  'main.plugin.preflight.supplyChainNpmjs':
+    'Some dependencies on {registry} did not pass the supply-chain release-age check ({passed}/{total} entries). The current version was not changed. Fix: the dependencies may have just been published; retry later. Full pnpm output was written to plugin-operations.<date>.log in the log directory.',
+  'main.plugin.preflight.supplyChainNpmmirror':
+    'Some dependencies on {registry} did not pass the supply-chain release-age check ({passed}/{total} entries). The current version was not changed. Fix: the mirror metadata may lag behind; switch the install source to npmjs in the upgrade confirmation dialog and retry. Full pnpm output was written to plugin-operations.<date>.log in the log directory.',
+  'main.plugin.preflight.network':
+    'A network error occurred while fetching dependencies; the install source {registry} or another source may be involved. The current version was not changed. Fix: check your network or proxy and retry. Full pnpm output was written to plugin-operations.<date>.log in the log directory.',
   'main.dsh.systemInstallStarted': 'npm global install {package}@{version} ({prefix})',
   'main.dsh.systemInstallEntryMissing':
     'Global upgrade finished but the dsh entry was not found: {entry}',

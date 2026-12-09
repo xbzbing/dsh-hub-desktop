@@ -1,8 +1,17 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createPluginPreflight, PluginPreflightError } from './plugin-preflight'
+import { localDay } from '../rotating-log'
 import type { CommandRunner } from './exec-file'
 
 const roots: string[] = []
@@ -137,5 +146,93 @@ describe('plugin preflight', () => {
     expect(run.mock.calls[0]?.[1].some((argument) => argument.startsWith('--registry='))).toBe(
       false
     )
+  })
+
+  it('classifies a missing dependency version and writes the raw output to the operation log', async () => {
+    const dir = profile({ 'package.json': manifest })
+    const stderr = [
+      '× adding a new package',
+      '╰─▶ Failed to resolve dependency tree: No matching version found for dsh-openviking-manager@0.9.0 while fetching it from https://registry.npmmirror.com/',
+      'help: The latest release of dsh-openviking-manager is "0.8.0".'
+    ].join('\n')
+    const run = vi.fn<CommandRunner>(async () => ({
+      code: 1,
+      stdout: 'Progress: resolved 1',
+      stderr
+    }))
+    await expect(
+      preflightWith(run)({
+        profileDir: dir,
+        spec: 'dsh-genui@0.18.0',
+        registry: 'https://registry.npmmirror.com'
+      })
+    ).rejects.toMatchObject({
+      failure: {
+        kind: 'missing-version',
+        packageName: 'dsh-openviking-manager',
+        packageVersion: '0.9.0',
+        spec: 'dsh-genui@0.18.0'
+      }
+    })
+    const dayFile = join(
+      dir,
+      '.plugin-manager',
+      'logs',
+      `plugin-operations.${localDay(new Date())}.log`
+    )
+    const log = readFileSync(dayFile, 'utf8')
+    expect(log).toContain('===== dsh-hub-preflight @')
+    expect(log).toContain('No matching version found for dsh-openviking-manager@0.9.0')
+    expect(log).toContain('Progress: resolved 1')
+    expect(statSync(dayFile).mode & 0o777).toBe(0o600)
+  })
+
+  it('still rejects with a classified failure when the log cannot be written', async () => {
+    const dir = profile({ 'package.json': manifest })
+    // .plugin-manager 被文件占位：追加日志必然失败，但预检结论不受影响。
+    writeFileSync(join(dir, '.plugin-manager'), 'not a directory')
+    const run = vi.fn<CommandRunner>(async () => ({
+      code: 1,
+      stdout: '',
+      stderr: 'No matching version found for some-dep@1.0.0 while fetching it'
+    }))
+    await expect(
+      preflightWith(run)({ profileDir: dir, spec: 'target@1.0.0' })
+    ).rejects.toMatchObject({ failure: { kind: 'missing-version', packageName: 'some-dep' } })
+    expect(run).toHaveBeenCalled()
+  })
+
+  it('extracts scoped package names from the missing-version failure', async () => {
+    const dir = profile({ 'package.json': manifest })
+    const run = vi.fn<CommandRunner>(async () => ({
+      code: 1,
+      stdout: '',
+      stderr: 'No matching version found for @scope/pkg@1.2.3 while fetching it'
+    }))
+    await expect(
+      preflightWith(run)({ profileDir: dir, spec: 'target@1.0.0' })
+    ).rejects.toMatchObject({
+      failure: { kind: 'missing-version', packageName: '@scope/pkg', packageVersion: '1.2.3' }
+    })
+  })
+
+  it('classifies supply-chain and network failures', async () => {
+    const dir = profile({ 'package.json': manifest })
+    const chain = vi.fn<CommandRunner>(async () => ({
+      code: 1,
+      stdout: '',
+      stderr: '✗ Lockfile failed supply-chain policy check (108/328 entries in 283ms)'
+    }))
+    await expect(
+      preflightWith(chain)({ profileDir: dir, spec: 'target@1.0.0' })
+    ).rejects.toMatchObject({ failure: { kind: 'supply-chain', passed: 108, total: 328 } })
+    const network = vi.fn<CommandRunner>(async () => ({
+      code: 1,
+      stdout: '',
+      stderr: 'ERR_PNPM_RESOLVING_NPM_RESOLVER_NETWORK_ERROR: fetch failed'
+    }))
+    await expect(
+      preflightWith(network)({ profileDir: dir, spec: 'target@1.0.0' })
+    ).rejects.toMatchObject({ failure: { kind: 'network' } })
   })
 })
