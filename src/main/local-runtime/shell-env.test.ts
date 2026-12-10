@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { CommandResult, CommandRunner } from './exec-file'
-import { PROTECTED_KEYS, createShellEnvResolver, mergeShellEnv, resolveShellEnv } from './shell-env'
+import {
+  PROTECTED_KEYS,
+  createShellEnvResolver,
+  mergeShellEnv,
+  resolveBaseEnv,
+  resolveShellEnv
+} from './shell-env'
 
 function runReturning(result: CommandResult | (() => Promise<CommandResult>)): CommandRunner {
   return vi.fn(typeof result === 'function' ? result : async () => result)
@@ -99,6 +105,94 @@ describe('mergeShellEnv（合并登录 shell 环境）', () => {
     const merged = mergeShellEnv(base, null, 'darwin')
     expect(merged).toEqual(base)
     expect(merged).not.toBe(base)
+  })
+})
+
+describe('resolveBaseEnv（子进程基础环境，与实例启动同源）', () => {
+  const base: NodeJS.ProcessEnv = { PATH: '/usr/bin:/bin' }
+
+  it('完整 shell 环境可用时用它，登录 PATH 不再解析', async () => {
+    const loginPath = vi.fn(async () => '/login/bin')
+    const env = await resolveBaseEnv({
+      base,
+      inherit: true,
+      shellEnv: async () => new Map([['PATH', '/nvm/node/bin:/usr/bin']]),
+      loginPath,
+      platform: 'darwin'
+    })
+    // 只有 .zshrc 装配的目录（nvm 等）也能解析到；与 base 去重保序
+    expect(env.PATH).toBe('/nvm/node/bin:/usr/bin:/bin')
+    expect(loginPath).not.toHaveBeenCalled()
+  })
+
+  it('关闭继承时只用登录 PATH', async () => {
+    const shellEnv = vi.fn(async () => new Map([['PATH', '/nvm/node/bin']]))
+    const env = await resolveBaseEnv({
+      base,
+      inherit: false,
+      shellEnv,
+      loginPath: async () => '/opt/homebrew/bin:/usr/bin',
+      platform: 'darwin'
+    })
+    expect(env.PATH).toBe('/opt/homebrew/bin:/usr/bin:/bin')
+    expect(shellEnv).not.toHaveBeenCalled()
+  })
+
+  it('完整 shell 环境解析失败 → 回退登录 PATH；有 shell 环境但无 PATH → 保持 base', async () => {
+    const rejected = await resolveBaseEnv({
+      base,
+      inherit: true,
+      shellEnv: () => Promise.reject(new Error('boom')),
+      loginPath: async () => '/login/bin',
+      platform: 'darwin'
+    })
+    expect(rejected.PATH).toBe('/login/bin:/usr/bin:/bin')
+    // 与实例启动同一口径：shell 环境解析成功即视为权威，不再叠加登录 PATH。
+    const noPath = await resolveBaseEnv({
+      base,
+      inherit: true,
+      shellEnv: async () => new Map([['FOO', 'bar']]),
+      loginPath: async () => '/login/bin',
+      platform: 'darwin'
+    })
+    expect(noPath.PATH).toBe('/usr/bin:/bin')
+    expect(noPath.FOO).toBe('bar')
+  })
+
+  it('每次调用都向调用方取一次 shell 环境（缓存由调用方持有），刷新缓存后即生效', async () => {
+    const shellEnv = vi.fn(async () => new Map([['PATH', '/nvm/node/bin']]))
+    const options = {
+      base,
+      inherit: true,
+      shellEnv,
+      loginPath: async () => null,
+      platform: 'darwin' as const
+    }
+    await resolveBaseEnv(options)
+    await resolveBaseEnv(options)
+    expect(shellEnv).toHaveBeenCalledTimes(2)
+  })
+
+  it('基础 PATH 为空串时不产出前导分隔符', async () => {
+    const env = await resolveBaseEnv({
+      base: { PATH: '' },
+      inherit: false,
+      shellEnv: async () => null,
+      loginPath: async () => '/login/bin',
+      platform: 'darwin'
+    })
+    expect(env.PATH).toBe('/login/bin')
+  })
+
+  it('两侧都不可用（Windows 无 shell 环境且注册表读取失败）→ 保持基础 PATH', async () => {
+    const env = await resolveBaseEnv({
+      base: { PATH: 'C:\\Windows\\system32;C:\\Windows' },
+      inherit: true,
+      shellEnv: async () => null,
+      loginPath: async () => null,
+      platform: 'win32'
+    })
+    expect(env.PATH).toBe('C:\\Windows\\system32;C:\\Windows')
   })
 })
 

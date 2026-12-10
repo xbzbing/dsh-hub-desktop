@@ -262,6 +262,38 @@ describe('npm 全局原位升级', () => {
     ).rejects.not.toThrow(/secret/)
   })
 
+  it('安装子进程沿用探测 npm 时用的 PATH（lifecycle 脚本能解析到同一 node）', async () => {
+    const bin = '/home/x/.nvm/versions/node/v22/bin'
+    const cli = '/home/x/.nvm/versions/node/v22/lib/node_modules/npm/bin/npm-cli.js'
+    const entry = '/home/x/.local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js'
+    const files = new Set([`${bin}/npm`, `${bin}/node`, cli, entry])
+    const calls: { options?: { env?: NodeJS.ProcessEnv } }[] = []
+    const run = vi.fn(async (_command: string, _args: string[], options?: unknown) => {
+      calls.push({ options: options as { env?: NodeJS.ProcessEnv } })
+      return { code: 0, stdout: '', stderr: '' }
+    })
+    const instance = createSystemDshInstaller({
+      platform: 'linux',
+      cwd: '/home/user',
+      // Hub 继承的最小 PATH 里没有 node，真正的目录只出现在探测用的 PATH 里。
+      env: { PATH: '/usr/bin:/bin' },
+      path: async () => bin,
+      exists: (candidate) => files.has(candidate),
+      realpath: async (candidate) =>
+        candidate === `${bin}/npm`
+          ? cli
+          : candidate === '/home/x/.local/bin/dsh'
+            ? entry
+            : candidate,
+      run
+    })
+    const install = await instance.detect('/home/x/.local/bin/dsh')
+    expect(install.mode).toBe('npm-global')
+    if (install.mode !== 'npm-global') throw new Error('unreachable')
+    await instance.install({ install, version: '0.2.3' })
+    expect(calls[0]?.options?.env?.PATH).toBe(bin)
+  })
+
   it('安装成功但入口不存在 → 明确报错，不当作成功', async () => {
     const run = vi.fn(async () => ({ code: 0, stdout: '', stderr: '' }))
     await expect(

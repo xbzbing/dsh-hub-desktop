@@ -216,10 +216,16 @@ export function createSystemDshInstaller(
   const realpathOf = options.realpath ?? realpath
   const env = options.env ?? process.env
   const timeoutMs = options.timeoutMs ?? 15 * 60_000
+  /**
+   * detect 实际用于找 npm 的 PATH。安装子进程沿用它，否则 `#!/usr/bin/env node` 这类
+   * lifecycle 脚本会按 Hub 继承的最小 PATH 解析，nvm 里的 node 找不到。
+   */
+  let detectedPath: string | null = null
   const resolveNpm =
     options.resolveNpm ??
     (async () => {
       const path = options.path ? await options.path() : (env.PATH ?? '')
+      detectedPath = path
       return resolveSystemNpm({
         path,
         platform,
@@ -259,7 +265,11 @@ export function createSystemDshInstaller(
       })
     )
     const result = await run(install.npm.command, args, {
-      env: { ...env, ...install.npm.env },
+      env: {
+        ...env,
+        ...(detectedPath === null ? {} : { PATH: detectedPath }),
+        ...install.npm.env
+      },
       cwd: options.cwd ?? homedir(),
       timeoutMs,
       // http 级别会逐条打印下载；放大捕获上限，避免长日志把安装本身判成失败。

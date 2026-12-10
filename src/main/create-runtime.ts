@@ -31,7 +31,8 @@ import { isNativePnpmExecutable, runCommand, spawnPnpm } from './local-runtime/p
 import { resolveE2ERuntimeRegistry } from './local-runtime/runtime-e2e-registry'
 import { assertNativePnpmProfile } from './local-runtime/pnpm-profile-compatibility'
 import { createPluginManager } from './local-runtime/plugin-manager'
-import { mergeLoginPath, resolveLoginPathOnce } from './local-runtime/login-path'
+import { resolveLoginPathOnce } from './local-runtime/login-path'
+import { resolveBaseEnv, resolveShellEnvOnce } from './local-runtime/shell-env'
 import { configurePluginMessages, pluginMessage } from './local-runtime/plugin-messages'
 import { acquirePluginMutationProfile } from './local-runtime/plugin-profile-admission'
 import { createPluginSecurityChecker } from './local-runtime/plugin-security'
@@ -193,13 +194,20 @@ export function createRuntimeController(deps: RuntimeControllerDeps): RuntimeCon
   }
   const pathProbe = createPathProbe()
   /**
-   * 系统 dsh 的 npm 全局原位升级：npm 从登录 PATH 里找（GUI 启动也能看到 nvm/Homebrew），
-   * 找不到就不开放代管。安装只写探测到的 npm 全局 prefix，不动 Hub 自有运行时。
+   * 系统 dsh 的 npm 全局原位升级：npm 的查找范围与实例启动同源——先看完整登录 shell
+   * 环境（nvm/asdf 等只在 .zshrc/.bashrc 里装配的目录），再退回登录 PATH；找不到就不开放代管。
+   * 安装只写探测到的 npm 全局 prefix，不动 Hub 自有运行时。
    */
   const systemDsh = createSystemDshInstaller({
     path: async () => {
-      const loginPath = await resolveLoginPathOnce().catch(() => null)
-      return mergeLoginPath(process.env.PATH ?? '', loginPath ?? '', process.platform)
+      const env = await resolveBaseEnv({
+        base: process.env,
+        inherit: deps.readSettings().inheritShellEnv,
+        shellEnv: resolveShellEnvOnce,
+        loginPath: resolveLoginPathOnce,
+        platform: process.platform
+      })
+      return env.PATH ?? ''
     },
     registry: () => runtimeRegistry() || undefined
   })

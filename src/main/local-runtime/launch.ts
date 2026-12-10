@@ -12,8 +12,7 @@ import { listInstalledVersions, type RuntimeInstaller } from './runtime-installe
 import { followsSystemDsh } from './dsh-source-policy'
 import { resolveCmdShim } from './cmd-shim'
 import { planRuntimeSource, type PathProbe } from './runtime-source'
-import { mergeLoginPath } from './login-path'
-import { mergeShellEnv } from './shell-env'
+import { resolveBaseEnv } from './shell-env'
 import { withBundledPnpmPath, withPnpmVersionPin } from '../shell/bundled-pnpm'
 import type { StatusBus } from '../transport/status-bus'
 import type { SpawnInvocation, SpawnLike } from '../transport/spawn'
@@ -54,23 +53,21 @@ function formatCommandLine(invocation: Pick<SpawnInvocation, 'command' | 'args'>
 /**
  * 解析子进程的基础环境（不含 node 目录前置与 DSH_HOME，那两步由调用方叠加）。
  *
- * 默认合并当前用户登录 shell 的完整环境（含 .zshrc/.bashrc 的 export，受保护键除外）；
- * 关闭开关、非 zsh/bash 或解析失败/超时时，回退到仅合并登录 PATH。与用户终端解析结果一致。
+ * 策略本身在 `shell-env.ts`（与插件命令、系统 npm 查找共用），这里只补本管线的默认来源：
+ * 进程环境为底、登录 shell 解析与登录 PATH 回退由调用方注入。
  */
-async function resolveBaseEnv(deps: {
+function resolveLaunchBaseEnv(deps: {
   inherit: boolean
   shellEnv: () => Promise<Map<string, string> | null>
   loginPath: () => Promise<string | null>
 }): Promise<NodeJS.ProcessEnv> {
-  const shellEnvMap = deps.inherit ? await deps.shellEnv().catch(() => null) : null
-  if (shellEnvMap !== null) {
-    return mergeShellEnv(process.env, shellEnvMap, process.platform)
-  }
-  const loginEnvPath = await deps.loginPath().catch(() => null)
-  return {
-    ...process.env,
-    PATH: mergeLoginPath(process.env.PATH ?? '', loginEnvPath, process.platform)
-  }
+  return resolveBaseEnv({
+    base: process.env,
+    inherit: deps.inherit,
+    shellEnv: deps.shellEnv,
+    loginPath: deps.loginPath,
+    platform: process.platform
+  })
 }
 
 function logTail(entry: Entry, lines = 6): string {
@@ -346,9 +343,9 @@ export function createLauncher(deps: LauncherDeps): Launcher {
     // 校验，不在白名单的 Electron 启动即以 code=1 退出；真实 node 不受该限制。
     const runtimeNode = resolveNode(scriptPath)
     const nodeArgs = nodeInvocation.args
-    // 环境构造：登录 shell 完整环境 / 仅 PATH（见 resolveBaseEnv）；node 目录始终前置，
+    // 环境构造：登录 shell 完整环境 / 仅 PATH（见 resolveLaunchBaseEnv）；node 目录始终前置，
     // 保证 dsh 自己 spawn 的子进程解析到同一个 node。
-    const baseEnv = await resolveBaseEnv({ inherit: inheritShellEnv(), shellEnv, loginPath })
+    const baseEnv = await resolveLaunchBaseEnv({ inherit: inheritShellEnv(), shellEnv, loginPath })
     const basePath = baseEnv.PATH ?? ''
     // 真实 Node 目录优先于应用兜底；所有平台都优先使用随包原生 pnpm，
     // 既有 profile 的包变更由只读布局闸门检查，不通过切换系统 pnpm 绕过。
