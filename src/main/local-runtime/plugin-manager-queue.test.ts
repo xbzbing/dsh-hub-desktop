@@ -164,6 +164,60 @@ describe('confirmed upgrades through the real manager queue', () => {
     await fixture.manager.stopUpgradeQueueAdmission()
   })
 
+  it('logs the changed confirmation field without logging report values', async () => {
+    const fixture = setup()
+    await fixture.checked()
+    let phase: 'before' | 'after' = 'before'
+    fixture.check.mockImplementation(async (input) => {
+      const report = disabledSecurityReport(input.spec)
+      return {
+        ...report,
+        verdict: 'pass' as const,
+        fingerprint: 'sha512-test-artifact',
+        essentialComplete: true,
+        checks: [
+          {
+            id: 'reputation',
+            level: 'pass' as const,
+            code: phase === 'before' ? 'reputation.established' : 'reputation.new',
+            params: {},
+            findingCodes: []
+          }
+        ],
+        facts: { ...report.facts, registry: input.registry }
+      }
+    })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      const approval = await fixture.preview('beta-plugin')
+      phase = 'after'
+      await fixture.manager.enqueueUpgrade(fixture.instance, {
+        approvalId: approval.approvalId,
+        operationId: randomUUID(),
+        securityAcknowledged: false,
+        compatibilityAcknowledged: false
+      })
+      await fixture.manager.drainUpgradeQueues()
+      expect(
+        (await fixture.manager.operations(fixture.instance)).find(
+          (row) => row.name === 'beta-plugin'
+        )
+      ).toMatchObject({
+        phase: 'error',
+        pauseReason: { code: 'confirmation-changed' }
+      })
+      const diagnostic = warn.mock.calls
+        .map(([message]) => String(message))
+        .find((message) => message.includes('升级确认条件变化'))
+      expect(diagnostic).toContain('checks.reputation.code')
+      expect(diagnostic).not.toContain('reputation.established')
+      expect(diagnostic).not.toContain('reputation.new')
+    } finally {
+      warn.mockRestore()
+      await fixture.manager.stopUpgradeQueueAdmission()
+    }
+  })
+
   it('new risk after preparation is rejected by the private cutover check before removal', async () => {
     const fixture = setup()
     await fixture.checked()

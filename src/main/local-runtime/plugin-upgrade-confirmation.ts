@@ -97,44 +97,88 @@ interface Dependencies {
 }
 
 /** 不把报告日期或取数耗时当作授权变化；包体与决策相关风险必须完全一致。 */
-export function upgradeConfirmationDigest(value: Confirmation): string {
+function confirmationSummary(value: Confirmation) {
   const { previous, plan, report } = value
+  return {
+    profile: value.profile,
+    context: value.context,
+    entry: value.entry,
+    from: previous.version,
+    source: previous.installSource,
+    enabled: previous.enabled,
+    target: plan.installSpec,
+    registry: value.registry,
+    compatible: plan.compatible,
+    dshPeer: plan.dshPeer,
+    dshVersion: plan.dshVersion,
+    integrity: value.integrity,
+    fingerprint: report.fingerprint,
+    verdict: report.verdict,
+    essentialComplete: report.essentialComplete,
+    partial: report.partial,
+    checks: report.checks.map(({ id, code, level, params }) => ({
+      id,
+      code,
+      level,
+      params: id === 'reputation' ? undefined : params
+    })),
+    findings: report.findings
+      .map(({ code, level, refs }) => ({ code, level, refs: [...refs].sort() }))
+      .sort((a, b) => a.code.localeCompare(b.code)),
+    publisher: report.facts.publisher,
+    maintainers: [...report.facts.maintainers].sort(),
+    scripts: report.facts.installScripts,
+    nativeModules: report.facts.nativeModules,
+    sources: report.facts.nonRegistryDependencies
+  }
+}
+
+export function upgradeConfirmationDigest(value: Confirmation): string {
   return createHash('sha256')
-    .update(
-      JSON.stringify({
-        profile: value.profile,
-        context: value.context,
-        entry: value.entry,
-        from: previous.version,
-        source: previous.installSource,
-        enabled: previous.enabled,
-        target: plan.installSpec,
-        registry: value.registry,
-        compatible: plan.compatible,
-        dshPeer: plan.dshPeer,
-        dshVersion: plan.dshVersion,
-        integrity: value.integrity,
-        fingerprint: report.fingerprint,
-        verdict: report.verdict,
-        essentialComplete: report.essentialComplete,
-        partial: report.partial,
-        checks: report.checks.map(({ id, code, level, params }) => ({
-          id,
-          code,
-          level,
-          params: id === 'reputation' ? undefined : params
-        })),
-        findings: report.findings
-          .map(({ code, level, refs }) => ({ code, level, refs: [...refs].sort() }))
-          .sort((a, b) => a.code.localeCompare(b.code)),
-        publisher: report.facts.publisher,
-        maintainers: [...report.facts.maintainers].sort(),
-        scripts: report.facts.installScripts,
-        nativeModules: report.facts.nativeModules,
-        sources: report.facts.nonRegistryDependencies
-      })
-    )
+    .update(JSON.stringify(confirmationSummary(value)))
     .digest('hex')
+}
+
+function plainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function collectChangedPaths(
+  before: unknown,
+  after: unknown,
+  path: string,
+  changed: string[]
+): void {
+  if (Object.is(before, after)) return
+  if (Array.isArray(before) && Array.isArray(after)) {
+    const length = Math.max(before.length, after.length)
+    for (let index = 0; index < length; index += 1)
+      collectChangedPaths(before[index], after[index], `${path}[${index}]`, changed)
+    return
+  }
+  if (plainObject(before) && plainObject(after)) {
+    const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])].sort()
+    for (const key of keys)
+      collectChangedPaths(before[key], after[key], path === '' ? key : `${path}.${key}`, changed)
+    return
+  }
+  changed.push(path)
+}
+
+/** 只返回变化的摘要字段路径，不返回字段值；check 按 id 标识，便于定位安全检查差异。 */
+function upgradeConfirmationChanges(before: Confirmation, after: Confirmation): string[] {
+  const approved = confirmationSummary(before)
+  const current = confirmationSummary(after)
+  const approvedChecks = Object.fromEntries(approved.checks.map(({ id, ...check }) => [id, check]))
+  const currentChecks = Object.fromEntries(current.checks.map(({ id, ...check }) => [id, check]))
+  const changed: string[] = []
+  collectChangedPaths(
+    { ...approved, checks: approvedChecks },
+    { ...current, checks: currentChecks },
+    '',
+    changed
+  )
+  return changed
 }
 
 /** 主进程拥有的单项授权、稳定目录缓存和执行前复核；没有跨重启恢复路径。 */
@@ -320,6 +364,13 @@ export function createPluginUpgradeConfirmations(deps: Dependencies) {
       throw error
     }
     if (upgradeConfirmationDigest(current) !== upgradeConfirmationDigest(approval)) {
+      const changed = upgradeConfirmationChanges(approval, current)
+      const shown = changed.slice(0, 20)
+      console.warn(
+        `[plugin] 升级确认条件变化 ${approval.plan.installSpec}：` +
+          `${shown.length > 0 ? shown.join(', ') : '摘要不一致'}` +
+          (changed.length > shown.length ? ` 等 ${changed.length} 项` : '')
+      )
       baselines.delete(cacheKey(approval.instance, approval.previous.name, registry))
       throw new PluginQueueConfirmationChangedError()
     }
