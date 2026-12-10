@@ -388,7 +388,7 @@ export const ZH_MESSAGES = {
   'detail.version.reason.runtimeExternal': '外部接管的 dsh 由你自行管理',
   'detail.version.reason.globalUnmanaged': '系统 dsh 不是 npm 全局安装，请使用原安装器手动升级',
   'detail.version.reason.globalNpmMissing':
-    '系统 dsh 是 npm 全局安装，但找不到可用的系统 npm；请安装 npm 或在登录环境 PATH 中提供它，到设置里点「刷新环境缓存」后回来重新检查',
+    '系统 dsh 是 npm 全局安装，但找不到可用的系统 npm；请安装 npm，或让登录 shell 环境（nvm、asdf 等通常在 .zshrc 里装配）能解析到它，到设置里点「刷新环境缓存」后回来重新检查',
   'detail.version.systemNpmGlobal':
     '系统 dsh（npm 全局：{prefix}）将由 Hub 用系统 npm 原位升级，使用该 dsh 的终端与实例会跟随。',
   'detail.plugin.title': '插件管理',

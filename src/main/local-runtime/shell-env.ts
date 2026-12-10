@@ -117,6 +117,42 @@ export function mergeShellEnv(
 }
 
 /**
+ * 子进程基础环境的解析输入。实例启动、`dsh plugin` 转发与系统 npm 查找共用这条策略，
+ * 免得三处各自维护一套回退顺序（PATH 是否含 nvm/asdf 这类目录会因此不一致）。
+ */
+export interface BaseEnvOptions {
+  /** 待合并的基础环境（缺省进程环境；GUI 启动只有 launchd 给的最小 PATH）。 */
+  base?: NodeJS.ProcessEnv
+  /** 是否合并完整登录 shell 环境（设置项 inheritShellEnv）。 */
+  inherit: boolean
+  shellEnv: () => Promise<Map<string, string> | null>
+  /** 完整 shell 环境不可用（关闭继承、非 zsh/bash、超时）时的回退来源。 */
+  loginPath: () => Promise<string | null>
+  platform?: NodeJS.Platform
+}
+
+/**
+ * 解析子进程基础环境：优先合并完整登录 shell 环境（含 `.zshrc`/`.bashrc` 的 export），
+ * 回退到仅合并登录 PATH；PATH 一律经 `mergeLoginPath` 前置去重，不整体替换。
+ *
+ * 只在 `.zshrc`/`.bashrc` 里装配的工具链（nvm、asdf 等）只有完整环境才看得见，
+ * 只看登录 PATH 会得出「实例里能跑的 npm，版本面板却说找不到」。Windows 没有 `-l -i`
+ * 解析，shellEnv 恒为 null，直接回退到 `loginPath` 提供的注册表 PATH。
+ * shell 环境解析失败按不可用处理，绝不把启动流程卡在等 shell 上。
+ */
+export async function resolveBaseEnv(options: BaseEnvOptions): Promise<NodeJS.ProcessEnv> {
+  const base = options.base ?? process.env
+  const platform = options.platform ?? process.platform
+  const shellEnvMap = options.inherit ? await options.shellEnv().catch(() => null) : null
+  if (shellEnvMap !== null) return mergeShellEnv(base, shellEnvMap, platform)
+  const loginPath = await options.loginPath().catch(() => null)
+  return {
+    ...base,
+    PATH: mergeLoginPath(base.PATH ?? '', loginPath, platform)
+  }
+}
+
+/**
  * 进程内缓存的解析器：解析有启动开销，结果只在应用生命周期内有意义；失败同样缓存为 null。
  * `.invalidate()` 清掉缓存令下次取值重新解析（用户装了新工具后无需重启 app 即可生效）。
  */

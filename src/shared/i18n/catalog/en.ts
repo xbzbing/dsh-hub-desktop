@@ -414,7 +414,7 @@ export const EN_MESSAGES = {
   'detail.version.reason.globalUnmanaged':
     'System dsh is not an npm global install; upgrade it with its original installer',
   'detail.version.reason.globalNpmMissing':
-    'System dsh is an npm global install, but no usable system npm was found; install npm or add it to the login PATH, refresh the environment cache in Settings, then check again',
+    'System dsh is an npm global install, but no usable system npm was found; install npm, or make it resolvable from the login shell environment (nvm, asdf and similar are usually set up in .zshrc), refresh the environment cache in Settings, then check again',
   'detail.version.systemNpmGlobal':
     'System dsh (npm global: {prefix}) will be upgraded in place by Hub using system npm; terminals and instances using it will follow.',
   'detail.plugin.title': 'Plugins',

@@ -14,8 +14,7 @@ import { pluginRegistryArguments, pluginRegistryEnvironment } from './plugin-reg
 import type { LocalInstance, PluginRegistryOption } from '@shared/contracts'
 import { InstanceStoreError } from '../registry/instance-store'
 import { withBundledPnpmPath, withPnpmVersionPin } from '../shell/bundled-pnpm'
-import { mergeLoginPath } from './login-path'
-import { mergeShellEnv } from './shell-env'
+import { resolveBaseEnv } from './shell-env'
 import type { CommandResult, CommandRunner } from './exec-file'
 import {
   createManagedPluginCommandRunner,
@@ -95,17 +94,20 @@ export function createPluginCommandRunner(deps: PluginCommandDeps): PluginComman
    * 关闭开关 / 解析失败时回退到仅合并登录 PATH。与本机实例启动同源——保证打包后 GUI
    * 启动也能解析到 pnpm/node（`dsh plugin` 转发 pnpm 需要它们在 PATH 上）。
    */
-  async function resolveBaseEnv(): Promise<NodeJS.ProcessEnv> {
-    const shellEnvMap = deps.inheritShellEnv() ? await deps.shellEnv().catch(() => null) : null
-    if (shellEnvMap !== null) return mergeShellEnv(process.env, shellEnvMap)
-    const loginEnvPath = await deps.loginPath().catch(() => null)
-    return { ...process.env, PATH: mergeLoginPath(process.env.PATH ?? '', loginEnvPath) }
+  function resolvePluginBaseEnv(): Promise<NodeJS.ProcessEnv> {
+    return resolveBaseEnv({
+      base: process.env,
+      inherit: deps.inheritShellEnv(),
+      shellEnv: deps.shellEnv,
+      loginPath: deps.loginPath,
+      platform: process.platform
+    })
   }
 
   async function resolveEnvironment(instance: LocalInstance, entry: string) {
     const { home, profile } = deps.homeAndProfile(instance)
     const node = deps.resolveNode(entry)
-    const baseEnv = await resolveBaseEnv()
+    const baseEnv = await resolvePluginBaseEnv()
     const basePath = baseEnv.PATH ?? ''
     const nodeAndBase = node !== null ? `${dirname(node)}${delimiter}${basePath}` : basePath
     const nodePath = deps.nodeFallbackBinDir
