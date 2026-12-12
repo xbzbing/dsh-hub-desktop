@@ -1267,6 +1267,23 @@ export const EN_MESSAGES = {
   'main.plugin.runtime.treeUnknown':
     'The instance process tree exit cannot be confirmed; plugin updates are blocked',
   'main.plugin.runtime.notStopped': 'The instance has not stopped; plugin updates are blocked',
+  /** A rejected runtime lease: the sentence names one cause, the exact check goes to the main log. */
+  'main.plugin.runtime.leaseRejected':
+    'Cannot verify the instance runtime state ({reason}); plugin changes have been blocked',
+  'main.plugin.lease.reason.notRunning': 'the instance has not reached the running state',
+  'main.plugin.lease.reason.notReady': 'the runtime entry is not ready yet or is stopping',
+  'main.plugin.lease.reason.external':
+    'the instance was adopted by an external dsh, or Hub has no runtime entry to verify',
+  'main.plugin.lease.reason.child':
+    'the child process started for this run exited or cannot be confirmed',
+  'main.plugin.lease.reason.entry':
+    'the launch entry does not match the runtime evidence Hub recorded (wrapper or dsh version)',
+  'main.plugin.lease.reason.versionMismatch':
+    'the running dsh {running} differs from the currently resolved entry {entry}; restart the instance and retry',
+  'main.plugin.lease.reason.busy':
+    'the same profile still has a pending start, a runtime upgrade, or another running instance',
+  'main.plugin.lease.reason.record': 'the instance record or profile ownership changed',
+  'main.plugin.lease.reason.lease': 'the runtime lease was replaced',
 
   // —— 主进程：版本目录与安装资源验证 ——
   'main.plugin.catalog.invalidName':

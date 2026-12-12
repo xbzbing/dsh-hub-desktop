@@ -75,6 +75,7 @@ import {
   type PluginManagedCommandRunner
 } from './plugin-managed-command'
 import { comparePluginVersions, pluginSemver } from './plugin-version-compatibility'
+import { rejectPluginLease } from './plugin-lease-guard'
 import type { AutoDisabledPlugin, PluginPublishedSnapshot, PluginStateStore } from './plugin-state'
 import { createRegistryMetadataReader } from './plugin-registry-meta'
 import { createDshEntryResolver } from './plugin-dsh-entry'
@@ -431,10 +432,11 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
         await request.lease.assertCurrent()
         if (assertPnpmProfile) {
           if (!request.entry)
-            throw new InstanceStoreError(
-              'invalid-state',
-              pluginMessage('main.plugin.runtime.unknown')
-            )
+            throw rejectPluginLease({
+              reason: 'entry',
+              check: 'live-entry-missing',
+              evidence: { profile: request.lease.profileDir }
+            })
           await assertPnpmProfile(request.lease.profileDir, request.entry)
         }
         inventory.invalidate(request.lease.profileDir)
@@ -451,10 +453,11 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
           await request.lease.assertCurrent()
           if (assertPnpmProfile) {
             if (!request.entry)
-              throw new InstanceStoreError(
-                'invalid-state',
-                pluginMessage('main.plugin.runtime.unknown')
-              )
+              throw rejectPluginLease({
+                reason: 'entry',
+                check: 'live-entry-missing',
+                evidence: { profile: request.lease.profileDir }
+              })
             await assertPnpmProfile(request.lease.profileDir, request.entry)
           }
           inventory.invalidate(request.lease.profileDir)
@@ -1370,10 +1373,13 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
             await assertPnpmProfile?.(lease?.profileDir ?? profileKey(instance), entry.entry)
             if (lease?.mode === 'live') {
               if (lease.version !== entry.version) {
-                throw new InstanceStoreError(
-                  'invalid-state',
-                  pluginMessage('main.plugin.runtime.unknown')
-                )
+                throw rejectPluginLease({
+                  reason: 'versionMismatch',
+                  check: 'live-version-mismatch',
+                  instanceId: instance.id,
+                  params: { running: lease.version, entry: entry.version },
+                  evidence: { running: lease.version, entry: entry.version }
+                })
               }
               const sourceVersion = sourceManifest?.version
               return await executeLiveAuxiliary(
@@ -1583,10 +1589,13 @@ export function createPluginManager(options: PluginManagerOptions): PluginManage
             await assertPnpmProfile?.(lease?.profileDir ?? profileKey(instance), resolved.entry)
             if (lease?.mode === 'live') {
               if (lease.version !== resolved.version) {
-                throw new InstanceStoreError(
-                  'invalid-state',
-                  pluginMessage('main.plugin.runtime.unknown')
-                )
+                throw rejectPluginLease({
+                  reason: 'versionMismatch',
+                  check: 'live-version-mismatch',
+                  instanceId: instance.id,
+                  params: { running: lease.version, entry: resolved.version },
+                  evidence: { running: lease.version, entry: resolved.version }
+                })
               }
               const result = await executeLiveAuxiliary(
                 {

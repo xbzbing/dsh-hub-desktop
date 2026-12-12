@@ -1129,6 +1129,18 @@ export const ZH_MESSAGES = {
   'main.plugin.runtime.treeUnknownReopen': '无法确认实例进程树已退出，请退出残余进程后重新打开应用',
   'main.plugin.runtime.treeUnknown': '无法确认实例进程树已退出，不能更新插件',
   'main.plugin.runtime.notStopped': '实例尚未停止，不能更新插件',
+  /** 运行态租约被拒：文案只给一类结论，精确判定项写主进程日志（见 plugin-lease-guard）。 */
+  'main.plugin.runtime.leaseRejected': '无法确认实例的运行状态（{reason}），已阻止插件更改',
+  'main.plugin.lease.reason.notRunning': '实例尚未进入运行中状态',
+  'main.plugin.lease.reason.notReady': '运行条目尚未就绪或正在停止',
+  'main.plugin.lease.reason.external': '实例由外部 dsh 接管，或缺少 Hub 可核对的运行条目',
+  'main.plugin.lease.reason.child': '本次启动的子进程已退出或无法确认',
+  'main.plugin.lease.reason.entry': '启动入口与 Hub 记录的运行证据不一致（包装器或 dsh 版本）',
+  'main.plugin.lease.reason.versionMismatch':
+    '运行中的 dsh {running} 与当前解析到的入口 {entry} 不一致，请重启实例后重试',
+  'main.plugin.lease.reason.busy': '同一 profile 还有进行中的启动、运行时升级或其它运行实例',
+  'main.plugin.lease.reason.record': '实例记录或 profile 归属已变更',
+  'main.plugin.lease.reason.lease': '运行态租约已被替换',
 
   // —— 主进程：版本目录与安装资源验证 ——
   'main.plugin.catalog.invalidName': '插件包名无效，无法读取版本目录',

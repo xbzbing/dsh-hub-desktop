@@ -189,6 +189,39 @@ describe('plugin update executor through manager', () => {
     )
   })
 
+  it('运行中的 dsh 与解析到的入口版本不一致时按原因拒绝并记日志', async () => {
+    const fixture = setup()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const executeLive = vi.fn(async () => ({ application: 'applied' as const, hasHostSide: true }))
+    const manager = createPluginManager({
+      ...fixture.options,
+      assertPnpmProfile: vi.fn(async () => undefined),
+      executeLive,
+      acquireProfile: async () => ({
+        mode: 'live',
+        profileDir: '/fixture-profile',
+        accessUrl: 'http://127.0.0.1:12345/',
+        port: 12345,
+        version: '0.1.7-alpha.9',
+        assertCurrent: async () => undefined,
+        release: fixture.release
+      })
+    })
+    await expect(manager.upgrade(localInstance(), NAME, '1.2.0')).rejects.toThrow(
+      '运行中的 dsh 0.1.7-alpha.9 与当前解析到的入口 0.1.7-rc.2 不一致'
+    )
+    expect(executeLive).not.toHaveBeenCalled()
+    expect(fixture.release).toHaveBeenCalledOnce()
+    expect(warn).toHaveBeenCalledWith(
+      '[plugin-lease] rejected check=%s instance=%s evidence=%o',
+      'live-version-mismatch',
+      localInstance().id,
+      { running: '0.1.7-alpha.9', entry: '0.1.7-rc.2' }
+    )
+    expect(writes(fixture.run)).toEqual([])
+    warn.mockRestore()
+  })
+
   it('a rejected second layout read does not dispatch a package command or enter recovery writes', async () => {
     const fixture = setup()
     const bundles = fakeBundles({ bundles: [NAME], dependencies: [NAME] })

@@ -249,7 +249,8 @@ describe('non-stopping plugin profile lease', () => {
       await h.boot()
       expect(h.spawn.mock.calls[0]![0].env.DSH_BIN).toBeUndefined()
       await expect(h.manager.acquirePluginProfile(h.instance)).rejects.toMatchObject({
-        code: 'invalid-state'
+        code: 'invalid-state',
+        message: expect.stringContaining('启动入口与 Hub 记录的运行证据不一致')
       })
       expect(h.children[0]?.killCall).toEqual([])
     }
@@ -260,7 +261,8 @@ describe('non-stopping plugin profile lease', () => {
     async (launcher) => {
       const h = harness({}, { launcher })
       await expect(h.manager.acquirePluginProfile(h.instance)).rejects.toMatchObject({
-        code: 'invalid-state'
+        code: 'invalid-state',
+        message: expect.stringContaining('启动入口与 Hub 记录的运行证据不一致')
       })
       expect(h.spawn).not.toHaveBeenCalled()
     }
@@ -488,7 +490,8 @@ describe('non-stopping plugin profile lease', () => {
     h.children[0]!.emit('exit', 1, null)
     await h.boot()
     await expect(h.manager.acquirePluginProfile(h.instance)).rejects.toMatchObject({
-      code: 'invalid-state'
+      code: 'invalid-state',
+      message: expect.stringContaining('本次启动的子进程已退出或无法确认')
     })
     expect(h.children.every((child) => child.killCall.length === 0)).toBe(true)
     expect(h.manager.statusOf(h.instance.id)?.status).toBe('running')

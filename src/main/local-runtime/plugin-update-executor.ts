@@ -15,6 +15,7 @@ import type { ProfileBundleStore } from './profile-bundles'
 import type { PluginManifest } from './plugin-info'
 import type { CommandResult } from './exec-file'
 import type { PluginProfileLease } from './plugin-live-contracts'
+import { rejectPluginLease } from './plugin-lease-guard'
 import { createLivePluginExecutor } from './plugin-live-executor'
 import {
   comparePluginVersions,
@@ -294,10 +295,13 @@ export function createPluginUpdateExecutor(deps: PluginUpdateExecutorDeps) {
         await assertPluginPnpmProfile(deps.assertPnpmProfile, lease.profileDir, entry.entry)
         if (lease.mode === 'live') {
           if (lease.version !== entry.version) {
-            throw new InstanceStoreError(
-              'invalid-state',
-              pluginMessage('main.plugin.runtime.unknown')
-            )
+            throw rejectPluginLease({
+              reason: 'versionMismatch',
+              check: 'live-version-mismatch',
+              instanceId: instance.id,
+              params: { running: lease.version, entry: entry.version },
+              evidence: { running: lease.version, entry: entry.version }
+            })
           }
           const result = await (
             deps.executeLive ??

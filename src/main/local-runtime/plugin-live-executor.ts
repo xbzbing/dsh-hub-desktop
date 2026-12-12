@@ -6,6 +6,7 @@ import { PLUGIN_NAME_SCHEMA } from '@shared/contracts'
 import { pluginRegistryUrl } from '@shared/settings'
 import { InstanceStoreError } from '../registry/instance-store'
 import { pluginMessage } from './plugin-messages'
+import { rejectPluginLease } from './plugin-lease-guard'
 import { PluginUpdateRecoveryError } from './plugin-update-errors'
 import type { PluginOperationControl } from './plugin-operations'
 import type { PluginProfileLease } from './plugin-live-contracts'
@@ -133,7 +134,11 @@ async function assertPackageProfile(
 ): Promise<void> {
   if (!options.assertPnpmProfile) return
   if (!request.entry)
-    throw new InstanceStoreError('invalid-state', pluginMessage('main.plugin.runtime.unknown'))
+    throw rejectPluginLease({
+      reason: 'entry',
+      check: 'live-entry-missing',
+      evidence: { profile: request.lease.profileDir }
+    })
   await assertPluginPnpmProfile(options.assertPnpmProfile, request.lease.profileDir, request.entry)
 }
 

@@ -15,6 +15,7 @@ import type { PortProbe } from './port-allocator'
 import type { InstanceStore } from '../registry/instance-store'
 import { InstanceStoreError } from '../registry/instance-store'
 import { pluginMessage } from './plugin-messages'
+import { rejectPluginLease, type PluginLeaseReason } from './plugin-lease-guard'
 import { canonicalProfilePath } from './profile-path'
 import { isManagedProfileQuarantined } from './plugin-managed-command'
 import { createLogRing } from '../log-ring'
@@ -331,13 +332,38 @@ export function createLocalRuntime(options: LocalRuntimeOptions): LocalRuntimeMa
     provenLauncher: string | null = null
   ): void {
     // null 与 dsh 都是直接启动；wrapper 必须与实际子进程的入口注入证据相符。
-    if (
-      (current.launcher ?? 'dsh') !== (provenLauncher ?? 'dsh') ||
-      profilePath(current) !== identity ||
-      current.dshVersion !== instance.dshVersion ||
-      current.launcher !== instance.launcher
-    ) {
-      throw new InstanceStoreError('invalid-state', pluginMessage('main.plugin.runtime.unknown'))
+    const expectedLauncher = provenLauncher ?? 'dsh'
+    if ((current.launcher ?? 'dsh') !== expectedLauncher) {
+      throw rejectPluginLease({
+        reason: 'entry',
+        check: 'launcher-evidence-changed',
+        instanceId: instance.id,
+        evidence: { record: current.launcher ?? 'dsh', proven: expectedLauncher }
+      })
+    }
+    if (profilePath(current) !== identity) {
+      throw rejectPluginLease({
+        reason: 'record',
+        check: 'profile-path-changed',
+        instanceId: instance.id,
+        evidence: { expected: identity, actual: profilePath(current) }
+      })
+    }
+    if (current.dshVersion !== instance.dshVersion) {
+      throw rejectPluginLease({
+        reason: 'record',
+        check: 'record-version-changed',
+        instanceId: instance.id,
+        evidence: { expected: instance.dshVersion, actual: current.dshVersion }
+      })
+    }
+    if (current.launcher !== instance.launcher) {
+      throw rejectPluginLease({
+        reason: 'record',
+        check: 'record-launcher-changed',
+        instanceId: instance.id,
+        evidence: { expected: instance.launcher, actual: current.launcher }
+      })
     }
   }
 
@@ -366,17 +392,47 @@ export function createLocalRuntime(options: LocalRuntimeOptions): LocalRuntimeMa
       )
     )
     const current = records.get(instance.id)
-    if (current?.transport !== 'local' || current.id !== instance.id) {
-      throw new InstanceStoreError('invalid-state', pluginMessage('main.plugin.runtime.unknown'))
+    if (current == null) {
+      throw rejectPluginLease({
+        reason: 'record',
+        check: 'instance-record-missing',
+        instanceId: instance.id
+      })
     }
+    if (current.transport !== 'local' || current.id !== instance.id) {
+      throw rejectPluginLease({
+        reason: 'record',
+        check: 'instance-record-changed',
+        instanceId: instance.id,
+        evidence: { transport: current.transport }
+      })
+    }
+    // wrapper 的入口证据只在 spawn 时采集一次：条目还在但证据丢了，就无法证明跑的是哪份 dsh。
     const context = allowedEntry?.child ? childLaunchContexts.get(allowedEntry.child) : undefined
-    if (
-      allowedEntry !== undefined &&
-      (!context ||
-        context.version !== allowedEntry.version ||
-        (context.launcher !== null && !context.entryBound))
-    ) {
-      throw new InstanceStoreError('invalid-state', pluginMessage('main.plugin.runtime.unknown'))
+    if (allowedEntry !== undefined) {
+      if (context === undefined) {
+        throw rejectPluginLease({
+          reason: 'entry',
+          check: 'launch-evidence-missing',
+          instanceId: instance.id
+        })
+      }
+      if (context.version !== allowedEntry.version) {
+        throw rejectPluginLease({
+          reason: 'entry',
+          check: 'launch-version-drift',
+          instanceId: instance.id,
+          evidence: { expected: allowedEntry.version, actual: context.version }
+        })
+      }
+      if (context.launcher !== null && !context.entryBound) {
+        throw rejectPluginLease({
+          reason: 'entry',
+          check: 'wrapper-entry-unbound',
+          instanceId: instance.id,
+          evidence: { launcher: context.launcher }
+        })
+      }
     }
     assertProfileContext(instance, current, identity, context?.launcher)
     for (const id of pluginProfileCandidates(instance.id)) {
@@ -395,20 +451,75 @@ export function createLocalRuntime(options: LocalRuntimeOptions): LocalRuntimeMa
         (record?.transport === 'local' && profilePath(record) === identity) ||
         paths.some((path) => canonicalProfilePath(path) === identity)
       if (!matches) continue
+      // 同一 profile 上的判定可能落在别的实例（成员）上：日志里带上成员标识才定位得到。
+      const evidence = { member: id === instance.id ? null : id }
+      if (!records.has(id)) {
+        throw rejectPluginLease({
+          reason: 'record',
+          check: 'instance-record-missing',
+          instanceId: instance.id,
+          evidence
+        })
+      }
+      if (unknownChild) {
+        throw rejectPluginLease({
+          reason: 'child',
+          check: 'child-tree-unknown',
+          instanceId: instance.id,
+          evidence
+        })
+      }
+      if (disposed) {
+        throw rejectPluginLease({
+          reason: 'lease',
+          check: 'runtime-disposed',
+          instanceId: instance.id,
+          evidence
+        })
+      }
+      if (upgradingIds.has(id) || upgradingProfilePaths.has(id)) {
+        throw rejectPluginLease({
+          reason: 'busy',
+          check: 'runtime-upgrading',
+          instanceId: instance.id,
+          evidence
+        })
+      }
+      if (pendingStartCounts.has(id)) {
+        throw rejectPluginLease({
+          reason: 'busy',
+          check: 'start-pending',
+          instanceId: instance.id,
+          evidence
+        })
+      }
+      if (restartStates.get(id)?.timer != null) {
+        throw rejectPluginLease({
+          reason: 'busy',
+          check: 'restart-pending',
+          instanceId: instance.id,
+          evidence
+        })
+      }
+      if (id !== instance.id && entries.has(id)) {
+        throw rejectPluginLease({
+          reason: 'busy',
+          check: 'other-instance-running',
+          instanceId: instance.id,
+          evidence: { member: id }
+        })
+      }
       if (
-        !records.has(id) ||
-        unknownChild ||
-        disposed ||
-        upgradingIds.has(id) ||
-        upgradingProfilePaths.has(id) ||
-        pendingStartCounts.has(id) ||
-        restartStates.get(id)?.timer != null ||
-        (id !== instance.id && entries.has(id)) ||
         [...(unconfirmedChildren.get(id) ?? [])].some(
           (child) => id !== instance.id || child !== allowedEntry?.child
         )
       ) {
-        throw new InstanceStoreError('invalid-state', pluginMessage('main.plugin.runtime.unknown'))
+        throw rejectPluginLease({
+          reason: 'child',
+          check: 'child-tree-unknown',
+          instanceId: instance.id,
+          evidence
+        })
       }
     }
   }
@@ -977,40 +1088,62 @@ export function createLocalRuntime(options: LocalRuntimeOptions): LocalRuntimeMa
       }
       const assertCurrent = async (): Promise<void> => {
         await assertPluginProfileOccupancy(snapshot, identity, entry)
-        if (
-          released ||
-          disposed ||
-          profileUpdateLeases.get(identity) !== token ||
-          entries.get(snapshot.id) !== entry ||
-          canonicalProfilePath(identity) !== identity ||
-          statusOf(snapshot.id)?.runtimeSource === 'external' ||
-          (entry === undefined &&
-            ['starting', 'installing', 'running'].includes(statusOf(snapshot.id)?.status ?? '')) ||
-          (entry !== undefined &&
-            (!entry.ready ||
-              entry.stopping ||
-              entry.runtimeSource === 'external' ||
-              child == null ||
-              !Number.isInteger(child.pid) ||
-              (child.pid ?? 0) <= 0 ||
-              observedChildExits.has(child) ||
-              entry.child !== child ||
-              runtimeProfilePaths.get(snapshot.id) !== identity ||
-              childProfilePaths.get(child) !== identity ||
-              !accessUrl ||
-              !port ||
-              !version ||
-              version === 'custom' ||
-              entry.url !== accessUrl ||
-              entry.port !== port ||
-              entry.version !== version ||
-              statusOf(snapshot.id)?.status !== 'running'))
-        ) {
-          throw new InstanceStoreError(
-            'invalid-state',
-            pluginMessage('main.plugin.runtime.unknown')
-          )
+        // 逐项判定：同一句「无法确认运行状态」下面可能是完全不同的证据缺失，
+        // 每项带稳定的 check 标记进日志，用户文案只保留一类结论。
+        const runtimeStatus = statusOf(snapshot.id)
+        const reject = (
+          reason: PluginLeaseReason,
+          check: string,
+          evidence: Record<string, string | number | boolean | null | undefined> = {}
+        ): InstanceStoreError =>
+          rejectPluginLease({ reason, check, instanceId: snapshot.id, evidence })
+        if (released) throw reject('lease', 'lease-released')
+        if (disposed) throw reject('lease', 'runtime-disposed')
+        if (profileUpdateLeases.get(identity) !== token) throw reject('lease', 'lease-superseded')
+        if (entries.get(snapshot.id) !== entry) throw reject('lease', 'entry-replaced')
+        if (canonicalProfilePath(identity) !== identity)
+          throw reject('record', 'profile-not-canonical', { identity })
+        if (runtimeStatus?.runtimeSource === 'external') throw reject('external', 'status-external')
+        if (entry === undefined) {
+          // 没有 Hub 的运行条目却已经是启动中/运行中：要么被外部接管，要么条目记账丢了。
+          if (['starting', 'installing', 'running'].includes(runtimeStatus?.status ?? '')) {
+            throw reject('external', 'entry-missing', { status: runtimeStatus?.status ?? null })
+          }
+          return
         }
+        if (!entry.ready) throw reject('notReady', 'entry-not-ready')
+        if (entry.stopping) throw reject('notReady', 'entry-stopping')
+        if (entry.runtimeSource === 'external') throw reject('external', 'entry-external')
+        if (child == null) throw reject('child', 'child-missing')
+        if (!Number.isInteger(child.pid) || (child.pid ?? 0) <= 0)
+          throw reject('child', 'child-pid-invalid', { pid: child.pid ?? null })
+        if (observedChildExits.has(child)) throw reject('child', 'child-exited', { pid: child.pid })
+        if (entry.child !== child) throw reject('child', 'child-replaced')
+        if (runtimeProfilePaths.get(snapshot.id) !== identity)
+          throw reject('record', 'runtime-profile-path', {
+            expected: identity,
+            actual: runtimeProfilePaths.get(snapshot.id) ?? null
+          })
+        if (childProfilePaths.get(child) !== identity)
+          throw reject('record', 'child-profile-path', {
+            expected: identity,
+            actual: childProfilePaths.get(child) ?? null
+          })
+        if (!accessUrl) throw reject('entry', 'url-missing')
+        if (!port) throw reject('entry', 'port-missing')
+        if (!version) throw reject('entry', 'version-missing')
+        if (version === 'custom') throw reject('entry', 'version-custom', { entry: entry.version })
+        // 租约按取得时的就绪快照绑定：条目被改写（换端口/换 URL/换版本）即视为另一次运行。
+        if (entry.url !== accessUrl)
+          throw reject('entry', 'url-changed', { expected: accessUrl, actual: entry.url ?? null })
+        if (entry.port !== port)
+          throw reject('entry', 'port-changed', { expected: port, actual: entry.port ?? null })
+        if (entry.version !== version)
+          throw reject('entry', 'version-changed', { expected: version, actual: entry.version })
+        if (runtimeStatus?.status !== 'running')
+          throw reject('notRunning', 'status-not-running', {
+            status: runtimeStatus?.status ?? null
+          })
       }
       try {
         await assertCurrent()
