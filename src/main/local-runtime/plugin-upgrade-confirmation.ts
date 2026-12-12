@@ -96,7 +96,12 @@ interface Dependencies {
   now?: () => number
 }
 
-/** 不把报告日期或取数耗时当作授权变化；包体与决策相关风险必须完全一致。 */
+/**
+ * 不把报告日期、取数耗时或扫描覆盖范围当作授权变化；包体与决策相关风险必须完全一致。
+ * `partial` 只说明可选检查是否全部完成，info 级 finding 只作提示，都不参与风险判定。
+ * 检查项保留 `skip` 原值：它表示这一次没有取到结论，是否构成变化由
+ * `upgradeConfirmationChanges` 判断。
+ */
 function confirmationSummary(value: Confirmation) {
   const { previous, plan, report } = value
   return {
@@ -115,7 +120,6 @@ function confirmationSummary(value: Confirmation) {
     fingerprint: report.fingerprint,
     verdict: report.verdict,
     essentialComplete: report.essentialComplete,
-    partial: report.partial,
     checks: report.checks.map(({ id, code, level, params }) => ({
       id,
       code,
@@ -123,6 +127,7 @@ function confirmationSummary(value: Confirmation) {
       params: id === 'reputation' ? undefined : params
     })),
     findings: report.findings
+      .filter((finding) => finding.level !== 'info')
       .map(({ code, level, refs }) => ({ code, level, refs: [...refs].sort() }))
       .sort((a, b) => a.code.localeCompare(b.code)),
     publisher: report.facts.publisher,
@@ -165,19 +170,35 @@ function collectChangedPaths(
   changed.push(path)
 }
 
+const RISK_LEVELS: ReadonlySet<string> = new Set(['warn', 'danger', 'blocked'])
+
+/** 检查项的 `skip` 表示这次没取到结论；只有两侧都有结论，或当前侧出现风险结论时才算变化。 */
+function checkChanges(
+  approved: ReturnType<typeof confirmationSummary>['checks'],
+  current: ReturnType<typeof confirmationSummary>['checks']
+): string[] {
+  const before = new Map(approved.map((check) => [check.id, check]))
+  const changed: string[] = []
+  for (const check of current) {
+    const previous = before.get(check.id)
+    const bothEvaluated =
+      previous !== undefined && previous.level !== 'skip' && check.level !== 'skip'
+    if (!bothEvaluated && !RISK_LEVELS.has(check.level)) continue
+    if (previous === undefined) changed.push(`checks.${check.id}`)
+    else collectChangedPaths(previous, check, `checks.${check.id}`, changed)
+  }
+  return changed
+}
+
 /** 只返回变化的摘要字段路径，不返回字段值；check 按 id 标识，便于定位安全检查差异。 */
 function upgradeConfirmationChanges(before: Confirmation, after: Confirmation): string[] {
   const approved = confirmationSummary(before)
   const current = confirmationSummary(after)
-  const approvedChecks = Object.fromEntries(approved.checks.map(({ id, ...check }) => [id, check]))
-  const currentChecks = Object.fromEntries(current.checks.map(({ id, ...check }) => [id, check]))
   const changed: string[] = []
-  collectChangedPaths(
-    { ...approved, checks: approvedChecks },
-    { ...current, checks: currentChecks },
-    '',
-    changed
-  )
+  const { checks: approvedChecks, ...approvedRest } = approved
+  const { checks: currentChecks, ...currentRest } = current
+  collectChangedPaths(approvedRest, currentRest, '', changed)
+  changed.push(...checkChanges(approvedChecks, currentChecks))
   return changed
 }
 
@@ -364,15 +385,18 @@ export function createPluginUpgradeConfirmations(deps: Dependencies) {
       throw error
     }
     if (upgradeConfirmationDigest(current) !== upgradeConfirmationDigest(approval)) {
+      // 摘要不同只说明有字段变化；覆盖性差异（这次没取到结论的检查）不影响授权含义。
       const changed = upgradeConfirmationChanges(approval, current)
-      const shown = changed.slice(0, 20)
-      console.warn(
-        `[plugin] 升级确认条件变化 ${approval.plan.installSpec}：` +
-          `${shown.length > 0 ? shown.join(', ') : '摘要不一致'}` +
-          (changed.length > shown.length ? ` 等 ${changed.length} 项` : '')
-      )
-      baselines.delete(cacheKey(approval.instance, approval.previous.name, registry))
-      throw new PluginQueueConfirmationChangedError()
+      if (changed.length > 0) {
+        const shown = changed.slice(0, 20)
+        console.warn(
+          `[plugin] 升级确认条件变化 ${approval.plan.installSpec}：` +
+            `${shown.length > 0 ? shown.join(', ') : '摘要不一致'}` +
+            (changed.length > shown.length ? ` 等 ${changed.length} 项` : '')
+        )
+        baselines.delete(cacheKey(approval.instance, approval.previous.name, registry))
+        throw new PluginQueueConfirmationChangedError()
+      }
     }
   }
   return {
