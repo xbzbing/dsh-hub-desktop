@@ -565,4 +565,96 @@ describe('confirmed upgrades through the real manager queue', () => {
       await rm(root, { recursive: true, force: true })
     }
   })
+  it.each([
+    { preview: 'skip', execution: 'pass', phase: 'done' },
+    { preview: 'pass', execution: 'skip', phase: 'done' },
+    { preview: 'skip', execution: 'warn', phase: 'error' }
+  ] as const)(
+    'compares vulnerability conclusions instead of exact check values ($preview → $execution)',
+    async ({ preview, execution, phase }) => {
+      const fixture = setup()
+      let level: 'skip' | 'pass' | 'warn' = preview
+      fixture.check.mockImplementation(async (input) => {
+        const report = disabledSecurityReport(input.spec)
+        const code =
+          level === 'skip' ? 'vuln.unavailable' : level === 'warn' ? 'vuln.known' : 'vuln.none'
+        const params: Record<string, number> = level === 'warn' ? { count: 1 } : {}
+        return {
+          ...report,
+          verdict: 'pass' as const,
+          fingerprint: 'sha512-test-artifact',
+          essentialComplete: true,
+          partial: level === 'skip',
+          checks: [
+            {
+              id: 'vulnerabilities' as const,
+              level,
+              code,
+              params,
+              findingCodes: level === 'warn' ? ['vuln.known'] : []
+            }
+          ],
+          facts: { ...report.facts, registry: input.registry }
+        }
+      })
+      await fixture.checked()
+      const approval = await fixture.preview('beta-plugin')
+      expect(approval.report.partial).toBe(preview === 'skip')
+      level = execution
+      const accepted = await fixture.manager.enqueueUpgrade(fixture.instance, {
+        approvalId: approval.approvalId,
+        operationId: randomUUID(),
+        securityAcknowledged: false,
+        compatibilityAcknowledged: false
+      })
+      expect(['queued', 'running', 'done']).toContain(accepted.phase)
+      await fixture.manager.drainUpgradeQueues()
+      const rows = await fixture.manager.operations(fixture.instance)
+      expect(rows[0]).toMatchObject({ phase })
+      if (phase === 'error')
+        expect(rows[0]).toMatchObject({ pauseReason: { code: 'confirmation-changed' } })
+    }
+  )
+  it('does not treat a scan-coverage note as a changed confirmation', async () => {
+    const fixture = setup()
+    let covered = false
+    fixture.check.mockImplementation(async (input) => {
+      const report = disabledSecurityReport(input.spec)
+      const partial = !covered
+      return {
+        ...report,
+        verdict: 'pass' as const,
+        fingerprint: 'sha512-test-artifact',
+        essentialComplete: true,
+        partial,
+        checks: [
+          {
+            id: 'content' as const,
+            level: 'pass' as const,
+            code: 'content.clean',
+            params: {},
+            findingCodes: partial ? ['content.partial'] : []
+          }
+        ],
+        findings: partial
+          ? [{ code: 'content.partial', level: 'info' as const, count: 1, evidence: [], refs: [] }]
+          : [],
+        facts: { ...report.facts, registry: input.registry }
+      }
+    })
+    await fixture.checked()
+    const approval = await fixture.preview('beta-plugin')
+    expect(approval.report.partial).toBe(true)
+    covered = true
+    await fixture.manager.enqueueUpgrade(fixture.instance, {
+      approvalId: approval.approvalId,
+      operationId: randomUUID(),
+      securityAcknowledged: false,
+      compatibilityAcknowledged: false
+    })
+    await fixture.manager.drainUpgradeQueues()
+    expect((await fixture.manager.operations(fixture.instance))[0]).toMatchObject({
+      phase: 'done'
+    })
+  })
 })
