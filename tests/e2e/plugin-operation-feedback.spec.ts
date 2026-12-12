@@ -111,6 +111,26 @@ const listPanels = () => win.getByTestId('plugin-list').getByTestId('plugin-oper
 
 const logPanel = () => win.getByTestId('detail-logbar').getByTestId('plugin-operation-panel')
 
+/**
+ * 准备阶段的详情要等预检开始才会写入：轮询先看到相位行，再看到「相位 + 详情」行，
+ * 两条都是合法历史。这里校验同一签名的行没有被重复追加（时间戳不同，只比较消息文本）。
+ */
+async function expectPrepareLogNotAccumulated(): Promise<void> {
+  const progressLines = win
+    .getByTestId('log-more-body')
+    .locator('.detail-logmore__line')
+    .filter({ hasText: 'demo-plugin@1.2.0 · 准备资源与核验' })
+  await expect
+    .poll(async () => {
+      const messages = (await progressLines.allInnerTexts()).map((line) =>
+        line.replace(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\s+/, '')
+      )
+      if (messages.length === 0) return 'missing'
+      return new Set(messages).size === messages.length ? 'unique' : 'duplicated'
+    })
+    .toBe('unique')
+}
+
 test('foreground installation keeps dialog and log feedback without an extra toast, including after reload', async () => {
   await trackFeedback()
   await win.getByTestId('plugins-install-btn').click()
@@ -188,12 +208,7 @@ for (const recovery of ['renderer reload', 'page remount'] as const) {
     await expect(fullPanel).toContainText('demo-plugin')
     await expect(fullPanel).toContainText('1.2.0')
     if (operation!.detail) await expect(fullPanel).toContainText(operation!.detail)
-    await expect(
-      win
-        .getByTestId('log-more-body')
-        .locator('.detail-logmore__line')
-        .filter({ hasText: 'demo-plugin@1.2.0 · 准备资源与核验' })
-    ).toHaveCount(1)
+    await expectPrepareLogNotAccumulated()
     await win.keyboard.press('Escape')
     await expect(win.getByTestId('log-more')).toBeHidden()
     await expect(win.getByTestId('plugins-install-btn')).toBeDisabled()
@@ -211,12 +226,7 @@ for (const recovery of ['renderer reload', 'page remount'] as const) {
     await expect(
       win.getByTestId('log-more-body').locator('p').filter({ hasText: '升级失败' })
     ).toHaveCount(1)
-    await expect(
-      win
-        .getByTestId('log-more-body')
-        .locator('.detail-logmore__line')
-        .filter({ hasText: 'demo-plugin@1.2.0 · 准备资源与核验' })
-    ).toHaveCount(1)
+    await expectPrepareLogNotAccumulated()
     await win.keyboard.press('Escape')
     await win.getByTestId('brand').click()
     await expect(win.getByTestId('view-home')).toBeVisible()

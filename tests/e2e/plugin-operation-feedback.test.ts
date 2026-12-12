@@ -90,6 +90,12 @@ describe('plugin operation feedback 的受控屏障与覆盖契约', () => {
   it('两种恢复均在所有准备态、日志唯一性及并发锁定断言之后放行', () => {
     expect(source).toContain("['renderer reload', 'page remount'] as const")
     expectSingleBarrier(body('in-flight'))
+    // 准备阶段合法出现「相位行」与「相位 + 详情行」，唯一性按去掉时间戳的消息文本校验。
+    const dedupe = body('expectPrepareLogNotAccumulated')
+    expect(dedupe).toContain(".filter({ hasText: 'demo-plugin@1.2.0 · 准备资源与核验' })")
+    expect(dedupe).toContain('allInnerTexts()')
+    expect(dedupe).toContain('new Set(messages).size === messages.length')
+    expect(dedupe).toContain('line.replace(/^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\s+/,')
     expectInOrder(body('in-flight'), [
       'await holdPreparation()',
       "await win.getByTestId('upgrade-confirm-submit').click()",
@@ -105,7 +111,7 @@ describe('plugin operation feedback 的受控屏障与覆盖契约', () => {
       'await expect(logPanel()).not.toContainText(operationId)',
       "await expect(fullPanel.locator('.num')).toHaveText(operationId)",
       'if (operation!.detail) await expect(fullPanel).toContainText(operation!.detail)',
-      ".filter({ hasText: 'demo-plugin@1.2.0 · 准备资源与核验' }) ).toHaveCount(1)",
+      'await expectPrepareLogNotAccumulated()',
       "await expect(win.getByTestId('log-more')).toBeHidden()",
       "await expect(win.getByTestId('plugins-install-btn')).toBeDisabled()",
       'expect(await readMutations(fixture.mutationLog)).toEqual([])',
@@ -115,7 +121,7 @@ describe('plugin operation feedback 的受控屏障与覆盖契约', () => {
       'await expect(logPanel()).toHaveCount(0)',
       "await expect(win.getByTestId('plugins-install-btn')).toBeEnabled()",
       ".filter({ hasText: '升级失败' }) ).toHaveCount(1)",
-      ".filter({ hasText: 'demo-plugin@1.2.0 · 准备资源与核验' }) ).toHaveCount(1)",
+      'await expectPrepareLogNotAccumulated()',
       "expect(await errorToasts()).toEqual([expect.stringContaining('已恢复旧版本')])",
       "expect((await readMutations(fixture.mutationLog)).map((mutation) => mutation.cmd)).toEqual([ 'remove', 'add', 'add' ])",
       'await win.reload()',
