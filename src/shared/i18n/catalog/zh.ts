@@ -1232,7 +1232,7 @@ export const ZH_MESSAGES = {
   'main.runtime.installing': '安装 {packageName}@{version}',
   'main.runtime.markerChanged': '私有运行时安装标记已改变',
   'main.runtime.profile.denied':
-    '无法安全使用 Hub 自带 pnpm 12.26.0 修改此 profile：{reason}。请用原安装器备份并手动迁移；Hub 不会自动清理、purge、force 或 rebuild 原有 profile store。',
+    '无法安全使用 Hub 自带 pnpm 修改此 profile：{reason}。请用原安装器备份并手动迁移；Hub 不会自动清理、purge、force 或 rebuild 原有 profile store。',
   'main.runtime.profile.reason.metadataInvalid': '安装元数据不是可确认的普通文件，或超过读取上限',
   'main.runtime.profile.reason.metadataChanged': '安装元数据在检查期间发生变化',
   'main.runtime.profile.reason.metadataChangedOrTooLarge':

@@ -1,46 +1,47 @@
 {
-  "version": "12.26.0",
+  "version": "12.29.0",
+  "nodeGypTarVersion": "8.1.5",
   "wrapper": {
     "name": "pnpm",
-    "bytes": 1254859,
-    "integrity": "sha512-W05eCOcD3LyL/gkedH0c9ws0Sdlto5E3sFDLSQTz6qTOPPnkX7CaMpCmTwPY6LNw+VuQ75qTf9APs5+DNINFqQ=="
+    "bytes": 1301004,
+    "integrity": "sha512-3q6a4pKKUXx0tiL0aCmoYSZcAk2KJvCQDVUaiU8CaVG4w6i/oJzM2hUtNUra4p/eozZn9nrWsZwHlFClI5oocQ=="
   },
   "targets": {
     "darwin-arm64": {
       "name": "@pnpm/exe.darwin-arm64",
       "platform": "darwin",
       "arch": "arm64",
-      "bytes": 23888725,
-      "integrity": "sha512-pk0zRMEYZUf63PSn9sc9IQ8tLixHRpAGem34qyKAYtTKELcbufQ2X271MlS6EJbGiciFC21Wea3h3wWBra1vHQ=="
+      "bytes": 24538008,
+      "integrity": "sha512-TORKHG9GItCv7/14kQ6zZXSn/bygexOmhQGQnGHNVMjOZnIGO//3tgyXFJGYUhsVCst9F3JllzvWfFikxpE9HA=="
     },
     "darwin-x64": {
       "name": "@pnpm/exe.darwin-x64",
       "platform": "darwin",
       "arch": "x64",
-      "bytes": 26110869,
-      "integrity": "sha512-anyxq5Ew6iNpXYu2h+jW5WeZMPX/kv7TbHLm9k4rnRIb50MNJJfmaoTEKAdDUrO+ny9I2aF5pN/05RuzWPhdbQ=="
+      "bytes": 26844049,
+      "integrity": "sha512-/zm+wzVr5L3KUXobSRf7o2XKKxwF4wuD+b0XiuvvU2vRvRi8QsBgDr1YBkZekaHzl879Rnmqa1KJOxcriby0eA=="
     },
     "win32-x64": {
       "name": "@pnpm/exe.win32-x64",
       "platform": "win32",
       "arch": "x64",
-      "bytes": 25441181,
-      "integrity": "sha512-p0x3aUOh+4BHLQvvE8DTpCzOYWe9tWdbiqtUwljCSfkXk/OeWTKDlCqzTd3rxAsZhDQkTIULWeMitJZqkWGt6g=="
+      "bytes": 26110675,
+      "integrity": "sha512-5tZodpAuQ2IDOP3sCDBJwjeq9C0y0vycMOoAUdQzX1urqIcusSRaDy4rwooBLyXZPDbN/0z71kqLTgLfJ9k0MQ=="
     },
     "win32-arm64": {
       "name": "@pnpm/exe.win32-arm64",
       "platform": "win32",
       "arch": "arm64",
-      "bytes": 23903765,
-      "integrity": "sha512-CeNctRVkKRRVGGwJ3Nb9hoyh0P/+ULMBmLsfXUw6AE17hEH0kVSiwdbnZqgy7G0EhYmEuIRAEIUnwRUSX377Vw=="
+      "bytes": 24549987,
+      "integrity": "sha512-R5Hdr1GMPRQX6gkpYEjkkLZWCJobRKu0hfmQ+F3Fk9wlc3WXBRXYlr9w7eE7/QCAIUOIyO/UW9p8hhlzYOXiHg=="
     },
     "linux-x64": {
       "name": "@pnpm/exe.linux-x64",
       "platform": "linux",
       "arch": "x64",
       "libc": "glibc",
-      "bytes": 26980188,
-      "integrity": "sha512-MZiMSTkC8buH3EGfkDootc2WvE/5tUzXhrM6hVcCgDWS7WbU7AefjLAp7hEjBw74E88JXglp7d+A0BSbRt91yA=="
+      "bytes": 27716721,
+      "integrity": "sha512-mDruKCmsGUqjfdPn8UuE8f/AyzOnM4jOOcV+biMlUwTZ2JnmZJ2z0Jn0aszNxaMiBR7np8qKvUq+hp+zHYbTQQ=="
     }
   }
 }

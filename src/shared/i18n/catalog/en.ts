@@ -1398,7 +1398,7 @@ export const EN_MESSAGES = {
   'main.runtime.installing': 'Installing {packageName}@{version}',
   'main.runtime.markerChanged': 'The private runtime installation marker has changed',
   'main.runtime.profile.denied':
-    'Hub cannot safely modify this profile with bundled pnpm 12.26.0: {reason}. Back up and migrate it manually with its original installer; Hub will not automatically clean, purge, force or rebuild the existing profile store.',
+    'Hub cannot safely modify this profile with its bundled pnpm: {reason}. Back up and migrate it manually with its original installer; Hub will not automatically clean, purge, force or rebuild the existing profile store.',
   'main.runtime.profile.reason.metadataInvalid':
     'The installation metadata is not a verifiable regular file or exceeds the read limit',
   'main.runtime.profile.reason.metadataChanged':

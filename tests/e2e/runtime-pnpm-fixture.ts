@@ -9,6 +9,7 @@ export const RUNTIME_FIXTURE_VERSION = '99.0.0-e2e.1'
 export const BUILD_FIXTURE_NAME = 'dsh-hub-e2e-native-marker'
 export const BUILD_FIXTURE_VERSION = '1.0.0-e2e.1'
 export const BUILD_FIXTURE_ID = `${BUILD_FIXTURE_NAME}@${BUILD_FIXTURE_VERSION}`
+const RANGED_FIXTURE_NAME = 'dsh-hub-e2e-release-age-range'
 
 /** Only these reviewed scripts are served. They write harmless evidence inside the owned data root. */
 const markerScript = [
@@ -65,6 +66,7 @@ interface FixturePackage {
   manifest: { name: string; version: string; [key: string]: unknown }
   body: Buffer
   tarPath: string
+  mature?: boolean
 }
 
 function fixturePackages(): FixturePackage[] {
@@ -77,7 +79,7 @@ function fixturePackages(): FixturePackage[] {
     name: '@deepseek-ai/dsh',
     version: RUNTIME_FIXTURE_VERSION,
     bin: { dsh: 'lib/bin.js' },
-    dependencies: { [BUILD_FIXTURE_NAME]: BUILD_FIXTURE_VERSION }
+    dependencies: { [BUILD_FIXTURE_NAME]: BUILD_FIXTURE_VERSION, [RANGED_FIXTURE_NAME]: '^1.0.0' }
   }
   return [
     {
@@ -95,7 +97,18 @@ function fixturePackages(): FixturePackage[] {
         { path: 'package/package.json', data: JSON.stringify(dsh) },
         { path: 'package/lib/bin.js', data: binScript }
       ])
-    }
+    },
+    ...['1.0.0', '1.1.0'].map((version, index) => {
+      const manifest = { name: RANGED_FIXTURE_NAME, version }
+      return {
+        manifest,
+        tarPath: `/tarballs/ranged-${version}.tgz`,
+        body: runtimeFixtureTarball([
+          { path: 'package/package.json', data: JSON.stringify(manifest) }
+        ]),
+        mature: index === 0
+      }
+    })
   ]
 }
 
@@ -201,6 +214,9 @@ async function initializeRuntimePnpmFixture(
   await mkdir(emptyBin)
   if (!scratchRoot) await mkdir(tempDir)
   const packages = fixturePackages()
+  // Keep both the runtime and its dependency inside pnpm's release-age window.
+  const publishedAt = new Date(Date.now() - 60 * 60 * 1000).toISOString()
+  const matureAt = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString()
   const requests: RuntimePnpmFixture['requests'] = []
   const unexpectedRequests: string[] = []
   let registry = ''
@@ -229,10 +245,11 @@ async function initializeRuntimePnpmFixture(
       res.end(method === 'HEAD' ? undefined : tar.body)
       return
     }
-    const pkg = packages.find(
+    const matches = packages.filter(
       ({ manifest }) =>
         path === `/${manifest.name}` || path === `/${manifest.name}/${manifest.version}`
     )
+    const pkg = matches.at(-1)
     if (!pkg) {
       unexpectedRequests.push(`${method} ${path}`)
       res
@@ -240,24 +257,28 @@ async function initializeRuntimePnpmFixture(
         .end('{"error":"fixture package not found"}')
       return
     }
-    const manifest = {
-      ...pkg.manifest,
-      _id: `${pkg.manifest.name}@${pkg.manifest.version}`,
+    const versionMetadata = (item: FixturePackage) => ({
+      ...item.manifest,
+      _id: `${item.manifest.name}@${item.manifest.version}`,
       dist: {
-        tarball: `${registry.slice(0, -1)}${pkg.tarPath}`,
-        integrity: `sha512-${createHash('sha512').update(pkg.body).digest('base64')}`,
-        shasum: createHash('sha1').update(pkg.body).digest('hex')
+        tarball: `${registry.slice(0, -1)}${item.tarPath}`,
+        integrity: `sha512-${createHash('sha512').update(item.body).digest('base64')}`,
+        shasum: createHash('sha1').update(item.body).digest('hex')
       }
-    }
+    })
     const body = JSON.stringify(
       path.endsWith(`/${pkg.manifest.version}`)
-        ? manifest
+        ? versionMetadata(pkg)
         : {
             _id: pkg.manifest.name,
             name: pkg.manifest.name,
             'dist-tags': { latest: pkg.manifest.version },
-            versions: { [pkg.manifest.version]: manifest },
-            time: { [pkg.manifest.version]: '2026-01-01T00:00:00.000Z' }
+            versions: Object.fromEntries(
+              matches.map((item) => [item.manifest.version, versionMetadata(item)])
+            ),
+            time: Object.fromEntries(
+              matches.map((item) => [item.manifest.version, item.mature ? matureAt : publishedAt])
+            )
           }
     )
     res.writeHead(200, {

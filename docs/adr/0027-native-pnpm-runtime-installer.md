@@ -1,6 +1,6 @@
 # 0027. 本地运行时与插件统一使用原生 pnpm
 
-- 状态：已采纳
+- 状态：已采纳（随包版本更新见修订）
 
 ## 背景
 
@@ -57,3 +57,11 @@ npm 的内嵌 tar 7.5.22 进入实际安装链，项目锁文件更新不能替�
 - [平台原生分发示例](https://registry.npmjs.org/@pnpm%2fexe.win32-x64/12.26.0)
 - [版本选择 pmOnFail](https://pnpm.io/settings/cli#pmonfail)
 - [原生程序的 node-gyp 配套定位](https://raw.githubusercontent.com/pnpm/pnpm/v12.26.0/pnpm/crates/executor/src/bundled_node_gyp.rs)
+
+## 修订
+
+- 随包原生 pnpm 更新至 [12.29.0](https://github.com/pnpm/pnpm/releases/tag/v12.29.0)。上游 wrapper 自带
+  `tar` 8.1.5；解包及 afterPack 均核对配套版本。不在 Hub 中覆盖或打补丁替换上游的 node-gyp 依赖。
+  仓库开发命令仍按自己的 `packageManager` 固定；仓库的 electron-builder 构建依赖不随应用分发，不在此次更新范围内。
+- 旧 profile 继续按精确的 producer、layout 5 与 store v11 校验；不迁移或清理 store。旧 12.26.0 待构建目录
+  在仍能用同一锁文件、模块元数据与来源证明时可重试，仍需用户批准。插件预检不得按复制来的 profile 声明切换回旧 pnpm。

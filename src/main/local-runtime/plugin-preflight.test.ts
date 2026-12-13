@@ -33,6 +33,7 @@ function profile(files: Record<string, string>): string {
 const manifest = JSON.stringify({
   name: 'profile',
   private: true,
+  packageManager: 'pnpm@12.26.0',
   dependencies: { dshmarket: '1.80.1', local: 'file:../local-package' }
 })
 
@@ -72,6 +73,7 @@ describe('plugin preflight', () => {
       args: [
         'add',
         'dshmarket@1.83.0',
+        '--pm-on-fail=ignore',
         '--lockfile-only',
         '--ignore-scripts',
         '--reporter=append-only',
@@ -80,6 +82,7 @@ describe('plugin preflight', () => {
     })
     expect(seen!.cwd).not.toBe(dir)
     expect(seen!.env).toMatchObject({ PNPM_TEST: '1' })
+    expect(copiedManifest!.packageManager).toBe('pnpm@12.26.0')
     expect((copiedManifest!.dependencies as Record<string, string>).local).toBe(
       `file:${join(dir, '..', 'local-package')}`
     )

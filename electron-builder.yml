@@ -31,7 +31,7 @@ extraResources:
     to: tray.png
   - from: resources/tray@2x.png
     to: tray@2x.png
-  # 原生 pnpm 12.26.0 与上游 node-gyp payload；由 bundle:pnpm 按目标平台校验固定归档。
+  # 原生 pnpm 与上游 node-gyp payload；由 bundle:pnpm 按目标平台校验固定归档。
   # pnpm[.exe] 与 dist 同级，原生程序可直接定位自带 node-gyp，无需系统 global shim。
   # 嵌套一层目录避免过滤复制源根部 node_modules，并保留 LICENSE 与第三方声明。
   - from: build/pnpm-runtime
