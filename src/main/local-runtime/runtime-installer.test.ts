@@ -176,7 +176,8 @@ async function fakeNativePendingState(
   cacheDir: string,
   version: string,
   pending = ['esbuild@1.0.0'],
-  folders: Record<string, string> = {}
+  folders: Record<string, string> = {},
+  packageManager = 'pnpm@12.29.0'
 ): Promise<void> {
   const dir = runtimeDirFor(runtimesDir, version)
   await fakeInstallArtifacts(runtimesDir, version)
@@ -189,7 +190,7 @@ async function fakeNativePendingState(
   )
   await writeFile(
     join(dir, 'node_modules', '.modules.yaml'),
-    `${JSON.stringify({ packageManager: 'pnpm@12.26.0', layoutVersion: 5, nodeLinker: 'isolated', virtualStoreDir: '.pnpm', storeDir: join(cacheDir, 'store', 'v11'), pendingBuilds: [], ignoredBuilds: pending, allowBuilds: {} }, null, 2)}\n`
+    `${JSON.stringify({ packageManager, layoutVersion: 5, nodeLinker: 'isolated', virtualStoreDir: '.pnpm', storeDir: join(cacheDir, 'store', 'v11'), pendingBuilds: [], ignoredBuilds: pending, allowBuilds: {} }, null, 2)}\n`
   )
 }
 
@@ -1513,31 +1514,41 @@ describe('native 安装拒绝后的安全恢复', () => {
     ])
   })
 
-  it('重建installer后没有ignored事件仍恢复同一exact名单，再批准rebuild', async () => {
-    const runtimesDir = tmpDir(),
-      cacheDir = tmpDir()
-    let adds = 0
-    const runPnpm = vi.fn(async (_pnpm: PnpmInvocation, args: string[]) => {
-      if (args[0] === 'rebuild') return okRun(buildCompleted('esbuild'))
-      if (++adds === 1) {
-        await fakeNativePendingState(runtimesDir, cacheDir, '1.0.0')
-        return ignoredBuilds(['esbuild@1.0.0'], 1)
-      }
-      return ignoredWithoutEvent()
-    })
-    const options = { runtimesDir, cacheDir, runPnpm, registry: 'https://registry.example/' }
-    const first = createRuntimeInstaller({ ...options, confirmBuildScripts: async () => false })
-    await expect(first.install('1.0.0')).rejects.toThrow('构建脚本未获批准')
-    const proof = (await readInstallingMarker(runtimesDir, '1.0.0'))?.recovery
-    expect(proof).toMatchObject({ schema: 1, root: runtimeDirFor(runtimesDir, '1.0.0') })
-    first.dispose()
-    const confirmBuildScripts = vi.fn(async () => true)
-    const restarted = createRuntimeInstaller({ ...options, confirmBuildScripts })
-    await restarted.install('1.0.0')
-    expect(confirmBuildScripts).toHaveBeenCalledWith('1.0.0', ['esbuild@1.0.0'])
-    expect(runPnpm.mock.calls.map(([, args]) => args[0])).toEqual(['add', 'add', 'rebuild'])
-    expect(await restarted.hasIncompleteInstall('1.0.0')).toBe(false)
-  })
+  it.each(['pnpm@12.26.0', 'pnpm@12.29.0'])(
+    '重建 installer 后从 %s 的元数据恢复精确名单，再批准 rebuild',
+    async (packageManager) => {
+      const runtimesDir = tmpDir(),
+        cacheDir = tmpDir()
+      let adds = 0
+      const runPnpm = vi.fn(async (_pnpm: PnpmInvocation, args: string[]) => {
+        if (args[0] === 'rebuild') return okRun(buildCompleted('esbuild'))
+        if (++adds === 1) {
+          await fakeNativePendingState(
+            runtimesDir,
+            cacheDir,
+            '1.0.0',
+            undefined,
+            {},
+            packageManager
+          )
+          return ignoredBuilds(['esbuild@1.0.0'], 1)
+        }
+        return ignoredWithoutEvent()
+      })
+      const options = { runtimesDir, cacheDir, runPnpm, registry: 'https://registry.example/' }
+      const first = createRuntimeInstaller({ ...options, confirmBuildScripts: async () => false })
+      await expect(first.install('1.0.0')).rejects.toThrow('构建脚本未获批准')
+      const proof = (await readInstallingMarker(runtimesDir, '1.0.0'))?.recovery
+      expect(proof).toMatchObject({ schema: 1, root: runtimeDirFor(runtimesDir, '1.0.0') })
+      first.dispose()
+      const confirmBuildScripts = vi.fn(async () => true)
+      const restarted = createRuntimeInstaller({ ...options, confirmBuildScripts })
+      await restarted.install('1.0.0')
+      expect(confirmBuildScripts).toHaveBeenCalledWith('1.0.0', ['esbuild@1.0.0'])
+      expect(runPnpm.mock.calls.map(([, args]) => args[0])).toEqual(['add', 'add', 'rebuild'])
+      expect(await restarted.hasIncompleteInstall('1.0.0')).toBe(false)
+    }
+  )
 
   it.each([
     'marker-root',

@@ -4,6 +4,7 @@ import { closeSync, openSync, readSync, readdirSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, delimiter, dirname, join } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
+import { BUNDLED_PNPM_VERSION } from '@shared/bundled-pnpm-version'
 import { withPnpmVersionPin } from '../shell/bundled-pnpm'
 import { killProcessGroup } from '../transport/spawn'
 import { execFileResult } from './exec-file'
@@ -85,7 +86,7 @@ export async function resolvePnpmInvocation(
         env: withPnpmVersionPin(process.env),
         timeoutMs: 10_000
       })
-      return result.code === 0 && result.stdout.trim() === '12.26.0'
+      return result.code === 0 && result.stdout.trim() === BUNDLED_PNPM_VERSION
     } catch {
       return false
     }

@@ -18,6 +18,7 @@ import {
 } from 'node:fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { BUNDLED_PNPM_PACKAGE_MANAGER } from '@shared/bundled-pnpm-version'
 import { DSH_VERSION_PATTERN } from '@shared/contracts'
 import { redactLine, redactSecret } from '@shared/redact'
 import type { CommandResult, CommandRunner } from './exec-file'
@@ -955,7 +956,11 @@ export function createRuntimeInstaller(options: RuntimeInstallerOptions): Runtim
     )
       recoveryRejected('modules-shape')
     const modules = parsed as Record<string, unknown>
-    if (modules.packageManager !== 'pnpm@12.26.0') recoveryRejected('modules-package-manager')
+    if (
+      modules.packageManager !== BUNDLED_PNPM_PACKAGE_MANAGER &&
+      modules.packageManager !== 'pnpm@12.26.0'
+    )
+      recoveryRejected('modules-package-manager')
     if (modules.layoutVersion !== 5) recoveryRejected('modules-layout-version')
     if (modules.nodeLinker !== 'isolated') recoveryRejected('modules-node-linker')
     // pnpm 按平台拼写记录虚拟库位置；只接受私有安装根内的默认 node_modules/.pnpm。

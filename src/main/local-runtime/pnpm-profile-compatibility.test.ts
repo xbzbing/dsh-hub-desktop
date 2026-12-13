@@ -98,8 +98,8 @@ describe('assertNativePnpmProfile', () => {
           code: 'invalid-state',
           message:
             language === 'zh'
-              ? '无法安全使用 Hub 自带 pnpm 12.26.0 修改此 profile：现有 packageManager 不在已确认兼容的 pnpm 12 版本中。请用原安装器备份并手动迁移；Hub 不会自动清理、purge、force 或 rebuild 原有 profile store。'
-              : 'Hub cannot safely modify this profile with bundled pnpm 12.26.0: The existing packageManager is not a verified compatible pnpm 12 version. Back up and migrate it manually with its original installer; Hub will not automatically clean, purge, force or rebuild the existing profile store.'
+              ? '无法安全使用 Hub 自带 pnpm 修改此 profile：现有 packageManager 不在已确认兼容的 pnpm 12 版本中。请用原安装器备份并手动迁移；Hub 不会自动清理、purge、force 或 rebuild 原有 profile store。'
+              : 'Hub cannot safely modify this profile with its bundled pnpm: The existing packageManager is not a verified compatible pnpm 12 version. Back up and migrate it manually with its original installer; Hub will not automatically clean, purge, force or rebuild the existing profile store.'
         })
         if (!(error instanceof Error)) throw new Error('Missing profile rejection')
         for (const secret of secrets) expect(error.message).not.toContain(secret)
@@ -179,7 +179,7 @@ describe('assertNativePnpmProfile', () => {
     expect(await readFile(path, 'utf8')).toBe(text)
   })
 
-  it.each(['pnpm@12.5.1', 'pnpm@12.26.0'])(
+  it.each(['pnpm@12.5.1', 'pnpm@12.26.0', 'pnpm@12.29.0'])(
     '允许已确认兼容并有相同 layout5/storev11 证据的版本 %s',
     async (packageManager) => {
       await modulesFile(JSON.stringify(metadata({ packageManager })))

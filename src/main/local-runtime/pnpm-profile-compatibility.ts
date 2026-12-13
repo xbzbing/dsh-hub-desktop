@@ -1,13 +1,18 @@
 import { constants, type Stats } from 'node:fs'
 import { lstat, open, opendir, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
+import { BUNDLED_PNPM_PACKAGE_MANAGER } from '@shared/bundled-pnpm-version'
 import type { MessageKey } from '@shared/i18n/messages'
 import { InstanceStoreError } from '../registry/instance-store'
 import { pluginMessage } from './plugin-messages'
 
 const MAX_METADATA_BYTES = 1024 * 1024
 const FIELDS = new Set(['packageManager', 'layoutVersion', 'storeDir', 'nodeLinker'])
-const COMPATIBLE_PACKAGE_MANAGERS = new Set(['pnpm@12.5.1', 'pnpm@12.26.0'])
+const COMPATIBLE_PACKAGE_MANAGERS = new Set([
+  'pnpm@12.5.1',
+  'pnpm@12.26.0',
+  BUNDLED_PNPM_PACKAGE_MANAGER
+])
 
 function denied(reason: Extract<MessageKey, `main.runtime.profile.reason.${string}`>): never {
   throw new InstanceStoreError(

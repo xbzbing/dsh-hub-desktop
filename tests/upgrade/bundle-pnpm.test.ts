@@ -37,10 +37,10 @@ const fixtureRelease = [
 ]
 
 describe('固定原生 pnpm 发布归档', () => {
-  it('固定 12.26.0 与五个平台白名单，跨 Windows 构建不推断为 macOS', () => {
+  it('固定原生版本与五个平台白名单，跨 Windows 构建不推断为 macOS', () => {
     expect(
       run([
-        'assert.equal(m.PNPM_VERSION,"12.26.0");',
+        'assert.equal(m.PNPM_VERSION,"12.29.0"); assert.equal(m.NODE_GYP_TAR_VERSION,"8.1.5");',
         'for(const [platform,arch] of [["darwin","arm64"],["darwin","x64"],["win32","x64"],["win32","arm64"],["linux","x64"]]) { const target=m.nativeArtifact(platform,arch); assert.ok(target.bytes>16*1024*1024); assert.equal(target.maxBytes,64*1024*1024); assert.match(target.integrity,/^sha512-/); }',
         'assert.equal(m.parseTarget(["--","--platform=win32","--arch","x64"],"darwin","arm64").name,"@pnpm/exe.win32-x64");',
         'for(const args of [["--platform=freebsd"],["--arch=ia32"],["--arch=x64","--arch=arm64"],["--url=https://other.invalid"],["--platform"]]) await rejects(()=>m.parseTarget(args,"darwin","arm64"),/平台|参数/);'
@@ -145,7 +145,7 @@ describe('仓库私有缓存与 staging 所有权', () => {
       run([
         ...fixtureRelease,
         'const {root,context}=fixture(); const calls=[]; const logs=[];',
-        'try { const fetchImpl=mocked(spec,body,calls); await m.loadArtifact(context,spec,{fetchImpl,log:line=>logs.push(line)}); const cached=await m.loadArtifact(context,spec,{fetchImpl:async()=>{throw new Error("network on cache hit");},log:line=>logs.push(line)}); assert.ok(cached.equals(body));assert.equal(calls.length,2);assert.match(logs[1],/缓存命中.*重新验证 SHA512/);assert.match(path.basename(m.cachePath(context,spec)),/12\\.26\\.0/);assert.notEqual(m.cachePath(context,spec),m.cachePath(context,{...spec,integrity:sri(Buffer.from("other"))}));assert.deepEqual(fs.readdirSync(context.build),["pnpm-cache"]); } finally { cleanup(root); }'
+        'try { const fetchImpl=mocked(spec,body,calls); await m.loadArtifact(context,spec,{fetchImpl,log:line=>logs.push(line)}); const cached=await m.loadArtifact(context,spec,{fetchImpl:async()=>{throw new Error("network on cache hit");},log:line=>logs.push(line)}); assert.ok(cached.equals(body));assert.equal(calls.length,2);assert.match(logs[1],/缓存命中.*重新验证 SHA512/);assert.ok(path.basename(m.cachePath(context,spec)).includes(`-${m.PNPM_VERSION}-`));assert.notEqual(m.cachePath(context,spec),m.cachePath(context,{...spec,integrity:sri(Buffer.from("other"))}));assert.deepEqual(fs.readdirSync(context.build),["pnpm-cache"]); } finally { cleanup(root); }'
       ])
     ).toBe('ok')
   })
@@ -184,7 +184,7 @@ describe('仓库私有缓存与 staging 所有权', () => {
     expect(
       run([
         'const {root,context}=fixture();const target=m.nativeArtifact(process.platform,process.arch);const directory=path.join(context.build,"fixture");',
-        'try {fs.mkdirSync(directory);fs.writeFileSync(path.join(directory,"package.json"),JSON.stringify({name:"pnpm",version:m.PNPM_VERSION,optionalDependencies:{[target.name]:m.PNPM_VERSION}}));const entries=["dist/node-gyp-bin/node-gyp","dist/node-gyp-bin/node-gyp.cmd","dist/node_modules/node-gyp/bin/node-gyp.js","LICENSE","THIRD-PARTY-NOTICES.md","NATIVE-THIRD-PARTY-NOTICES.md"];for(const entry of entries){const file=path.join(directory,entry);fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,"fixture");}const executable=path.join(directory,target.platform==="win32"?"pnpm.exe":"pnpm");fs.writeFileSync(executable,image(target));fs.chmodSync(executable,0o755);m.validatePnpmDirectory(directory,target);fs.rmSync(path.join(directory,"dist/node_modules/node-gyp/bin/node-gyp.js"));await rejects(()=>m.validatePnpmDirectory(directory,target),/ENOENT/);} finally {cleanup(root);}'
+        'try {fs.mkdirSync(directory);fs.writeFileSync(path.join(directory,"package.json"),JSON.stringify({name:"pnpm",version:m.PNPM_VERSION,optionalDependencies:{[target.name]:m.PNPM_VERSION}}));const entries=["dist/node-gyp-bin/node-gyp","dist/node-gyp-bin/node-gyp.cmd","dist/node_modules/node-gyp/bin/node-gyp.js","LICENSE","THIRD-PARTY-NOTICES.md","NATIVE-THIRD-PARTY-NOTICES.md"];for(const entry of entries){const file=path.join(directory,entry);fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,"fixture");}const tarMetadata=path.join(directory,"dist/node_modules/tar/package.json");fs.mkdirSync(path.dirname(tarMetadata),{recursive:true});fs.writeFileSync(tarMetadata,JSON.stringify({name:"tar",version:m.NODE_GYP_TAR_VERSION}));const executable=path.join(directory,target.platform==="win32"?"pnpm.exe":"pnpm");fs.writeFileSync(executable,image(target));fs.chmodSync(executable,0o755);m.validatePnpmDirectory(directory,target);fs.writeFileSync(tarMetadata,JSON.stringify({name:"tar",version:"7.5.24"}));await rejects(()=>m.validatePnpmDirectory(directory,target),/tar 包名或版本不一致/);fs.rmSync(path.join(directory,"dist/node_modules/node-gyp/bin/node-gyp.js"));await rejects(()=>m.validatePnpmDirectory(directory,target),/ENOENT/);} finally {cleanup(root);}'
       ])
     ).toBe('ok')
   })

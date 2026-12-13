@@ -153,6 +153,7 @@ export function createPluginPreflight(options: {
         ...options.invocation.prefixArgs,
         'add',
         request.spec,
+        '--pm-on-fail=ignore',
         '--lockfile-only',
         '--ignore-scripts',
         '--reporter=append-only'

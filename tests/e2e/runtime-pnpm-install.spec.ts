@@ -1,7 +1,9 @@
 import { _electron as electron, expect, test } from '@playwright/test'
 import type { ElectronApplication, Page } from '@playwright/test'
+import { execFile } from 'node:child_process'
 import { lstat, mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
+import { promisify } from 'node:util'
 import { e2eDataDir, e2eEnv } from './data-dir'
 import { buildLaunchArgs } from './launch-args'
 import { seedInstalledRuntimeFixture } from './installed-runtime-fixture'
@@ -15,6 +17,7 @@ import {
 
 const DATA_DIR = e2eDataDir('e2e-runtime-pnpm-install')
 const OLD_VERSION = '98.0.0-e2e.1'
+const exec = promisify(execFile)
 let fixture: RuntimePnpmFixture | undefined
 let app: ElectronApplication | undefined
 let win: Page
@@ -255,7 +258,7 @@ test('native pnpm 升级到新发布运行时：迁移旧安装、拒绝后重�
   const modules = JSON.parse(
     await readFile(join(runtimeDir, 'node_modules', '.modules.yaml'), 'utf8')
   )
-  expect(modules.packageManager).toBe('pnpm@12.26.0')
+  expect(modules.packageManager).toBe('pnpm@12.29.0')
   const manifest = JSON.parse(await readFile(join(runtimeDir, 'package.json'), 'utf8'))
   expect(manifest.dependencies['@deepseek-ai/dsh']).toBe(RUNTIME_FIXTURE_VERSION)
   const expectedEntry = await realpath(
@@ -291,4 +294,120 @@ test('native pnpm 升级到新发布运行时：迁移旧安装、拒绝后重�
   )
   expect(isolated.unexpectedRequests).toEqual([])
   expect(await installedVersions()).toEqual([RUNTIME_FIXTURE_VERSION, OLD_VERSION])
+})
+
+test('native pnpm 复用旧 profile store、锁文件与未批准的构建证据', async () => {
+  if (!fixture) throw new Error('Missing isolated fixture')
+  // 开发命令固定 12.26.0；复用启动本用例的 pnpm，避免另一个测试专用下载源。
+  const previous = process.env.npm_execpath
+  if (!previous || !isAbsolute(previous)) throw new Error('Missing pinned development pnpm')
+  const current = join(
+    process.cwd(),
+    'build',
+    'pnpm-runtime',
+    'pnpm',
+    process.platform === 'win32' ? 'pnpm.exe' : 'pnpm'
+  )
+  const profile = join(fixture.dataDir, 'compat-profile')
+  await mkdir(profile)
+  const env = e2eEnv(fixture.dataDir, fixture.env)
+  const opts = { cwd: profile, env, timeout: E2E_TIMEOUT.operation }
+  const run = (binary: string, args: string[]) =>
+    exec(binary, ['--pm-on-fail=ignore', ...args], opts)
+  const old = (args: string[]) => run(previous, args)
+  expect((await old(['--version'])).stdout.trim()).toBe('12.26.0')
+  expect((await run(current, ['--version'])).stdout.trim()).toBe('12.29.0')
+  await writeFile(
+    join(profile, 'package.json'),
+    JSON.stringify({ private: true, packageManager: 'pnpm@12.26.0' })
+  )
+  await writeFile(join(profile, 'pnpm-workspace.yaml'), 'packages: ["."]\nnodeLinker: hoisted\n')
+  const store = join(fixture.dataDir, 'compat-store')
+  const args = [
+    '--registry',
+    fixture.registry,
+    `--config.store-dir=${store}`,
+    `--config.cache-dir=${join(fixture.dataDir, 'compat-cache')}`,
+    `--config.state-dir=${join(fixture.dataDir, 'compat-state')}`
+  ]
+  const pkg = 'dsh-hub-e2e-release-age-range'
+  const manifestPath = join(profile, 'node_modules', pkg, 'package.json')
+  const metadataPath = join(profile, 'node_modules', '.modules.yaml')
+  await old(['add', '--save-exact', `${pkg}@1.0.0`, ...args])
+  const metadataBefore = JSON.parse(await readFile(metadataPath, 'utf8'))
+  expect(metadataBefore).toMatchObject({
+    packageManager: 'pnpm@12.26.0',
+    layoutVersion: 5,
+    nodeLinker: 'hoisted'
+  })
+  const storeRoot = await realpath(join(store, 'v11'))
+  expect(await realpath(metadataBefore.storeDir)).toBe(storeRoot)
+  const sentinels = [join(storeRoot, 'sentinel.txt'), join(profile, 'node_modules', '.sentinel')]
+  await Promise.all(sentinels.map((path) => writeFile(path, 'keep', { flag: 'wx' })))
+  const assertSentinels = async () => {
+    for (const path of sentinels) expect(await readFile(path, 'utf8')).toBe('keep')
+  }
+  const lockPath = join(profile, 'pnpm-lock.yaml')
+  const initialLock = await readFile(lockPath, 'utf8')
+  await run(current, ['install', '--frozen-lockfile', '--offline', ...args])
+  expect(await readFile(lockPath, 'utf8')).toBe(initialLock)
+  await assertSentinels()
+  await run(current, ['add', '--save-exact', `${pkg}@1.1.0`, ...args])
+  expect(JSON.parse(await readFile(manifestPath, 'utf8')).version).toBe('1.1.0')
+  const metadataAfter = JSON.parse(await readFile(metadataPath, 'utf8'))
+  expect(metadataAfter).toMatchObject({
+    packageManager: 'pnpm@12.29.0',
+    layoutVersion: 5,
+    nodeLinker: 'hoisted'
+  })
+  expect(await realpath(metadataAfter.storeDir)).toBe(storeRoot)
+  await assertSentinels()
+
+  const pending = join(fixture.dataDir, 'compat-pending')
+  await mkdir(pending)
+  await writeFile(join(pending, 'package.json'), '{"private":true}\n')
+  await writeFile(join(pending, 'age.yaml'), '')
+  await writeFile(
+    join(pending, 'pnpm-workspace.yaml'),
+    'packages: ["."]\nallowBuilds: {}\ninclude:\n  ./age.yaml: [minimumReleaseAgeExclude]\n'
+  )
+  const pendingArgs = [
+    'add',
+    '--save-exact',
+    `@deepseek-ai/dsh@${RUNTIME_FIXTURE_VERSION}`,
+    '--reporter=ndjson',
+    '--config.loglevel=info',
+    '--config.strict-dep-builds=true',
+    '--config.allow-builds={}',
+    ...args
+  ]
+  const denied = async (result: ReturnType<typeof exec>) => {
+    const output = await result.catch(
+      (error: { code: number; stdout: string; stderr: string }) => error
+    )
+    expect(output).toMatchObject({ code: 1 })
+    const events = `${output.stdout}\n${output.stderr}`.split(/\r?\n/).flatMap((line) => {
+      try {
+        return [JSON.parse(line)]
+      } catch {
+        return []
+      }
+    })
+    expect(
+      events.filter((event) => event.level === 'error'),
+      String(output.stderr)
+    ).toEqual([expect.objectContaining({ code: 'ERR_PNPM_IGNORED_BUILDS' })])
+  }
+  await denied(old(['--dir', pending, ...pendingArgs]))
+  const pendingLock = join(pending, 'pnpm-lock.yaml')
+  const pendingModules = join(pending, 'node_modules', '.modules.yaml')
+  const [oldLock, oldModules] = await Promise.all([readFile(pendingLock), readFile(pendingModules)])
+  expect(JSON.parse(oldModules.toString())).toMatchObject({
+    packageManager: 'pnpm@12.26.0',
+    ignoredBuilds: [BUILD_FIXTURE_ID]
+  })
+  await denied(run(current, ['--dir', pending, ...pendingArgs]))
+  expect(await readFile(pendingLock)).toEqual(oldLock)
+  expect(await readFile(pendingModules)).toEqual(oldModules)
+  expect(fixture.unexpectedRequests).toEqual([])
 })

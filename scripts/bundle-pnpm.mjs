@@ -34,6 +34,7 @@ const release = JSON.parse(
 )
 export const PNPM_VERSION = release.version
 export const PNPM_INTEGRITY = release.wrapper.integrity
+export const NODE_GYP_TAR_VERSION = release.nodeGypTarVersion
 const REGISTRY = 'https://registry.npmjs.org'
 const METADATA_MAX_BYTES = 1024 * 1024
 const RANGE_BYTES = 6 * 1024 * 1024
@@ -253,6 +254,12 @@ export function validatePnpmDirectory(directory, target) {
     if (!lstatSync(join(directory, entry)).isFile()) {
       throw new Error(`pnpm 自包含归档缺少文件：${entry}`)
     }
+  }
+  const tar = JSON.parse(
+    readFileSync(join(directory, 'dist/node_modules/tar/package.json'), 'utf8')
+  )
+  if (tar.name !== 'tar' || tar.version !== NODE_GYP_TAR_VERSION) {
+    throw new Error('pnpm 随包 node-gyp 的 tar 包名或版本不一致')
   }
   const executable = join(directory, target.platform === 'win32' ? 'pnpm.exe' : 'pnpm')
   validateNativeMagic(readFileSync(executable), target)
