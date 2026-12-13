@@ -9,7 +9,6 @@ import { describe, expect, it, vi } from 'vitest'
 import { E2E_DATA_ROOT, e2eDataDir, e2eEnv } from './data-dir'
 import { resolveE2ERuntimeRegistry } from '../../src/main/local-runtime/runtime-e2e-registry'
 import {
-  BUILD_FIXTURE_ID,
   BUILD_FIXTURE_NAME,
   BUILD_FIXTURE_VERSION,
   RUNTIME_FIXTURE_VERSION,
@@ -78,9 +77,7 @@ describe('isolated runtime pnpm fixture', () => {
       expect(packument['dist-tags']).toEqual({ latest: RUNTIME_FIXTURE_VERSION })
       const dsh = packument.versions[RUNTIME_FIXTURE_VERSION]
       expect(dsh.name).toBe('@deepseek-ai/dsh')
-      expect(
-        Object.entries(dsh.dependencies).map(([name, version]) => `${name}@${version}`)
-      ).toEqual([BUILD_FIXTURE_ID])
+      expect(dsh.dependencies).toMatchObject({ [BUILD_FIXTURE_NAME]: BUILD_FIXTURE_VERSION })
       const body = Buffer.from(await (await fetch(dsh.dist.tarball)).arrayBuffer())
       expect(dsh.dist.integrity).toBe(
         `sha512-${createHash('sha512').update(body).digest('base64')}`

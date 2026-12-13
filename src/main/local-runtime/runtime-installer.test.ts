@@ -779,11 +779,16 @@ describe('pnpm 私有安装与构建审批', () => {
     expect(args).not.toEqual(expect.arrayContaining(['-g']))
     expect(args).not.toContain('--prefix')
     expect(args).not.toContain('--ignore-workspace')
-    expect(
-      JSON.parse(
-        await readFile(join(runtimeDirFor(runtimesDir, '1.0.0'), 'pnpm-workspace.yaml'), 'utf8')
-      )
-    ).toEqual({ packages: ['.'], allowBuilds: {} })
+    const dir = runtimeDirFor(runtimesDir, '1.0.0')
+    const policy = JSON.parse(await readFile(join(dir, 'pnpm-workspace.yaml'), 'utf8'))
+    const [agePath] = Object.keys(policy.include)
+    expect(agePath).toMatch(/^\.\/pnpm-release-age-[a-f0-9]{64}\.yaml$/)
+    expect(policy).toEqual({
+      packages: ['.'],
+      allowBuilds: {},
+      include: { [agePath!]: ['minimumReleaseAgeExclude'] }
+    })
+    expect(await readFile(join(dir, agePath!), 'utf8')).toBe('')
     expect(installer).not.toHaveProperty('installGlobal')
     expect(installer).not.toHaveProperty('resolveGlobalPrefix')
     for (const call of run.mock.calls as unknown as [
@@ -891,7 +896,7 @@ describe('pnpm 私有安装与构建审批', () => {
     expect(runPnpm).toHaveBeenCalledTimes(2)
     expect(await installer.hasIncompleteInstall('1.0.0')).toBe(false)
     expect(JSON.parse(await readFile(join(dir, 'package.json'), 'utf8'))).toEqual(initial)
-    expect(JSON.parse(await readFile(join(dir, 'pnpm-workspace.yaml'), 'utf8'))).toEqual({
+    expect(JSON.parse(await readFile(join(dir, 'pnpm-workspace.yaml'), 'utf8'))).toMatchObject({
       packages: ['.'],
       allowBuilds: { 'previous@1.0.0': true, '@scope/builder@1.0.0': true, 'esbuild@1.0.0': true }
     })
@@ -1009,7 +1014,7 @@ describe('pnpm 私有安装与构建审批', () => {
     const installer = createRuntimeInstaller({ runtimesDir, cacheDir: tmpDir(), runPnpm })
     await expect(installer.install('1.0.0')).rejects.toThrow('构建脚本未获批准')
     expect(JSON.parse(await readFile(join(dir, 'package.json'), 'utf8'))).toEqual(manifest)
-    expect(JSON.parse(await readFile(join(dir, 'pnpm-workspace.yaml'), 'utf8'))).toEqual({
+    expect(JSON.parse(await readFile(join(dir, 'pnpm-workspace.yaml'), 'utf8'))).toMatchObject({
       packages: ['.'],
       allowBuilds: {}
     })
@@ -1027,7 +1032,17 @@ describe('pnpm 私有安装与构建审批', () => {
     JSON.stringify({ packages: ['.'], allowBuilds: { 'esbuild@1.0.0': 'true' } }),
     JSON.stringify({ packages: ['.'], allowBuilds: {}, dangerouslyAllowAllBuilds: true }),
     JSON.stringify({ packages: ['.'], allowBuilds: {}, onlyBuiltDependencies: ['*'] }),
-    '{"packages":["."],"allowBuilds":{"esbuild":true},"allowBuilds":{}}'
+    '{"packages":["."],"allowBuilds":{"esbuild":true},"allowBuilds":{}}',
+    JSON.stringify({
+      packages: ['.'],
+      allowBuilds: {},
+      include: { '../release-age.yaml': ['minimumReleaseAgeExclude'] }
+    }),
+    JSON.stringify({
+      packages: ['.'],
+      allowBuilds: {},
+      include: { [`./pnpm-release-age-${'a'.repeat(64)}.yaml`]: ['allowBuilds'] }
+    })
   ])('拒绝不支持或不安全的workspace而不覆盖原文件 %#', async (raw) => {
     const runtimesDir = tmpDir()
     const dir = runtimeDirFor(runtimesDir, '1.0.0')
@@ -1055,6 +1070,34 @@ describe('pnpm 私有安装与构建审批', () => {
     await expect(installer.install('1.0.0')).rejects.toThrow('workspace 配置无效')
     expect(await installer.hasIncompleteInstall('1.0.0')).toBe(true)
   })
+
+  it.each(['missing', 'symlink', 'hardlink', 'directory'] as const)(
+    '不把缺失或非独占的发布年龄文件交给 pnpm：%s',
+    async (kind) => {
+      const runtimesDir = tmpDir()
+      const dir = runtimeDirFor(runtimesDir, '1.0.0')
+      const name = `./pnpm-release-age-${'a'.repeat(64)}.yaml`
+      const foreign = join(runtimesDir, 'sentinel.yaml')
+      await mkdir(dir, { recursive: true })
+      await writeFile(foreign, 'sentinel\n')
+      await writeFile(
+        join(dir, 'pnpm-workspace.yaml'),
+        JSON.stringify({
+          packages: ['.'],
+          allowBuilds: {},
+          include: { [name]: ['minimumReleaseAgeExclude'] }
+        })
+      )
+      if (kind === 'symlink') await symlink(foreign, join(dir, name), 'file')
+      if (kind === 'hardlink') await link(foreign, join(dir, name))
+      if (kind === 'directory') await mkdir(join(dir, name))
+      const runPnpm = vi.fn()
+      const installer = createRuntimeInstaller({ runtimesDir, cacheDir: tmpDir(), runPnpm })
+      await expect(installer.install('1.0.0')).rejects.toThrow()
+      expect(runPnpm).not.toHaveBeenCalled()
+      expect(await readFile(foreign, 'utf8')).toBe('sentinel\n')
+    }
+  )
 
   it.each([
     okRun(''),
@@ -1237,6 +1280,28 @@ describe('pnpm 私有安装与构建审批', () => {
 })
 
 describe('metadata缓存、队列和退出取消', () => {
+  it.each(['info', 'error'] as const)('大批发布年龄日志不掩盖审批证据：%s', async (level) => {
+    const picks = Array.from({ length: 500 }, (_, i) => `@scope/${'a'.repeat(130)}-${i}@1.0.0`)
+    const result = ignoredBuilds(['esbuild@1.0.0'], 1)
+    const notice = JSON.stringify({
+      name: 'pnpm',
+      level,
+      message: `Added 500 entries to minimumReleaseAgeExclude in pnpm-workspace.yaml:\n${picks.join('\n')}`
+    })
+    expect(notice.length).toBeGreaterThan(65_536)
+    const confirmBuildScripts = vi.fn(async () => false)
+    const installer = createRuntimeInstaller({
+      runtimesDir: tmpDir(),
+      cacheDir: tmpDir(),
+      confirmBuildScripts,
+      runPnpm: async () => ({ ...result, stdout: `${notice}\n${result.stdout}` })
+    })
+    await expect(installer.install('1.0.0')).rejects.toThrow()
+    if (level === 'info')
+      expect(confirmBuildScripts).toHaveBeenCalledWith('1.0.0', ['esbuild@1.0.0'])
+    else expect(confirmBuildScripts).not.toHaveBeenCalled()
+  })
+
   it('ignored错误混入其他错误时不请求确认', async () => {
     const confirmBuildScripts = vi.fn(async () => true)
     const pending = ignoredBuilds(['esbuild@1.0.0'], 1)
@@ -1580,30 +1645,38 @@ describe('native 安装拒绝后的安全恢复', () => {
     expect(confirmBuildScripts).toHaveBeenCalledWith('1.0.0', ['esbuild@1.0.0'])
   })
 
-  it('确认期间native图变化不会保存授权或执行rebuild', async () => {
-    const runtimesDir = tmpDir(),
-      cacheDir = tmpDir()
-    const runPnpm = vi.fn(async () => {
-      await fakeNativePendingState(runtimesDir, cacheDir, '1.0.0')
-      return ignoredBuilds(['esbuild@1.0.0'], 1)
-    })
-    const installer = createRuntimeInstaller({
-      runtimesDir,
-      cacheDir,
-      runPnpm,
-      confirmBuildScripts: async () => {
-        await writeFile(join(runtimeDirFor(runtimesDir, '1.0.0'), 'pnpm-lock.yaml'), 'changed')
-        return true
-      }
-    })
-    await expect(installer.install('1.0.0')).rejects.toThrow('无法安全恢复')
-    expect(runPnpm).toHaveBeenCalledTimes(1)
-    expect(
-      JSON.parse(
-        await readFile(join(runtimeDirFor(runtimesDir, '1.0.0'), 'pnpm-workspace.yaml'), 'utf8')
-      ).allowBuilds
-    ).toEqual({})
-  })
+  it.each(['lockfile', 'release-age'] as const)(
+    '确认期间安装状态变化不保存授权或执行 rebuild：%s',
+    async (changed) => {
+      const runtimesDir = tmpDir(),
+        cacheDir = tmpDir()
+      const runPnpm = vi.fn(async () => {
+        await fakeNativePendingState(runtimesDir, cacheDir, '1.0.0')
+        return ignoredBuilds(['esbuild@1.0.0'], 1)
+      })
+      const installer = createRuntimeInstaller({
+        runtimesDir,
+        cacheDir,
+        runPnpm,
+        confirmBuildScripts: async () => {
+          const dir = runtimeDirFor(runtimesDir, '1.0.0')
+          const policy = JSON.parse(await readFile(join(dir, 'pnpm-workspace.yaml'), 'utf8'))
+          const path = changed === 'lockfile' ? 'pnpm-lock.yaml' : Object.keys(policy.include)[0]!
+          await writeFile(join(dir, path), 'changed')
+          return true
+        }
+      })
+      await expect(installer.install('1.0.0')).rejects.toThrow(
+        changed === 'lockfile' ? '无法安全恢复' : 'workspace 配置已改变'
+      )
+      expect(runPnpm).toHaveBeenCalledTimes(1)
+      expect(
+        JSON.parse(
+          await readFile(join(runtimeDirFor(runtimesDir, '1.0.0'), 'pnpm-workspace.yaml'), 'utf8')
+        ).allowBuilds
+      ).toEqual({})
+    }
+  )
 
   it('入口存在但installed package identity错误仍拒绝完成', async () => {
     const runtimesDir = tmpDir()
@@ -1801,8 +1874,13 @@ describe('完整 routing 与持久 grant provenance', () => {
     let source = 'https://source-a.example/',
       adds = 0
     const maps: unknown[] = []
+    const ageFiles: string[] = []
     const runPnpm = vi.fn(async (_pnpm: PnpmInvocation, args: string[]) => {
       if (args[0] === 'rebuild') return okRun(buildCompleted('esbuild'))
+      const dir = runtimeDirFor(runtimesDir, '1.0.0')
+      const policy = JSON.parse(await readFile(join(dir, 'pnpm-workspace.yaml'), 'utf8'))
+      const ageFile = join(dir, Object.keys(policy.include)[0]!)
+      ageFiles.push(ageFile)
       maps.push(
         JSON.parse(
           args
@@ -1811,6 +1889,7 @@ describe('完整 routing 与持久 grant provenance', () => {
         )
       )
       if (++adds === 1) {
+        await writeFile(ageFile, 'minimumReleaseAgeExclude:\n  - esbuild@1.0.0\n')
         await fakeNativePendingState(runtimesDir, cacheDir, '1.0.0')
         return ignoredBuilds(['esbuild@1.0.0'], 1)
       }
@@ -1829,6 +1908,10 @@ describe('完整 routing 与持久 grant provenance', () => {
     source = 'https://source-b.example/'
     await installer.install('1.0.0')
     expect(maps).toEqual([{}, { 'esbuild@1.0.0': true }, {}])
+    expect(ageFiles[1]).toBe(ageFiles[0])
+    expect(ageFiles[2]).not.toBe(ageFiles[0])
+    expect(await readFile(ageFiles[0]!, 'utf8')).toContain('esbuild@1.0.0')
+    expect(await readFile(ageFiles[2]!, 'utf8')).toBe('')
     expect(confirmBuildScripts).toHaveBeenCalledTimes(1)
     expect(runPnpm.mock.calls.map(([, args]) => args[0])).toEqual(['add', 'rebuild', 'add', 'add'])
     expect(

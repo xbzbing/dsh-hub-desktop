@@ -4,8 +4,19 @@
  * 按版本把 `@deepseek-ai/dsh` 装进隔离目录 `runtimes/dsh-<version>/`，版本间零干扰；
  * 安装中写 `installing.json` 支持断点恢复；列表来自 npm registry。
  */
-import { lstat, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
-import { createHash } from 'node:crypto'
+import {
+  lstat,
+  mkdir,
+  open,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  stat,
+  writeFile
+} from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { DSH_VERSION_PATTERN } from '@shared/contracts'
 import { redactLine, redactSecret } from '@shared/redact'
@@ -120,6 +131,17 @@ function recoveryRejected(reason: string): never {
 interface RuntimeWorkspacePolicy {
   packages: ['.']
   allowBuilds: Record<string, true>
+}
+interface RuntimeWorkspaceSnapshot {
+  policy: RuntimeWorkspacePolicy
+  raw?: string
+  releaseAge?: { path: string; raw: string }
+}
+
+const releaseAgePath = (registryHash: string): string => `./pnpm-release-age-${registryHash}.yaml`
+
+function sameWorkspace(a: RuntimeWorkspaceSnapshot, b: RuntimeWorkspaceSnapshot): boolean {
+  return a.raw === b.raw && a.releaseAge?.raw === b.releaseAge?.raw
 }
 interface InstallRecoveryProof {
   schema: 1
@@ -274,8 +296,8 @@ function safeText(text: string): string {
   return redactSecret(redactLine(text))
 }
 
-function jsonEvent(line: string): Record<string, unknown> | null {
-  if (line.length > 65_536) return null
+function jsonEvent(line: string, maxLength = 65_536): Record<string, unknown> | null {
+  if (line.length > maxLength) return null
   try {
     const value: unknown = JSON.parse(line)
     return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -631,7 +653,17 @@ export function createRuntimeInstaller(options: RuntimeInstallerOptions): Runtim
     let invalidPending = false
     const onLine = (line: string): void => {
       if (line.length > 65_536) {
-        invalidPending = true
+        // pnpm 在单条通知中列出所有本次年龄排除项；不能把通知当待审批证据。
+        const event = jsonEvent(line, 2_097_152)
+        if (
+          event?.name !== 'pnpm' ||
+          event.level !== 'info' ||
+          typeof event.message !== 'string' ||
+          !/^Added \d+ entr(?:y|ies) to minimumReleaseAgeExclude in pnpm-workspace\.yaml/.test(
+            event.message
+          )
+        )
+          invalidPending = true
         return
       }
       const info = pnpmFetchInfo(line)
@@ -1095,9 +1127,7 @@ export function createRuntimeInstaller(options: RuntimeInstallerOptions): Runtim
     return value
   }
 
-  async function readWorkspacePolicy(
-    dir: string
-  ): Promise<{ policy: RuntimeWorkspacePolicy; raw?: string }> {
+  async function readWorkspacePolicy(dir: string): Promise<RuntimeWorkspaceSnapshot> {
     const path = join(dir, WORKSPACE_POLICY)
     await assertPlainPath(path)
     const info = await lstat(path).catch((error: NodeJS.ErrnoException) => {
@@ -1117,8 +1147,9 @@ export function createRuntimeInstaller(options: RuntimeInstallerOptions): Runtim
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
       throw new Error(t('main.runtime.workspaceInvalid'))
     const value = parsed as Record<string, unknown>
+    const delegatesReleaseAge = Object.hasOwn(value, 'include')
     if (
-      Object.keys(value).length !== 2 ||
+      Object.keys(value).length !== (delegatesReleaseAge ? 3 : 2) ||
       !Array.isArray(value.packages) ||
       value.packages.length !== 1 ||
       value.packages[0] !== '.' ||
@@ -1143,24 +1174,72 @@ export function createRuntimeInstaller(options: RuntimeInstallerOptions): Runtim
     // 支持本模块写出的 JSON-as-YAML；拒绝重复键和不明确的自定义 YAML 策略。
     if (raw.replace(/\s/g, '') !== JSON.stringify(parsed))
       throw new Error(t('main.runtime.workspaceInvalid'))
-    return { policy: parsed as RuntimeWorkspacePolicy, raw }
+    const policy: RuntimeWorkspacePolicy = {
+      packages: ['.'],
+      allowBuilds: value.allowBuilds as Record<string, true>
+    }
+    if (!delegatesReleaseAge) return { policy, raw }
+    const include = value.include
+    if (!include || typeof include !== 'object' || Array.isArray(include))
+      throw new Error(t('main.runtime.workspaceInvalid'))
+    const sources = Object.entries(include)
+    const [includedPath, keys] = sources[0] ?? []
+    if (
+      sources.length !== 1 ||
+      !includedPath ||
+      !/^\.\/pnpm-release-age-[a-f0-9]{64}\.yaml$/.test(includedPath) ||
+      !Array.isArray(keys) ||
+      keys.length !== 1 ||
+      keys[0] !== 'minimumReleaseAgeExclude'
+    )
+      throw new Error(t('main.runtime.workspaceInvalid'))
+    // pnpm 校验被委派的内容；Hub 校验本地写入目标，且不从该文件读取构建授权。
+    const ageRaw = await readOwnedText(join(dir, includedPath), 1_048_576)
+    if (ageRaw === null) throw new Error(t('main.runtime.workspaceInvalid'))
+    return { policy, raw, releaseAge: { path: includedPath, raw: ageRaw } }
+  }
+
+  async function prepareWorkspacePolicy(
+    dir: string,
+    workspace: RuntimeWorkspaceSnapshot,
+    registryHash: string
+  ): Promise<RuntimeWorkspaceSnapshot> {
+    const path = releaseAgePath(registryHash)
+    if (workspace.releaseAge?.path === path) return workspace
+    // 先备好目标，再原子切换 include；不同 registry 路由不共享 pnpm 的版本排除项。
+    const agePath = join(dir, path)
+    if ((await readOwnedText(agePath, 1_048_576)) === null)
+      await writeFile(agePath, '', { flag: 'wx', mode: 0o600 })
+    await writeWorkspacePolicy(dir, workspace, workspace.policy, path)
+    return readWorkspacePolicy(dir)
   }
 
   async function writeWorkspacePolicy(
     dir: string,
-    before: { raw?: string },
-    policy: RuntimeWorkspacePolicy
+    before: RuntimeWorkspaceSnapshot,
+    policy: RuntimeWorkspacePolicy,
+    agePath: string
   ): Promise<void> {
     assertActive()
     await assertPlainPath(dir)
     const path = join(dir, WORKSPACE_POLICY)
     await assertPlainPath(path)
-    if (before.raw !== undefined && (await readFile(path, 'utf8')) !== before.raw)
-      throw new Error(t('main.runtime.workspaceChanged'))
-    await writeFile(path, `${JSON.stringify(policy, null, 2)}\n`, {
-      encoding: 'utf8',
-      flag: before.raw === undefined ? 'wx' : 'w'
-    })
+    const raw = `${JSON.stringify({ ...policy, include: { [agePath]: ['minimumReleaseAgeExclude'] } }, null, 2)}\n`
+    const temp = `${path}.${randomUUID()}.tmp`
+    const file = await open(temp, 'wx', 0o600)
+    try {
+      try {
+        await file.writeFile(raw)
+      } finally {
+        await file.close()
+      }
+      if (!sameWorkspace(await readWorkspacePolicy(dir), before))
+        throw new Error(t('main.runtime.workspaceChanged'))
+      assertActive()
+      await rename(temp, path)
+    } finally {
+      await rm(temp, { force: true })
+    }
   }
 
   async function readApprovalProof(
@@ -1205,11 +1284,12 @@ export function createRuntimeInstaller(options: RuntimeInstallerOptions): Runtim
   async function commitBuildApprovals(
     dir: string,
     registryHash: string,
-    allowBuilds: Record<string, true>
-  ): Promise<void> {
+    allowBuilds: Record<string, true>,
+    workspace: RuntimeWorkspaceSnapshot
+  ): Promise<RuntimeWorkspaceSnapshot> {
     const before = await readApprovalProof(dir)
-    const workspace = await readWorkspacePolicy(dir)
     const policy: RuntimeWorkspacePolicy = { packages: ['.'], allowBuilds }
+    const agePath = releaseAgePath(registryHash)
     const proof: BuildApprovalProof = {
       schema: 1,
       root: await realpath(dir),
@@ -1218,7 +1298,7 @@ export function createRuntimeInstaller(options: RuntimeInstallerOptions): Runtim
       identities: Object.keys(allowBuilds).sort()
     }
     // empty → provenance → matching grant；任意中间故障都不能暴露无来源的可执行授权。
-    await writeWorkspacePolicy(dir, workspace, { packages: ['.'], allowBuilds: {} })
+    await writeWorkspacePolicy(dir, workspace, { packages: ['.'], allowBuilds: {} }, agePath)
     const path = join(dir, APPROVAL_PROOF)
     await assertPlainPath(path)
     if (before.raw !== undefined && (await readOwnedText(path, 262_144)) !== before.raw)
@@ -1229,7 +1309,10 @@ export function createRuntimeInstaller(options: RuntimeInstallerOptions): Runtim
       mode: 0o600
     })
     const empty = await readWorkspacePolicy(dir)
-    await writeWorkspacePolicy(dir, empty, policy)
+    if (empty.releaseAge?.raw !== workspace.releaseAge?.raw)
+      throw new Error(t('main.runtime.workspaceChanged'))
+    await writeWorkspacePolicy(dir, empty, policy, agePath)
+    return readWorkspacePolicy(dir)
   }
 
   async function writePrivateManifest(
@@ -1268,7 +1351,6 @@ export function createRuntimeInstaller(options: RuntimeInstallerOptions): Runtim
     await mkdir(dir, { recursive: true })
     await assertPlainPath(dir)
     let workspace = await readWorkspacePolicy(dir)
-    if (workspace.raw === undefined) await writeWorkspacePolicy(dir, workspace, workspace.policy)
     await writePrivateManifest(dir, await privateManifest(dir))
     const markerValue: {
       version: string
@@ -1290,6 +1372,7 @@ export function createRuntimeInstaller(options: RuntimeInstallerOptions): Runtim
     // CLI 固定脚本策略：全局配置或环境变量不能放行脚本，也不能隐藏待批准依赖。
     const registry = await effectiveInstallRegistries(pnpm)
     const approval = await readApprovalProof(dir)
+    workspace = await prepareWorkspacePolicy(dir, workspace, registry.hash)
     const rootIdentity = await realpath(dir)
     const identities = Object.keys(workspace.policy.allowBuilds).sort()
     // 旧记录只能提供待重新确认候选，不能绕过当前 routing 的 grant provenance。
@@ -1304,7 +1387,12 @@ export function createRuntimeInstaller(options: RuntimeInstallerOptions): Runtim
         JSON.stringify(approval.proof.identities) !== JSON.stringify(identities))
     ) {
       invalidatedGrants = [...new Set([...invalidatedGrants, ...identities])]
-      await writeWorkspacePolicy(dir, workspace, { packages: ['.'], allowBuilds: {} })
+      await writeWorkspacePolicy(
+        dir,
+        workspace,
+        { packages: ['.'], allowBuilds: {} },
+        releaseAgePath(registry.hash)
+      )
       workspace = await readWorkspacePolicy(dir)
     }
     const commonArgs = [
@@ -1331,6 +1419,9 @@ export function createRuntimeInstaller(options: RuntimeInstallerOptions): Runtim
     ]
     const registryHash = registry.hash
     const installed = await runPnpmCommand(pnpm, installArgs, version, onProgress)
+    const afterAdd = await readWorkspacePolicy(dir)
+    let expectedWorkspace = afterAdd
+    if (afterAdd.raw !== workspace.raw) throw new Error(t('main.runtime.workspaceChanged'))
     if (installed.pending.length || installed.ignoredError) {
       const state = await nativePendingState(version)
       const root = await realpath(dir)
@@ -1398,10 +1489,11 @@ export function createRuntimeInstaller(options: RuntimeInstallerOptions): Runtim
           throw new Error(t('main.runtime.pendingRecoveryInvalid'))
       }
       const workspace = await readWorkspacePolicy(dir)
+      if (!sameWorkspace(workspace, afterAdd)) throw new Error(t('main.runtime.workspaceChanged'))
       const allowBuilds = { ...workspace.policy.allowBuilds }
       for (const identity of packages) allowBuilds[identity] = true
       if (Object.keys(allowBuilds).length > 256) throw new Error(t('main.runtime.workspaceInvalid'))
-      await commitBuildApprovals(dir, registryHash, allowBuilds)
+      expectedWorkspace = await commitBuildApprovals(dir, registryHash, allowBuilds, workspace)
       // native pnpm 仅按裸包名选择；精确版本授权和完成证据仍通过完整标识对账。
       const selectedNames = [
         ...new Set(packages.map((identity) => identity.slice(0, identity.lastIndexOf('@'))))
@@ -1432,7 +1524,8 @@ export function createRuntimeInstaller(options: RuntimeInstallerOptions): Runtim
     onProgress?.({ phase: 'installing', version, detail: t('main.runtime.verifyInstall') })
     const entry = runtimeEntryFor(options.runtimesDir, version)
     await assertPrivateEntry(version)
-    await readWorkspacePolicy(dir)
+    if (!sameWorkspace(await readWorkspacePolicy(dir), expectedWorkspace))
+      throw new Error(t('main.runtime.workspaceChanged'))
     assertActive()
     await assertPlainPath(markerPath)
     if ((await readFile(markerPath, 'utf8')) !== marker)
