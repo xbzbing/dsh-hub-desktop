@@ -27,6 +27,9 @@
   --info-soft: #edf6ff;
   /* 选择不是风险状态：固定为浅蓝，避免在不同 Chromium 色彩路径中混色偏粉。 */
   --selection-soft: #e3f2fd;
+  /* 更新提示采用固定浅蓝底与描边，避免 oklch 混色被平台色彩管理渲染成红底。 */
+  --update-soft: #f6f9fe;
+  --update-border: #b0c1e6;
   --warn-soft: color-mix(in oklch, var(--warn) 16%, var(--surface));
   /* 成功状态采用固定绿相，避免颜色混合被平台色彩管理渲染为红底。 */
   --ok-soft: #eaf8ef;
@@ -85,6 +88,8 @@ html[data-theme='dark'] {
   --danger: oklch(0.68 0.18 27);
   --info-soft: #173a5d;
   --selection-soft: #193a59;
+  --update-soft: #1d212b;
+  --update-border: #3c4a69;
   --ok-soft: #123d28;
   --ok-ink: #9ee6b7;
   --shadow-1: 0 1px 2px rgb(0 0 0 / 0.4);
@@ -1776,8 +1781,8 @@ h3,
   margin-top: 8px;
 }
 .dsh-version-control--update {
-  border-color: color-mix(in oklch, var(--accent) 26%, var(--border));
-  background: color-mix(in oklch, var(--accent) 4%, var(--surface));
+  border-color: var(--update-border);
+  background: var(--update-soft);
 }
 .dsh-version-control--update .dsh-version-control__icon,
 .dsh-version-control--active .dsh-version-control__icon {

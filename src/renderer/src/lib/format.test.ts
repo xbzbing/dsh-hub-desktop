@@ -130,6 +130,18 @@ describe('向导与状态语义色', () => {
     expect(css).toContain('--ok-soft: #eaf8ef;')
     expect(css).toContain('--ok-ink: #166534;')
   })
+
+  it('dsh 更新提示使用固定浅蓝底与描边，不会误显示为红底', () => {
+    const css = readFileSync(join(process.cwd(), 'src/renderer/src/styles.css'), 'utf8').replace(
+      /\r\n/g,
+      '\n'
+    )
+    expect(css).toContain('--update-soft: #f6f9fe;')
+    expect(css).toContain('--update-border: #b0c1e6;')
+    expect(css).toContain(
+      '.dsh-version-control--update {\n  border-color: var(--update-border);\n  background: var(--update-soft);\n}'
+    )
+  })
 })
 
 export interface SourceFile {
