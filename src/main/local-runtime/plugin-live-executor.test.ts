@@ -354,7 +354,38 @@ describe('official live plugin lifecycle', () => {
     expect(fixture.unknown).not.toHaveBeenCalled()
   })
 
-  it.each(['transport', 'domain', 'installed-version'])(
+  it('reports a check-step refusal instead of treating its empty from as unknown', async () => {
+    const fixture = setup()
+    const original = fixture.call.getMockImplementation()!
+    fixture.call.mockImplementation(async (method, args) =>
+      method === 'updateBundle'
+        ? {
+            from: '',
+            to: '2.0.0',
+            step: 'check',
+            result: change('failed', {
+              changed: false,
+              error: {
+                code: 'invalid-spec',
+                diagnostic: 'demo-plugin is installed neither from a registry nor from a Git commit'
+              }
+            })
+          }
+        : original(method, args)
+    )
+    await expect(fixture.execute(fixture.request, fixture.control)).rejects.toThrow(
+      /installed neither from a registry/
+    )
+    expect(fixture.settle).toHaveBeenCalledOnce()
+    expect(fixture.unknown).not.toHaveBeenCalled()
+    expect(fixture.call.mock.calls.map(([method]) => method)).toEqual([
+      'listBundles',
+      'updateBundle'
+    ])
+    expect(fixture.client.close).toHaveBeenCalledOnce()
+  })
+
+  it.each(['transport', 'domain', 'installed-version', 'failed-from-mismatch'])(
     '%s uncertainty is quarantined and not retried or redirected to another mutation',
     async (failure) => {
       const fixture = setup()
@@ -365,6 +396,15 @@ describe('official live plugin lifecycle', () => {
         if (method === 'updateBundle' && failure === 'domain') return { result: {} }
         if (method === 'updateBundle' && failure === 'installed-version')
           return { from: '1.0.0', to: '2.0.0', step: 'install', result: change() }
+        if (method === 'updateBundle' && failure === 'failed-from-mismatch')
+          return {
+            from: '0.0.1',
+            to: '2.0.0',
+            step: 'install',
+            result: change('failed', {
+              error: { code: 'operation-error', diagnostic: 'install failed' }
+            })
+          }
         return original(method, args)
       })
       await expect(fixture.execute(fixture.request, fixture.control)).rejects.toThrow(/结果待确认/)
