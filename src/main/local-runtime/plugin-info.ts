@@ -123,7 +123,7 @@ export function authorName(author: unknown): string | null {
   return null
 }
 
-/** 安装来源判定：resolved 指向 registry → npm；from/version 指向 github / file。 */
+/** 安装来源判定：先识别 github/file 来源；无来源特征时按 registry URL 或语义化 version 判 npm。 */
 export function installSourceOf(entry: {
   from?: string
   version?: string
@@ -141,7 +141,12 @@ export function installSourceOf(entry: {
   ) {
     return 'github'
   }
-  if (/^(file:|link:)/.test(from) || /^(file:|link:)/.test(version)) return 'file'
+  if (
+    /^(file:|link:)/.test(from) ||
+    /^(file:|link:)/.test(version) ||
+    /^(file:|link:)/.test(resolved)
+  )
+    return 'file'
   if (resolved.includes('/') && /https?:\/\//.test(resolved)) return 'npm'
   // 无 resolved 但有普通语义化 version（本地 node_modules 已解析）：按 npm 处理。
   if (version !== '' && !version.includes('/')) return 'npm'
