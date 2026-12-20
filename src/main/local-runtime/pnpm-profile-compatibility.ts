@@ -11,6 +11,7 @@ const FIELDS = new Set(['packageManager', 'layoutVersion', 'storeDir', 'nodeLink
 const COMPATIBLE_PACKAGE_MANAGERS = new Set([
   'pnpm@12.5.1',
   'pnpm@12.26.0',
+  'pnpm@12.29.0',
   BUNDLED_PNPM_PACKAGE_MANAGER
 ])
 

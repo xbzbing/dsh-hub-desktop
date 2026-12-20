@@ -125,7 +125,7 @@ describe('resolvePnpmInvocation', () => {
     vi.stubEnv('PATH', '')
     const run = vi.fn<CommandRunner>(async (command) => ({
       code: 0,
-      stdout: command === 'which' ? '/unusual/pnpm\n' : '12.29.0\n',
+      stdout: command === 'which' ? '/unusual/pnpm\n' : '12.30.1\n',
       stderr: ''
     }))
     expect(await resolvePnpmInvocation(run, (path) => path === '/unusual/pnpm')).toEqual({
@@ -135,7 +135,7 @@ describe('resolvePnpmInvocation', () => {
     expect(await resolvePnpmInvocation(run, () => false)).toBeNull()
   })
 
-  it.each(['12.5.1', '12.26.0', '13.0.0', 'v12.29.0', 'not-pnpm'])(
+  it.each(['12.5.1', '12.26.0', '12.29.0', '13.0.0', 'v12.30.1', 'not-pnpm'])(
     'rejects an unbundled native candidate reporting %s',
     async (version) => {
       setPlatform('darwin')
@@ -158,7 +158,7 @@ describe('resolvePnpmInvocation', () => {
     vi.stubEnv('PATH', 'C:/tools')
     vi.stubEnv('PNPM_CONFIG_PM_ON_FAIL', 'download')
     const executable = join('C:/tools', 'pnpm.exe')
-    const run = vi.fn<CommandRunner>(async () => ({ code: 0, stdout: '12.29.0\n', stderr: '' }))
+    const run = vi.fn<CommandRunner>(async () => ({ code: 0, stdout: '12.30.1\n', stderr: '' }))
     expect(await resolvePnpmInvocation(run, (path) => path === executable)).toEqual({
       command: executable,
       prefixArgs: []
@@ -177,7 +177,7 @@ describe('resolvePnpmInvocation', () => {
     setPlatform('win32')
     vi.stubEnv('PATH', 'C:/tools')
     const executable = join('C:/tools', 'pnpm.exe')
-    const run = vi.fn<CommandRunner>(async () => ({ code: 0, stdout: '12.29.0\n', stderr: '' }))
+    const run = vi.fn<CommandRunner>(async () => ({ code: 0, stdout: '12.30.1\n', stderr: '' }))
     expect(await resolvePnpmInvocation(run, (path) => path === executable)).toEqual({
       command: executable,
       prefixArgs: []

@@ -45,7 +45,7 @@ Privacy policy: [PRIVACY.md](PRIVACY.md) — this app collects no personal data,
 
 ## Local Runtime Installation
 
-- Hub-managed dsh installation, updates and version queries use bundled native pnpm 12.26.0, without shipping or borrowing npm CLI.
+- Hub-managed dsh installation, updates and version queries use the bundled native pnpm, without shipping or borrowing npm CLI.
   Existing complete runtime entries remain compatible. System-wide dsh can still be started, connected and checked for updates;
   update it manually with its original installer.
 - Builds verify the pinned official wrapper, platform binary, SRI and CPU target. Cached archives are checked again;

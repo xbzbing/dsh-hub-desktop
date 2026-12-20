@@ -1,6 +1,6 @@
 # 0027. 本地运行时与插件统一使用原生 pnpm
 
-- 状态：已采纳（随包版本更新见修订）
+- 状态：已采纳
 
 ## 背景
 
@@ -9,17 +9,17 @@ npm 的内嵌 tar 7.5.22 进入实际安装链，项目锁文件更新不能替�
 全局强制 tar 8 会破坏旧调用方的 Node 流接口，也没有解决随包副本问题。
 
 纯 JS pnpm 10.34.9 的 `view` 会转调 npm。因此，只改安装命令并删除 npm 资源，仍不能独立查询版本。
-原生 pnpm 12.26.0 支持独立查询与安装，不需要借用系统 npm 或全局 shim。
+原生 pnpm 12 支持独立查询与安装，不需要借用系统 npm 或全局 shim。
 
 ## 决策
 
-1. Hub 自有 dsh 安装与更新使用正式原生 pnpm 12.26.0。移除 npm 开发依赖、复制脚本和随包资源。
+1. Hub 自有 dsh 安装与更新使用正式原生 pnpm 12（精确版本见 `scripts/pnpm-native-release.json`）。移除 npm 开发依赖、复制脚本和随包资源。
    保留原有 `runtimes/dsh-<version>/node_modules/@deepseek-ai/dsh/lib/bin.js` 入口，已有完整运行时直接复用。
 2. 按目标平台分发官方 pnpm wrapper 的完整配套资源及对应 native 二进制，校验固定来源、版本、SRI、文件类型和 CPU。
    按上游安装布局准备主入口，不执行发布包安装脚本，不修改上游逻辑。运行时直接调用原生入口，不现场下载备用工具链。
 3. pnpm 的版本选择以 `pmOnFail=ignore` 固定，防止项目声明触发自动下载或切换版本；不以已移除的旧设置作为保证。
     插件继续使用 dsh 官方生命周期与包操作接口，原生资源目录优先进入其子进程 PATH。
-    开发环境缺少暂存资源时，系统原生入口也必须实测为 12.26.0，文件头识别不作为版本证明。
+    开发环境缺少暂存资源时，系统原生入口也必须实测为当前随包精确版本，文件头识别不作为版本证明。
 4. 不再接管系统全局 dsh 更新。系统安装仍可启动、连接和检查新版本；更新由用户用原安装器执行。
    不让 pnpm 接管混合全局 prefix，不自动迁移、purge、force 或重建已有 profile store。
 5. 每个 Hub 自有运行时目录使用最小独立 workspace，阻断祖先 workspace 和 pnpmfile。
@@ -57,11 +57,3 @@ npm 的内嵌 tar 7.5.22 进入实际安装链，项目锁文件更新不能替�
 - [平台原生分发示例](https://registry.npmjs.org/@pnpm%2fexe.win32-x64/12.26.0)
 - [版本选择 pmOnFail](https://pnpm.io/settings/cli#pmonfail)
 - [原生程序的 node-gyp 配套定位](https://raw.githubusercontent.com/pnpm/pnpm/v12.26.0/pnpm/crates/executor/src/bundled_node_gyp.rs)
-
-## 修订
-
-- 随包原生 pnpm 更新至 [12.29.0](https://github.com/pnpm/pnpm/releases/tag/v12.29.0)。上游 wrapper 自带
-  `tar` 8.1.5；解包及 afterPack 均核对配套版本。不在 Hub 中覆盖或打补丁替换上游的 node-gyp 依赖。
-  仓库开发命令仍按自己的 `packageManager` 固定；仓库的 electron-builder 构建依赖不随应用分发，不在此次更新范围内。
-- 旧 profile 继续按精确的 producer、layout 5 与 store v11 校验；不迁移或清理 store。旧 12.26.0 待构建目录
-  在仍能用同一锁文件、模块元数据与来源证明时可重试，仍需用户批准。插件预检不得按复制来的 profile 声明切换回旧 pnpm。

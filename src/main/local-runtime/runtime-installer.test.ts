@@ -177,7 +177,7 @@ async function fakeNativePendingState(
   version: string,
   pending = ['esbuild@1.0.0'],
   folders: Record<string, string> = {},
-  packageManager = 'pnpm@12.29.0'
+  packageManager = 'pnpm@12.30.1'
 ): Promise<void> {
   const dir = runtimeDirFor(runtimesDir, version)
   await fakeInstallArtifacts(runtimesDir, version)
@@ -1514,7 +1514,7 @@ describe('native 安装拒绝后的安全恢复', () => {
     ])
   })
 
-  it.each(['pnpm@12.26.0', 'pnpm@12.29.0'])(
+  it.each(['pnpm@12.26.0', 'pnpm@12.29.0', 'pnpm@12.30.1'])(
     '重建 installer 后从 %s 的元数据恢复精确名单，再批准 rebuild',
     async (packageManager) => {
       const runtimesDir = tmpDir(),
