@@ -958,6 +958,7 @@ export function createRuntimeInstaller(options: RuntimeInstallerOptions): Runtim
     const modules = parsed as Record<string, unknown>
     if (
       modules.packageManager !== BUNDLED_PNPM_PACKAGE_MANAGER &&
+      modules.packageManager !== 'pnpm@12.29.0' &&
       modules.packageManager !== 'pnpm@12.26.0'
     )
       recoveryRejected('modules-package-manager')

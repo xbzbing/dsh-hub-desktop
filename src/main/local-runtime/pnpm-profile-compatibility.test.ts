@@ -179,7 +179,7 @@ describe('assertNativePnpmProfile', () => {
     expect(await readFile(path, 'utf8')).toBe(text)
   })
 
-  it.each(['pnpm@12.5.1', 'pnpm@12.26.0', 'pnpm@12.29.0'])(
+  it.each(['pnpm@12.5.1', 'pnpm@12.26.0', 'pnpm@12.29.0', 'pnpm@12.30.1'])(
     '允许已确认兼容并有相同 layout5/storev11 证据的版本 %s',
     async (packageManager) => {
       await modulesFile(JSON.stringify(metadata({ packageManager })))

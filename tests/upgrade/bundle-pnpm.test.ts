@@ -40,7 +40,7 @@ describe('固定原生 pnpm 发布归档', () => {
   it('固定原生版本与五个平台白名单，跨 Windows 构建不推断为 macOS', () => {
     expect(
       run([
-        'assert.equal(m.PNPM_VERSION,"12.29.0"); assert.equal(m.NODE_GYP_TAR_VERSION,"8.1.5");',
+        'assert.equal(m.PNPM_VERSION,"12.30.1"); assert.equal(m.NODE_GYP_TAR_VERSION,"8.1.9");',
         'for(const [platform,arch] of [["darwin","arm64"],["darwin","x64"],["win32","x64"],["win32","arm64"],["linux","x64"]]) { const target=m.nativeArtifact(platform,arch); assert.ok(target.bytes>16*1024*1024); assert.equal(target.maxBytes,64*1024*1024); assert.match(target.integrity,/^sha512-/); }',
         'assert.equal(m.parseTarget(["--","--platform=win32","--arch","x64"],"darwin","arm64").name,"@pnpm/exe.win32-x64");',
         'for(const args of [["--platform=freebsd"],["--arch=ia32"],["--arch=x64","--arch=arm64"],["--url=https://other.invalid"],["--platform"]]) await rejects(()=>m.parseTarget(args,"darwin","arm64"),/平台|参数/);'

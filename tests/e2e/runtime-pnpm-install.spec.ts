@@ -258,7 +258,7 @@ test('native pnpm 升级到新发布运行时：迁移旧安装、拒绝后重�
   const modules = JSON.parse(
     await readFile(join(runtimeDir, 'node_modules', '.modules.yaml'), 'utf8')
   )
-  expect(modules.packageManager).toBe('pnpm@12.29.0')
+  expect(modules.packageManager).toBe('pnpm@12.30.1')
   const manifest = JSON.parse(await readFile(join(runtimeDir, 'package.json'), 'utf8'))
   expect(manifest.dependencies['@deepseek-ai/dsh']).toBe(RUNTIME_FIXTURE_VERSION)
   const expectedEntry = await realpath(
@@ -316,7 +316,7 @@ test('native pnpm 复用旧 profile store、锁文件与未批准的构建证据
     exec(binary, ['--pm-on-fail=ignore', ...args], opts)
   const old = (args: string[]) => run(previous, args)
   expect((await old(['--version'])).stdout.trim()).toBe('12.26.0')
-  expect((await run(current, ['--version'])).stdout.trim()).toBe('12.29.0')
+  expect((await run(current, ['--version'])).stdout.trim()).toBe('12.30.1')
   await writeFile(
     join(profile, 'package.json'),
     JSON.stringify({ private: true, packageManager: 'pnpm@12.26.0' })
@@ -356,7 +356,7 @@ test('native pnpm 复用旧 profile store、锁文件与未批准的构建证据
   expect(JSON.parse(await readFile(manifestPath, 'utf8')).version).toBe('1.1.0')
   const metadataAfter = JSON.parse(await readFile(metadataPath, 'utf8'))
   expect(metadataAfter).toMatchObject({
-    packageManager: 'pnpm@12.29.0',
+    packageManager: 'pnpm@12.30.1',
     layoutVersion: 5,
     nodeLinker: 'hoisted'
   })
