@@ -23,13 +23,16 @@ export interface ArtifactHash {
 export interface ReleaseNotes {
   version: string
   date: string
-  distribution: 'source-only' | 'windows-unsigned'
+  distribution: 'source-only' | 'windows-unsigned' | 'windows-macos-unsigned'
   artifacts: string[]
 }
 
 export class UpdateMetadataError extends Error {}
 
-export const DISTRIBUTION_MODES: ReadonlyArray<'source-only' | 'windows-unsigned'>
+export const DISTRIBUTION_MODES: ReadonlyArray<
+  'source-only' | 'windows-unsigned' | 'windows-macos-unsigned'
+>
+export function macosArm64ZipName(version: string): string
 export function validateDistributionArtifacts(
   distribution: string,
   version: string,

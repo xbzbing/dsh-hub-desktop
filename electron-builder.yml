@@ -42,6 +42,8 @@ extraResources:
       - '!**/.dsh-hub-pnpm-owner.json'
 mac:
   icon: build/icon.icns
+  # 与 Windows 相同：资产名不带空格，发布说明与 SHA256SUMS.txt 用连字符形态。
+  artifactName: DSH-Hub-${version}-${arch}-mac.${ext}
   # 只保留应用实际支持的 Chromium 语言包，控制包体积。
   # 「跟随系统」语言由主进程 OS preferred languages 解析，不依赖这里的 .lproj。
   # 应用 UI 翻译由 app.asar 内的 i18n 模块处理（仅 zh/en），不受此处影响。

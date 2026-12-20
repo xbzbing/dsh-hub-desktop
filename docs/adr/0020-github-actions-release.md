@@ -1,6 +1,6 @@
 # 0020. 发布主路径迁到 GitHub Actions（Windows runner，Draft 停点）
 
-- 状态：已采纳
+- 状态：已采纳（构建 runner 扩展至 macOS arm64 见 [0031](./0031-unsigned-macos-arm64-release.md)）
 - 日期：2026-11-19
 - 取代关系：取代 [0008](./0008-semi-automated-publish.md) 决策 2「不负责构建」与决策 3「不是流水线」，以及 [0004](./0004-release-windows-unsigned.md) 中「无自动发布流水线」的表述；0004 的分发模式、资产白名单与 `--publish never` 约束全部继续有效
 

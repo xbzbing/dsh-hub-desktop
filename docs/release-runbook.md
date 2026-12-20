@@ -1,4 +1,4 @@
-# 发布 Runbook（windows-unsigned）
+# 发布 Runbook
 
 > 本文是发布的**操作口径**：策略与门槛见 [release-policy.md](./release-policy.md)，
 > 机器校验见 `pnpm release:check`（离线演练）；发布主路径是 `.github/workflows/release.yml`，
@@ -33,7 +33,8 @@ CI=true pnpm release:check -- --pre
 
 1. `package.json` 的 `version` 改为目标版本（纯 semver，无 `SNAPSHOT`）。
 2. 新增 `docs/releases/v<version>.md`，沿用上一版结构：
-   - 一级标题 `# DSH Hub v<version>`、「- 发布日期: YYYY-MM-DD」、「## 分发方式」必须是 `- \`windows-unsigned\``、「## 产物」声明 `DSH-Hub-Setup-<version>.exe` 与 `SHA256SUMS.txt`；
+   - 一级标题 `# DSH Hub v<version>`、「- 发布日期: YYYY-MM-DD」、「## 分发方式」是 `- \`windows-macos-unsigned\``（Release workflow 只接受此模式；本地兜底仍可用 `source-only` 或 `windows-unsigned`）；
+   - 「## 产物」声明 `DSH-Hub-Setup-<version>.exe` 与 `SHA256SUMS.txt`；`windows-macos-unsigned` 还必须声明 `DSH-Hub-<version>-arm64-mac.zip`；
    - 占位符（TODO/待填等）会被 `pnpm test` 拒绝。
 3. 提交：`chore: 版本升至 <version> 并添加发布说明`。
 4. 再跑一次 `CI=true pnpm test`（发布说明格式由 `tests/upgrade/release-metadata.test.ts` 校验），推送并等该提交的 CI 变绿。
@@ -42,7 +43,7 @@ CI=true pnpm release:check -- --pre
 
 ### 3.1 主路径（Release workflow）
 
-在 Actions 页面触发后，workflow 在 `windows-latest` 上执行 `pnpm dist:win`，把安装包复制到 `dist/upload/`，再用 `node scripts/release/checksums.mjs dist/upload` 生成清单并交给发布脚本校验。构建日志里可核对 `[release] sha256 <digest>  DSH-Hub-Setup-<version>.exe`。
+在 Actions 页面触发后，workflow 先在 `macos-15`（arm64）上执行 `pnpm dist:mac:zip`，再在 `windows-latest` 上执行 `pnpm dist:win`；两边产物汇总到 `dist/upload/`，再用 `node scripts/release/checksums.mjs dist/upload` 生成覆盖全部资产的清单并交给发布脚本校验。构建日志里可核对 `[release] sha256 <digest>  DSH-Hub-Setup-<version>.exe` 与 `DSH-Hub-<version>-arm64-mac.zip` 两条。
 v0.2.4 在 `windows-latest` 原生构建：exe 133,121,590 字节，SHA-256 `84e51c73…41134`；比 v0.2.3 多 2,453 字节，来自插件租约诊断的分类文案与日志字段、队列确认差异判定的代码变化。
 v0.2.3 在 `windows-latest` 原生构建：exe 133,119,137 字节，SHA-256 `8f19e924…9aa9bc`；比 v0.2.2 少 181,920 字节，属同档载荷变化（Electron 45.7.0 与工具链补丁）。当次发布未回写本节，按 Release 资产补记。
 v0.2.2 在 `windows-latest` 原生构建：exe 133,301,057 字节，SHA-256 `237d221a…598e6e1`；比 v0.2.1 多 3,075 字节，来自检查更新的窗口占用信号、清单缓存与系统 dsh 报错区分的代码变化。
@@ -54,10 +55,14 @@ v0.1.20 在 `windows-latest` 原生构建：exe 121,120,814 字节，SHA-256 `c2
 
 ```bash
 pnpm dist:win:local                                  # Windows 版 Electron + NSIS bundle 需联网
+pnpm dist:mac:zip                                    # Apple Silicon 上构建 macOS arm64 zip
 mkdir -p dist/upload && cp dist/DSH-Hub-Setup-<version>.exe dist/upload/
+cp dist/DSH-Hub-<version>-arm64-mac.zip dist/upload/
 node scripts/release/checksums.mjs dist/upload       # 生成 dist/upload/SHA256SUMS.txt
 shasum -a 256 dist/DSH-Hub-Setup-<version>.exe       # 与 SHA256SUMS.txt 第一列比对
 ```
+
+以上示例对应 `windows-macos-unsigned`；若发布说明声明 `windows-unsigned`，只构建并拷贝 Windows 安装包与 `SHA256SUMS.txt`，不要生成或拷贝 macOS zip。
 
 产物量级参考（本机交叉构建）：v0.1.17 的 exe 为 120,651,536 字节，比 v0.1.16（120,631,547 字节）多 19,989 字节（三处修复带来的载荷变化，仍在同一档位）；v0.1.16 的 exe 为 120,631,547 字节，比 v0.1.15（120,723,157 字节）少 91,610 字节（Electron 45.3.3→45.3.4 与随包 npm 12.2.3 带来的载荷变化，仍在同一档位）；v0.1.15 的 exe 为 120,723,157 字节，比 v0.1.14（120,629,264 字节）多 93,893 字节（Electron 45.2.3→45.3.3 带来 Chromium 载荷变化，属正常档位）；v0.1.14 比 v0.1.13（120,625,095 字节）多 4,169 字节；v0.1.13 比 v0.1.12（120,624,208 字节）多 887 字节；v0.1.12 比 v0.1.11（120,623,576 字节）多 632 字节；v0.1.11 比 v0.1.10（120,597,490 字节）多 26 KB；v0.1.10 比 v0.1.9（120,595,763 字节）多 1.7 KB，v0.1.9 又比 v0.1.8（120,593,361 字节）多 2.4 KB；这一档差异来自载荷变化。相对更早版本多出的约 9 MB 来自 electron-builder 26.18 的 NSIS 归档压缩率（同一载荷手工 7z -mx=9 为 96 MB）；`compression` 选项不影响该归档，出现更大偏离时先比载荷再比压缩。workflow 在 Windows runner 上原生构建，字节数与本机交叉构建不同，以当次 Release 资产为准。
 
@@ -67,11 +72,11 @@ shasum -a 256 dist/DSH-Hub-Setup-<version>.exe       # 与 SHA256SUMS.txt 第一
 
 Actions → **Release** → **Run workflow**，输入目标版本（与 `package.json` 一致）。workflow 会：
 
-1. 校验版本输入、`package.json`、发布说明三者一致，且发布说明符合 `windows-unsigned` 契约；
+1. 校验版本输入、`package.json`、发布说明三者一致，且发布说明符合 `windows-macos-unsigned` 契约；
 2. 确认该提交的 CI 已成功（未跑完或失败直接拒绝）；
 3. 跑 lint / typecheck / test；
-4. 在 Windows runner 上构建并生成 `dist/upload/`；
-5. 调用 `scripts/release/publish.mjs`：推 annotated tag → 建/更新 Draft → 上传 `exe` 与 `SHA256SUMS.txt` → 白名单精确核验，停在 Draft。
+4. 在 `macos-15`（arm64）上构建 `DSH-Hub-<version>-arm64-mac.zip`，在 `windows-latest` 上构建 `DSH-Hub-Setup-<version>.exe`，汇总到 `dist/upload/` 并生成 `SHA256SUMS.txt`；
+5. 调用 `scripts/release/publish.mjs`：推 annotated tag → 建/更新 Draft → 上传两个安装包与 `SHA256SUMS.txt` → 白名单精确核验，停在 Draft。
 
 日志末尾出现 `6/6 停在 Draft（默认）` 即成功；失败按 §6 处理后重跑（各步幂等）。
 
@@ -85,7 +90,7 @@ pnpm release:publish -- --dry-run      # 预演：远端查询照常，变更动
 脚本（`scripts/release/publish.mjs`）按序执行并逐步打印日志：
 
 1. 发布说明校验：与 `package.json` 版本一致、可解析、无占位符；
-2. 本地资产校验：`windows-unsigned` 要求 `dist/upload/` 的安装包与 `SHA256SUMS.txt` 齐全，且实测 sha256 与清单一致；`source-only` 无资产；
+2. 本地资产校验：`windows-unsigned` 要求 `dist/upload/` 的 Windows 安装包与 `SHA256SUMS.txt` 齐全；`windows-macos-unsigned` 还要求 macOS arm64 zip 齐全；实测 sha256 与清单一致；`source-only` 无资产；
 3. 前置确认：当前在 main、工作树干净、本地 main 与 origin/main 同步；
 4. 推 tag：本地缺失则建于 HEAD；远端缺失则推送，已存在必须与本地一致；
 5. 建 Draft 或更新已有 Draft（说明与资产幂等覆盖；已发布的 Release 直接拒绝）；
@@ -113,7 +118,7 @@ gh api "repos/xbzbing/dsh-hub-desktop/releases?per_page=5" \
   --jq '.[] | select(.tag_name=="v<version>") | {draft, assets: [.assets[].name]}'
 ```
 
-禁止出现：mac 产物（`.dmg`/`.zip`/`.app`）、`latest-*.yml`、`.blockmap`（见 release-policy 资产白名单）。
+`windows-macos-unsigned` 应出现：`DSH-Hub-Setup-<version>.exe`、`DSH-Hub-<version>-arm64-mac.zip`、`SHA256SUMS.txt`。禁止出现：`.dmg`/`.app`、`latest-*.yml`、`.blockmap`（见 release-policy 资产白名单）。
 
 确认无误后发布，二选一：
 
@@ -149,6 +154,6 @@ gh release view v<version> --json assets,url
 
 ## 7. 发布后
 
-- 在 Release 页人工点开 exe 与 `SHA256SUMS.txt` 各下载一次，确认可下载、大小一致。
+- 在 Release 页人工点开 exe、macOS arm64 zip 与 `SHA256SUMS.txt` 各下载一次，确认可下载、大小一致。
 - 若本版含行为变更，确认 README / 关键文档无过期表述。
 - 本 runbook 与实际执行出现偏差时：以实际为准并回写本文（同一 PR）。

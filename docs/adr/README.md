@@ -14,7 +14,7 @@
 | [0001](./0001-process-layering.md) | 进程分层与「框架无关层不 import Electron」红线 | 已采纳 |
 | [0002](./0002-zero-runtime-deps.md) | 运行时零 npm 依赖（zod 并入打包产物） | 已采纳 |
 | [0003](./0003-ipc-envelope-and-enum-registry.md) | IPC 错误信封 + zod 边界校验 + 安装源以枚举传递 | 已采纳 |
-| [0004](./0004-release-windows-unsigned.md) | 发布策略：windows-unsigned、资产白名单、无自动发布流水线 | 已采纳（决策 3 见 0008、0020） |
+| [0004](./0004-release-windows-unsigned.md) | 发布策略：windows-unsigned、资产白名单、无自动发布流水线 | 已采纳（决策 3 见 0008、0020；macOS arm64 分发见 0031） |
 | [0005](./0005-plugin-restart-parity-with-dsh.md) | 插件生效判定与 dsh 同口径（只看 HMR） | 安装 / 升级 / 卸载生效判定被 0023 取代 |
 | [0006](./0006-i18n-hardcode-scan.md) | i18n 硬编码文案由扫描测试守护 | 已采纳 |
 | [0007](./0007-e2e-dual-platform-and-hidden-mode.md) | E2E 双平台 + 隐藏模式与 keyring 处置 | 已采纳 |
@@ -30,7 +30,7 @@
 | [0017](./0017-plugin-install-security-check.md) | 插件安装前静态安全检查：danger 硬阻止、warn 可确认、应用级开关 | 已采纳 |
 | [0018](./0018-heuristic-block-overridable.md) | 启发式检查的 blocked 允许确认后安装；结构性失败仍硬阻止 | 已采纳（部分取代 0017 覆盖口径） |
 | [0019](./0019-i18n-catalog-split-by-language.md) | i18n 文案按语言拆分，漏译仍由 `satisfies` 保证编译期失败 | 已采纳 |
-| [0020](./0020-github-actions-release.md) | 发布主路径迁到 GitHub Actions（Windows runner，Draft 停点） | 已采纳 |
+| [0020](./0020-github-actions-release.md) | 发布主路径迁到 GitHub Actions（Windows runner，Draft 停点） | 已采纳（macOS arm64 构建见 0031） |
 | [0021](./0021-local-instance-auto-restart.md) | 本机实例意外退出按退避自动重启（按实例开关） | 已采纳 |
 | [0022](./0022-vite8-react19-upgrade.md) | Vite 8 / React 19 升级与版本线调整（TS 7 暂缓） | 已采纳 |
 | [0023](./0023-plugin-update-lifecycle.md) | 插件版本策略、受控停止切换与未知操作持久隔离 | 默认停机与固定重启回执被 0025 取代 |
@@ -41,3 +41,4 @@
 | [0028](./0028-system-dsh-npm-global-upgrade.md) | 系统 dsh 的 npm 全局原位升级（系统 npm、二次确认，限缩 0027 第 4 条） | 已采纳 |
 | [0029](./0029-ci-e2e-shards.md) | CI E2E 拆分为两个分片并行（完成 0026 第 6 条的分片评估） | 已采纳 |
 | [0030](./0030-private-runtime-release-age.md) | 用 pnpm include 隔离运行时发布年龄状态与构建授权 | 已采纳 |
+| [0031](./0031-unsigned-macos-arm64-release.md) | 未签名 macOS arm64 zip 纳入公开 Release | 已采纳 |

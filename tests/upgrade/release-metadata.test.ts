@@ -3,7 +3,9 @@ import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
+  DISTRIBUTION_MODES,
   findPlaceholders,
+  macosArm64ZipName,
   normalizeArtifactUrl,
   parseReleaseNotes,
   parseUpdateYaml,
@@ -35,6 +37,22 @@ function readText(relative: string): string {
   return readFileSync(join(ROOT, relative), 'utf8')
 }
 
+function notesFor(mode: string, artifacts: string[]): string {
+  return [
+    '# DSH Hub v1.2.3',
+    '',
+    '- 发布日期: 2026-09-18',
+    '',
+    '## 分发方式',
+    '',
+    `- \`${mode}\``,
+    '',
+    '## 产物',
+    '',
+    ...artifacts.map((name) => `- \`${name}\``)
+  ].join('\n')
+}
+
 describe('版本与发布说明一致性', () => {
   it('package.json 版本是合法 semver', () => {
     expect(version).toMatch(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/)
@@ -44,7 +62,7 @@ describe('版本与发布说明一致性', () => {
     const notes = parseReleaseNotes(readText(`docs/releases/${tag}.md`))
     expect(notes.version).toBe(version)
     expect(notes.date).toMatch(/^\d{4}-\d{2}-\d{2}$/)
-    expect(['source-only', 'windows-unsigned']).toContain(notes.distribution)
+    expect(DISTRIBUTION_MODES).toContain(notes.distribution)
   })
 
   it('发布说明不含占位符', () => {
@@ -56,11 +74,16 @@ describe('版本与发布说明一致性', () => {
     if (notes.distribution === 'source-only') {
       expect(notes.artifacts).toEqual([])
     } else {
-      // windows-unsigned：必须声明当前版本的安装包，只允许安装包与校验清单
       expect(notes.artifacts).toContain(`DSH-Hub-Setup-${version}.exe`)
-      for (const artifact of notes.artifacts) {
-        expect(artifact).toMatch(/^(DSH-Hub-Setup-.*\.exe|SHA256SUMS\.txt)$/)
-      }
+      expect(notes.artifacts).toContain('SHA256SUMS.txt')
+      const allowed = [
+        `DSH-Hub-Setup-${version}.exe`,
+        'SHA256SUMS.txt',
+        ...(notes.distribution === 'windows-macos-unsigned' ? [macosArm64ZipName(version)] : [])
+      ]
+      expect(new Set(notes.artifacts)).toEqual(new Set(allowed))
+      if (notes.distribution === 'windows-macos-unsigned')
+        expect(notes.artifacts).toContain(macosArm64ZipName(version))
     }
   })
 
@@ -86,21 +109,6 @@ describe('版本与发布说明一致性', () => {
   })
 
   it('windows-unsigned 只接受安装包与校验清单，其它资产与缺失安装包一律拒绝', () => {
-    const notesFor = (mode: string, artifacts: string[]): string =>
-      [
-        '# DSH Hub v1.2.3',
-        '',
-        '- 发布日期: 2026-09-18',
-        '',
-        '## 分发方式',
-        '',
-        `- \`${mode}\``,
-        '',
-        '## 产物',
-        '',
-        ...artifacts.map((name) => `- \`${name}\``)
-      ].join('\n')
-
     // 合法：安装包 + 校验清单
     expect(
       parseReleaseNotes(notesFor('windows-unsigned', ['DSH-Hub-Setup-1.2.3.exe', 'SHA256SUMS.txt']))
@@ -134,6 +142,46 @@ describe('版本与发布说明一致性', () => {
     expect(() => parseReleaseNotes(notesFor('macos-signed', ['DSH-Hub-Setup-1.2.3.exe']))).toThrow(
       /分发方式/
     )
+  })
+
+  it('windows-macos-unsigned 需要 Windows 安装包、arm64 zip 与校验清单，拒绝其它资产', () => {
+    const macZip = macosArm64ZipName('1.2.3')
+    const valid = ['DSH-Hub-Setup-1.2.3.exe', macZip, 'SHA256SUMS.txt']
+    expect(parseReleaseNotes(notesFor('windows-macos-unsigned', valid))).toMatchObject({
+      distribution: 'windows-macos-unsigned',
+      artifacts: valid
+    })
+
+    expect(() =>
+      parseReleaseNotes(
+        notesFor('windows-macos-unsigned', ['DSH-Hub-Setup-1.2.3.exe', 'SHA256SUMS.txt'])
+      )
+    ).toThrow(/必须声明 macOS arm64 zip/)
+    expect(() =>
+      parseReleaseNotes(notesFor('windows-macos-unsigned', [macZip, 'SHA256SUMS.txt']))
+    ).toThrow(/必须声明 Windows 安装包/)
+    expect(() =>
+      parseReleaseNotes(
+        notesFor('windows-macos-unsigned', [
+          'DSH-Hub-Setup-1.2.3.exe',
+          'DSH-Hub-1.2.3-x64-mac.zip',
+          'SHA256SUMS.txt'
+        ])
+      )
+    ).toThrow(/只允许 Windows 安装包/)
+    expect(() =>
+      parseReleaseNotes(
+        notesFor('windows-macos-unsigned', ['DSH-Hub-Setup-1.2.3.exe', 'DSH-Hub-1.2.3.dmg'])
+      )
+    ).toThrow(/不得声明资产/)
+    expect(() =>
+      parseReleaseNotes(
+        notesFor('windows-macos-unsigned', ['DSH-Hub-Setup-1.2.3.exe', macZip, 'latest.yml'])
+      )
+    ).toThrow(/不得声明资产/)
+    expect(() =>
+      parseReleaseNotes(notesFor('windows-unsigned', ['DSH-Hub-Setup-1.2.3.exe', macZip]))
+    ).toThrow(/只允许 Windows 安装包/)
   })
 })
 
@@ -179,6 +227,10 @@ describe('打包与发布配置', () => {
 
   it('macOS 本地打包复用已安装的 Electron 分发包，不依赖下载', () => {
     expect(yml).toMatch(/^electronDist:\s*node_modules\/electron\/dist\s*$/m)
+  })
+
+  it('macOS zip 资产名无空格，与发布模式声明一致', () => {
+    expect(yml).toContain('artifactName: DSH-Hub-${version}-${arch}-mac.${ext}')
   })
 
   it('零运行时依赖', () => {

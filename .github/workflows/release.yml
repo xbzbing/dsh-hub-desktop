@@ -1,9 +1,9 @@
 name: Release
 
 # 发布主路径：在 Actions 页面手动触发并填入目标版本。workflow 校验版本与发布说明、
-# 确认该提交的 CI 已成功、跑门禁、在 Windows runner 上构建未签名安装包、生成校验清单，
-# 然后推送 tag 并创建 Draft；发布动作留给人在 Release 页面点 Publish。
-# 策略见 docs/release-policy.md，操作口径见 docs/release-runbook.md，决策见 docs/adr/0020。
+# 确认该提交的 CI 已成功、跑门禁，在 macOS arm64 与 Windows runner 上分别构建未签名
+# 安装包、生成校验清单，然后推送 tag 并创建 Draft；发布动作留给人在 Release 页面点 Publish。
+# 策略见 docs/release-policy.md，操作口径见 docs/release-runbook.md，决策见 docs/adr/0031。
 on:
   workflow_dispatch:
     inputs:
@@ -22,7 +22,52 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  macos-arm64:
+    runs-on: macos-15
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Verify release input
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: node scripts/release/ci-guard.mjs
+      # 发布只能建立在已过 CI 的提交上：先在这里拒绝，避免 CI 红时白跑 mac 构建。
+      - name: Require green CI on HEAD
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release/ci-guard.mjs --require-ci
+      - run: pnpm install --frozen-lockfile
+      # Electron 44 起二进制按需下载；缓存命中省掉每次约 100MB 的下载，构建前缺失时
+      # electron:prepare 会补下。
+      - name: Cache Electron binary
+        uses: actions/cache@v6
+        with:
+          path: |
+            node_modules/.pnpm/electron@*/node_modules/electron/dist
+            node_modules/.pnpm/electron@*/node_modules/electron/path.txt
+          key: electron-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - name: Verify macOS arm64 runner
+        run: test "$(uname -m)" = "arm64"
+      - name: Build macOS arm64 zip
+        run: pnpm dist:mac:zip
+      - name: Upload macOS arm64 zip
+        uses: actions/upload-artifact@v7
+        with:
+          name: macos-arm64-zip
+          path: dist/DSH-Hub-${{ inputs.version }}-arm64-mac.zip
+          if-no-files-found: error
+
   draft:
+    needs: macos-arm64
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -60,7 +105,7 @@ jobs:
       - run: pnpm test
       - name: Build Windows installer
         run: pnpm dist:win
-      - name: Stage release assets
+      - name: Stage Windows installer
         shell: bash
         env:
           RELEASE_VERSION: ${{ inputs.version }}
@@ -68,7 +113,14 @@ jobs:
           rm -rf dist/upload
           mkdir -p dist/upload
           cp "dist/DSH-Hub-Setup-${RELEASE_VERSION}.exe" dist/upload/
-          node scripts/release/checksums.mjs dist/upload
+      - name: Download macOS arm64 zip
+        uses: actions/download-artifact@v8
+        with:
+          name: macos-arm64-zip
+          path: dist/upload
+      - name: Generate checksums
+        shell: bash
+        run: node scripts/release/checksums.mjs dist/upload
       - name: Configure git identity
         shell: bash
         run: |

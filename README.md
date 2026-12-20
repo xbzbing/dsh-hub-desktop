@@ -243,24 +243,24 @@ ELECTRON_CACHE=/tmp/electron-cache node node_modules/electron/install.js  # post
 
 实例管理布局按桌面窗口范围和断点测试，不包含不可达的手机尺寸；完整行为流程、权限矩阵和提示输入另行覆盖，避免语言、主题、宽度组合重复所有操作。测试分层与受控中间态的约束见 [ADR-0026](docs/adr/0026-e2e-behavior-layout-and-timing.md)。
 
-发布相关命令分为“本地打包与验证”和“公开 Release”两类。公开 Release 支持两种分发模式，由发布说明的「分发方式」小节声明：`source-only`（只发布源码、tag 和 Release Note）与 `windows-unsigned`（额外附带构建的未签名 Windows 安装包 `DSH-Hub-Setup-<版本>.exe` 与 `SHA256SUMS.txt`）。任何模式都不上传 macOS 二进制（`.app`、`.dmg`、`.zip`）、自动更新元数据（`latest-*.yml`）或差分中间产物（`.blockmap`）；`scripts/release/lib.mjs` 做形态白名单校验。未签名 Windows 安装包首次运行会触发 SmartScreen「未知发布者」提示。
+发布相关命令分为“本地打包与验证”和“公开 Release”两类。公开 Release 支持三种分发模式，由发布说明的「分发方式」小节声明：`source-only`（只发布源码、tag 和 Release Note）、`windows-unsigned`（额外附带未签名 Windows 安装包 `DSH-Hub-Setup-<版本>.exe` 与 `SHA256SUMS.txt`）与 `windows-macos-unsigned`（再附带未签名、未公证的 macOS arm64 zip `DSH-Hub-<版本>-arm64-mac.zip`）。任何模式都不上传 `.dmg`/`.app`、自动更新元数据（`latest-*.yml`）或差分中间产物（`.blockmap`）；`scripts/release/lib.mjs` 做形态白名单校验。未签名 Windows 安装包首次运行会触发 SmartScreen「未知发布者」提示，未签名 macOS 包首次打开会被 Gatekeeper 拦截。
 
-本地打包命令仍保留，但生成的未签名、未公证产物只适用于开发、本机验证和受控测试：
+本地打包命令仍保留；macOS arm64 zip 在 `windows-macos-unsigned` 模式下作为发布资产，`.app` 与 dmg 只用于开发、本机验证和受控测试：
 
 ```bash
-pnpm dist:mac:zip      # mac zip，本地验证用
+pnpm dist:mac:zip      # macOS arm64 zip（windows-macos-unsigned 发布资产）
 pnpm dist:mac          # 仅生成未封装的 macOS .app，本地验证用
 pnpm dist:win          # Windows NSIS，需在 Windows 上执行
 pnpm dist:win:local    # Windows NSIS（x64），mac 交叉构建出测试包
 pnpm electron:prepare  # 按需下载 Electron 二进制（dist* 已内置，无需手动执行）
-pnpm release:checksums # 生成 SHA256SUMS.txt（windows-unsigned 发布随安装包上传）
+pnpm release:checksums # 生成 SHA256SUMS.txt（windows-unsigned / windows-macos-unsigned 发布随资产上传）
 pnpm release:check     # 发布演练：校验发布说明与分发模式、资产清单自洽
 pnpm release:publish   # 半自动发布：推 tag → Draft → 资产核验；加 -- --publish 才正式发布
 ```
 
 Electron 44 起二进制按需下载：`pnpm install` 之后 `node_modules/electron/dist` 可能不存在，而打包配置的 `electronDist` 指向它，因此 `dist`、`dist:mac`、`dist:mac:zip`、`dist:win` 都会先执行 `pnpm electron:prepare`（已存在则立即跳过）。`dist:win:local` 在 mac 上交叉构建 Windows 包：`-c.electronDist=` 置空后 electron-builder 改为自行下载 win 版 Electron zip（缓存在 `~/Library/Caches/electron`，复用构建），不使用本机 dist；`dist:win` 在 mac 上直接执行会把 mac 版 Electron 打进 Windows 包，不要这样用。
 
-发布主路径是 GitHub Actions 的 `Release` workflow：Actions 页面手动触发并输入版本，workflow 校验版本与发布说明、确认该提交 CI 已成功，再在 `windows-latest` 上构建安装包、推 tag 并停在 Draft，人工确认资产后 Publish；本地 `pnpm release:publish` 为断网或 workflow 故障时的兜底。兜底前运行 `CI=true pnpm release:check -- --pre`，确认发布说明的分发模式与资产清单自洽；演练按声明的模式（`source-only` 或 `windows-unsigned`）输出对应的收口步骤。详见 [`docs/release-policy.md`](docs/release-policy.md)。macOS 二进制分发仍需先满足该文档中的签名、公证与验证门槛。
+发布主路径是 GitHub Actions 的 `Release` workflow（只接受 `windows-macos-unsigned` 发布说明）：Actions 页面手动触发并输入版本，workflow 校验版本与发布说明、确认该提交 CI 已成功，再在 `macos-15`（arm64）与 `windows-latest` 上分别构建 macOS zip 与 Windows 安装包，汇总生成校验清单、推 tag 并停在 Draft，人工确认资产后 Publish；本地 `pnpm release:publish` 为断网或 workflow 故障时的兜底。兜底前运行 `CI=true pnpm release:check -- --pre`，确认发布说明的分发模式与资产清单自洽；演练按声明的模式（`source-only`、`windows-unsigned` 或 `windows-macos-unsigned`）输出对应的收口步骤。详见 [`docs/release-policy.md`](docs/release-policy.md)。macOS 当前只发布未签名、未公证的 arm64 zip；签名与公证的后续门槛见该文档。
 
 > 无 TTY 环境跑 `pnpm <script>` 需带 `CI=true`（依赖检查在无 TTY 时会中止）。
 

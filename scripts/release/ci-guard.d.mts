@@ -6,7 +6,7 @@ export class ReleaseInputError extends Error {}
 /** 版本输入必须是纯 semver；否则抛 ReleaseInputError。 */
 export function assertVersionInput(inputVersion: string): string
 
-/** 版本输入、package.json、发布说明三者一致且符合 windows-unsigned 契约，否则抛 ReleaseInputError。 */
+/** 版本输入、package.json、发布说明三者一致且符合 windows-macos-unsigned 契约，否则抛 ReleaseInputError。 */
 export function assertReleaseInput(params: {
   inputVersion: string
   packageVersion: string

@@ -5,13 +5,14 @@
  * 公开发布的分发模式由发布说明的「分发方式」小节声明（见 `docs/release-policy.md`）：
  * - `source-only`：只发布 tag、发布说明与 GitHub 自动生成的源码归档，不上传任何二进制资产。
  * - `windows-unsigned`：附带本地构建的未签名 Windows 安装包与 `SHA256SUMS.txt`。
+ * - `windows-macos-unsigned`：在 windows-unsigned 基础上附带未签名 macOS arm64 zip。
  * 脚本只做离线校验；构建仍人工完成，推 tag、创建 Draft、上传资产与发布由
  * `pnpm release:publish`（scripts/release/publish.mjs）半自动执行——人工发起，非流水线。
  */
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { findPlaceholders, parseReleaseNotes } from './lib.mjs'
+import { findPlaceholders, macosArm64ZipName, parseReleaseNotes } from './lib.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..', '..')
 /** @type {Array<{name: string, status: 'PASS'|'SKIP'|'FAIL', message?: string}>} */
@@ -82,7 +83,9 @@ if (notes) {
   })
   await check('发布说明的分发方式与资产清单自洽', () => {
     assert(
-      notes.distribution === 'source-only' || notes.distribution === 'windows-unsigned',
+      notes.distribution === 'source-only' ||
+        notes.distribution === 'windows-unsigned' ||
+        notes.distribution === 'windows-macos-unsigned',
       `未知分发方式：${notes.distribution}`
     )
     if (notes.distribution === 'source-only') {
@@ -97,6 +100,13 @@ if (notes) {
         notes.artifacts.includes(installer),
         `windows-unsigned 发布说明须声明安装包 ${installer}，实际：${notes.artifacts.join(', ') || '（无）'}`
       )
+      if (notes.distribution === 'windows-macos-unsigned') {
+        const macZip = macosArm64ZipName(version)
+        assert(
+          notes.artifacts.includes(macZip),
+          `windows-macos-unsigned 发布说明须声明 macOS arm64 zip ${macZip}，实际：${notes.artifacts.join(', ') || '（无）'}`
+        )
+      }
     }
   })
   await check('发布说明不含占位符', () => {
@@ -187,7 +197,26 @@ const passed = results.length - failed.length - skipped.length
 console.log(`\n=== 汇总：PASS ${passed} / SKIP ${skipped.length} / FAIL ${failed.length} ===`)
 
 const distribution = notes?.distribution ?? 'source-only'
-if (distribution === 'windows-unsigned') {
+if (distribution === 'windows-macos-unsigned') {
+  console.log(`\n--- 收口步骤（windows-macos-unsigned）---`)
+  console.log('  1) 构建未签名 Windows 安装包与 macOS arm64 zip（人工，脚本不代做）：')
+  console.log('       pnpm dist:win:local   # Windows 交叉构建；或在 Windows 上 pnpm dist:win')
+  console.log('       pnpm dist:mac:zip     # Apple Silicon 上构建 macOS arm64 zip')
+  console.log(
+    `       mkdir -p dist/upload && cp dist/DSH-Hub-Setup-${version}.exe dist/upload/ && cp dist/DSH-Hub-${version}-arm64-mac.zip dist/upload/`
+  )
+  console.log(
+    '       node scripts/release/checksums.mjs dist/upload   # 生成 dist/upload/SHA256SUMS.txt'
+  )
+  console.log('  2) pnpm release:publish')
+  console.log('       # 推 tag、建 Draft、上传资产、白名单核验（幂等，停在 Draft）')
+  console.log('  3) 在 GitHub 上确认 Draft Release 只含上述三个资产与源码归档，然后：')
+  console.log('       pnpm release:publish -- --publish   # 或直接在网页点 Publish release')
+  console.log('\n  只上传 Windows 安装包、macOS arm64 zip 与 SHA256SUMS.txt：两个安装包均未签名；')
+  console.log(
+    '  不上传 dmg/app、latest-*.yml 或 .blockmap。macOS 首次打开会被 Gatekeeper 拦截，需在隐私与安全性中允许。'
+  )
+} else if (distribution === 'windows-unsigned') {
   console.log(`\n--- 收口步骤（windows-unsigned）---`)
   console.log('  1) 构建未签名 Windows 安装包并生成校验清单（人工，脚本不代做）：')
   console.log(
@@ -205,7 +234,7 @@ if (distribution === 'windows-unsigned') {
     '\n  只上传 Windows 安装包与 SHA256SUMS.txt：未签名安装包会触发 SmartScreen「未知发布者」提示；'
   )
   console.log(
-    '  不上传 mac 二进制、latest-*.yml 或 .blockmap（mac 二进制须先完成签名与公证，见 docs/release-policy.md）。'
+    '  不上传 mac 二进制、latest-*.yml 或 .blockmap（macOS arm64 zip 仅在 windows-macos-unsigned 模式下分发）。'
   )
 } else {
   console.log(`\n--- 收口步骤（source-only）---`)
@@ -219,7 +248,7 @@ if (distribution === 'windows-unsigned') {
     '\n  不上传任何二进制资产：.exe、.app、.dmg、.zip、SHA256SUMS.txt、latest-*.yml 一律不上传。'
   )
   console.log(
-    '  本地打包仅用于开发、本机验证和受控测试；恢复 mac 二进制发行前须满足 docs/release-policy.md 的签名与公证条件。'
+    '  本地打包仅用于开发、本机验证和受控测试；macOS arm64 zip 仅在 windows-macos-unsigned 模式下分发。'
   )
 }
 

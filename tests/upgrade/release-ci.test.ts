@@ -25,16 +25,38 @@ function notesFor(version = '0.1.18', extra: string[] = []): string {
   ].join('\n')
 }
 
+function macNotesFor(version = '0.1.18'): string {
+  return [
+    `# DSH Hub v${version}`,
+    '',
+    '- 发布日期: 2026-11-19',
+    '',
+    '## 分发方式',
+    '',
+    '- `windows-macos-unsigned`',
+    '',
+    '## 产物',
+    '',
+    `- \`DSH-Hub-Setup-${version}.exe\`（Windows x64 NSIS 安装包，未签名）`,
+    `- \`DSH-Hub-${version}-arm64-mac.zip\`（macOS arm64 应用 zip，未签名、未公证）`,
+    '- `SHA256SUMS.txt`（上述产物的 SHA-256 校验清单）'
+  ].join('\n')
+}
+
 describe('发布 workflow 的输入校验', () => {
   it('版本、package.json 与发布说明一致时返回解析结果', () => {
     const parsed = assertReleaseInput({
       inputVersion: '0.1.18',
       packageVersion: '0.1.18',
-      notesText: notesFor('0.1.18')
+      notesText: macNotesFor('0.1.18')
     })
     expect(parsed.version).toBe('0.1.18')
-    expect(parsed.distribution).toBe('windows-unsigned')
-    expect(parsed.artifacts).toEqual(['DSH-Hub-Setup-0.1.18.exe', 'SHA256SUMS.txt'])
+    expect(parsed.distribution).toBe('windows-macos-unsigned')
+    expect(parsed.artifacts).toEqual([
+      'DSH-Hub-Setup-0.1.18.exe',
+      'DSH-Hub-0.1.18-arm64-mac.zip',
+      'SHA256SUMS.txt'
+    ])
   })
 
   it('输入与 package.json 版本不一致时拒绝，提示先提交版本变更', () => {
@@ -42,7 +64,7 @@ describe('发布 workflow 的输入校验', () => {
       assertReleaseInput({
         inputVersion: '0.1.18',
         packageVersion: '0.1.17',
-        notesText: notesFor('0.1.18')
+        notesText: macNotesFor('0.1.18')
       })
     ).toThrow(/package\.json 是 0\.1\.17/)
   })
@@ -52,20 +74,23 @@ describe('发布 workflow 的输入校验', () => {
       assertReleaseInput({
         inputVersion: '0.1.18',
         packageVersion: '0.1.18',
-        notesText: notesFor('0.1.17')
+        notesText: macNotesFor('0.1.17')
       })
     ).toThrow(/发布说明写的是 v0\.1\.17/)
   })
 
   it('发布说明完全没有安装包声明时由发布说明契约拒绝', () => {
-    const text = notesFor('0.1.18').replace(/^- `DSH-Hub-Setup-0\.1\.18\.exe`.*$/m, '')
+    const text = macNotesFor('0.1.18').replace(/^- `DSH-Hub-Setup-0\.1\.18\.exe`.*$/m, '')
     expect(() =>
       assertReleaseInput({ inputVersion: '0.1.18', packageVersion: '0.1.18', notesText: text })
     ).toThrow(/必须声明 Windows 安装包/)
   })
 
   it('发布说明声明的安装包版本与输入不一致时拒绝', () => {
-    const text = notesFor('0.1.18').replace('DSH-Hub-Setup-0.1.18.exe', 'DSH-Hub-Setup-0.1.17.exe')
+    const text = macNotesFor('0.1.18').replace(
+      'DSH-Hub-Setup-0.1.18.exe',
+      'DSH-Hub-Setup-0.1.17.exe'
+    )
     expect(() =>
       assertReleaseInput({ inputVersion: '0.1.18', packageVersion: '0.1.18', notesText: text })
     ).toThrow(/没有声明安装包 DSH-Hub-Setup-0\.1\.18\.exe/)
@@ -76,7 +101,7 @@ describe('发布 workflow 的输入校验', () => {
       assertReleaseInput({
         inputVersion: '0.1.18',
         packageVersion: '0.1.18',
-        notesText: `${notesFor('0.1.18')}\nTODO 补充说明\n`
+        notesText: `${macNotesFor('0.1.18')}\nTODO 补充说明\n`
       })
     ).toThrow(/占位符/)
   })
@@ -85,6 +110,34 @@ describe('发布 workflow 的输入校验', () => {
     expect(() => assertVersionInput('../0.1.18')).toThrow(ReleaseInputError)
     expect(() => assertVersionInput('v0.1.18')).toThrow(/semver/)
     expect(() => assertVersionInput('')).toThrow(/semver/)
+  })
+
+  it('windows-macos-unsigned 发布说明通过，并必须声明 macOS arm64 zip', () => {
+    const parsed = assertReleaseInput({
+      inputVersion: '0.1.18',
+      packageVersion: '0.1.18',
+      notesText: macNotesFor('0.1.18')
+    })
+    expect(parsed.distribution).toBe('windows-macos-unsigned')
+    expect(parsed.artifacts).toContain('DSH-Hub-0.1.18-arm64-mac.zip')
+
+    expect(() =>
+      assertReleaseInput({
+        inputVersion: '0.1.18',
+        packageVersion: '0.1.18',
+        notesText: macNotesFor('0.1.18').replace(/^- `DSH-Hub-0\.1\.18-arm64-mac\.zip`.*$/m, '')
+      })
+    ).toThrow(/必须声明 macOS arm64 zip/)
+  })
+
+  it('windows-unsigned 发布说明被 workflow 拒绝，只留给本地兜底', () => {
+    expect(() =>
+      assertReleaseInput({
+        inputVersion: '0.1.18',
+        packageVersion: '0.1.18',
+        notesText: notesFor('0.1.18')
+      })
+    ).toThrow(/只产出 windows-macos-unsigned/)
   })
 })
 
@@ -139,5 +192,17 @@ describe('release workflow 的触发与停点', () => {
     expect(yml).toMatch(/permissions:\n {2}contents: write/m)
     expect(yml).toMatch(/node scripts\/release\/publish\.mjs/)
     expect(yml).not.toContain('--publish')
+  })
+
+  it('分别构建 macOS arm64 与 Windows 并汇聚到 Draft 资产', () => {
+    expect(yml).toMatch(/runs-on: macos-15/)
+    expect(yml).toMatch(/pnpm dist:mac:zip/)
+    expect(yml).toMatch(/uses: actions\/upload-artifact@v7/)
+    expect(yml).toMatch(/uses: actions\/download-artifact@v8/)
+    expect(yml).toMatch(/name: macos-arm64-zip/)
+    expect(yml).toMatch(/needs: macos-arm64/)
+    expect(yml).toMatch(/pnpm dist:win/)
+    expect(yml).toMatch(/DSH-Hub-\$\{\{ inputs\.version \}\}-arm64-mac\.zip/)
+    expect(yml).toMatch(/node scripts\/release\/checksums\.mjs dist\/upload/)
   })
 })

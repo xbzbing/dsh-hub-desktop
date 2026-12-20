@@ -3,7 +3,7 @@
 /**
  * 半自动发布：推 tag → 建/更新 Draft → 上传资产 → 白名单核验 →（`--publish`）发布。
  *
- * 本脚本**不负责构建**：构建由调用方完成（release workflow 在 Windows runner 上构建后调用；
+ * 本脚本**不负责构建**：构建由调用方完成（release workflow 在 Windows / macOS runner 上构建后调用；
  * 本地兜底时由人先构建）。每一步幂等（已存在则跳过或更新），可随时中断重跑。
  *
  * 用法：`node scripts/release/publish.mjs [--dry-run] [--publish]`
@@ -16,7 +16,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { sha256Of } from './checksums.mjs'
-import { findPlaceholders, parseReleaseNotes } from './lib.mjs'
+import { findPlaceholders, macosArm64ZipName, parseReleaseNotes } from './lib.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..', '..')
 const SUMS_FILE = 'SHA256SUMS.txt'
@@ -33,6 +33,9 @@ export function expectedAssets(distribution, version) {
   if (distribution === 'source-only') return []
   if (distribution === 'windows-unsigned') {
     return [`DSH-Hub-Setup-${version}.exe`, SUMS_FILE]
+  }
+  if (distribution === 'windows-macos-unsigned') {
+    return [`DSH-Hub-Setup-${version}.exe`, macosArm64ZipName(version), SUMS_FILE]
   }
   throw new PublishError(`不支持的分发方式：${distribution}`)
 }
@@ -54,14 +57,18 @@ export function parseSums(text) {
 /** 本地资产校验：文件齐全 + 安装包实测 sha256 与清单一致。source-only 无需任何资产。 */
 export async function verifyLocalAssets({ root = ROOT, version, distribution }) {
   if (distribution === 'source-only') return []
-  const installer = `DSH-Hub-Setup-${version}.exe`
   const dir = join(root, 'dist', 'upload')
-  const installerPath = join(dir, installer)
   const sumsPath = join(dir, SUMS_FILE)
-  if (!existsSync(installerPath)) {
-    throw new PublishError(
-      `${installerPath} 不存在 —— 先构建：pnpm dist:win:local 并拷贝到 dist/upload/（runbook §3）`
-    )
+  const required = expectedAssets(distribution, version).filter((name) => name !== SUMS_FILE)
+  for (const name of required) {
+    if (!existsSync(join(dir, name))) {
+      const command = name.endsWith('.exe')
+        ? 'pnpm dist:win（或在 mac 上 pnpm dist:win:local）'
+        : 'pnpm dist:mac:zip'
+      throw new PublishError(
+        `${join(dir, name)} 不存在 —— 先构建：${command} 并拷贝到 dist/upload/（runbook §3）`
+      )
+    }
   }
   if (!existsSync(sumsPath)) {
     throw new PublishError(
@@ -69,17 +76,29 @@ export async function verifyLocalAssets({ root = ROOT, version, distribution }) 
     )
   }
   const sums = parseSums(readFileSync(sumsPath, 'utf8'))
-  const expected = sums.get(installer)
-  if (expected === undefined) {
-    throw new PublishError(`SHA256SUMS.txt 没有 ${installer} 的条目（清单与产物对不上，重新生成）`)
+  const files = []
+  for (const name of required) {
+    const expected = sums.get(name)
+    if (expected === undefined) {
+      throw new PublishError(`SHA256SUMS.txt 没有 ${name} 的条目（清单与产物对不上，重新生成）`)
+    }
+    const path = join(dir, name)
+    const actual = await sha256Of(path)
+    if (actual !== expected) {
+      throw new PublishError(
+        `${name} 实测 sha256 与清单不一致（产物与清单至少有一者过期，重新生成清单）`
+      )
+    }
+    files.push(path)
   }
-  const actual = await sha256Of(installerPath)
-  if (actual !== expected) {
-    throw new PublishError(
-      `${installer} 实测 sha256 与清单不一致（产物与清单至少有一者过期，重新生成清单）`
-    )
+  for (const name of sums.keys()) {
+    if (!required.includes(name)) {
+      throw new PublishError(
+        `SHA256SUMS.txt 含未声明资产 ${name}（清单与分发方式不一致，重新生成清单）`
+      )
+    }
   }
-  return [installerPath, sumsPath]
+  return [...files, sumsPath]
 }
 
 /**
@@ -132,8 +151,7 @@ export function verifyRemoteAssets(distribution, version, names) {
   if (missing.length > 0 || extra.length > 0) {
     const parts = []
     if (missing.length > 0) parts.push(`缺少 ${missing.join(', ')}`)
-    if (extra.length > 0)
-      parts.push(`多出 ${extra.join(', ')}（禁止上传：mac 产物 / latest-*.yml / .blockmap）`)
+    if (extra.length > 0) parts.push(`多出 ${extra.join(', ')}（禁止上传未声明的资产）`)
     throw new PublishError(`Release 资产与 ${distribution} 声明不一致：${parts.join('；')}`)
   }
   return actual
@@ -342,7 +360,7 @@ async function main(argv) {
       notesArg
     ]
     // uploadFiles 是 verifyLocalAssets 返回的绝对路径，直接交给 gh；再拼一次仓库根会得到不存在的路径
-    if (notes.distribution === 'windows-unsigned') args.push(...uploadFiles)
+    if (uploadFiles.length > 0) args.push(...uploadFiles)
     run('创建 Draft', 'gh', args)
   } else {
     run('更新 Draft 说明', 'gh', [
