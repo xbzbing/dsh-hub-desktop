@@ -1,6 +1,6 @@
-import { constants, type Stats } from 'node:fs'
+import { constants, lstatSync, readFileSync, realpathSync, type Stats } from 'node:fs'
 import { lstat, open, opendir, realpath } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { BUNDLED_PNPM_PACKAGE_MANAGER } from '@shared/bundled-pnpm-version'
 import type { MessageKey } from '@shared/i18n/messages'
 import { InstanceStoreError } from '../registry/instance-store'
@@ -134,6 +134,32 @@ function assertMetadata(text: string): void {
     !/^(?:\/|[A-Za-z]:[\\/])[^\r\n\0]*[\\/]v11[\\/]?$/.test(metadata.storeDir)
   )
     denied('main.runtime.profile.reason.storeVersionUnconfirmed')
+}
+
+/**
+ * 从 dsh 入口推导可信 Host 的 node_modules 目录，供无 metadata 的 profile 链接校验。
+ * 入口与目录都按原生 realpath 规范化，与官方 operations 的真实入口口径一致。
+ * 没有可验证的 Host 提供目录时返回 undefined，既有链接按未知布局拒绝，空目录仍可首装。
+ */
+export function resolveHostModulesDir(entry: string): string | undefined {
+  try {
+    const packageDir = dirname(dirname(realpathSync.native(entry)))
+    const manifestPath = join(packageDir, 'package.json')
+    const info = lstatSync(manifestPath)
+    if (!info.isFile() || info.isSymbolicLink() || info.size > MAX_METADATA_BYTES) return undefined
+    const manifest: unknown = JSON.parse(readFileSync(manifestPath, 'utf8'))
+    if (
+      manifest === null ||
+      typeof manifest !== 'object' ||
+      Array.isArray(manifest) ||
+      (manifest as Record<string, unknown>).name !== '@deepseek-ai/dsh'
+    )
+      return undefined
+    const modules = join(packageDir, 'node_modules')
+    return lstatSync(modules).isDirectory() ? realpathSync.native(modules) : undefined
+  } catch {
+    return undefined
+  }
 }
 
 export interface NativePnpmProfileOptions {

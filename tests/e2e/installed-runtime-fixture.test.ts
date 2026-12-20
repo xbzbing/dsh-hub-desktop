@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Page } from '@playwright/test'
+import { realpathSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { dirname, join, sep } from 'node:path'
@@ -42,7 +43,7 @@ describe('installed plugin runtime fixture', () => {
   it('seeds pnpm isolated layout where official operations resolve only from the real entry', async () => {
     const fixture = await seedPluginFixture(dataDir)
     const publicEntry = join(fixture.entryDir, 'bin.js')
-    const realEntry = await realpath(publicEntry)
+    const realEntry = realpathSync.native(publicEntry)
     const storeScope = await realpath(
       join(fixture.dataDir, 'runtimes', `dsh-${VERSION}`, 'node_modules', '.pnpm')
     )
