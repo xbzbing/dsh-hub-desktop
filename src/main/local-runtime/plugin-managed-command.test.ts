@@ -285,7 +285,7 @@ describe('托管插件命令', () => {
     ])
     expect(args).toContain('--registry=https://registry.npmjs.org')
     const script = args[args.indexOf('--eval') + 1]!
-    expect(script).toContain('realpathSync(entry)')
+    expect(script).toContain('realpathSync.native(entry)')
     expect(script).toContain('createRequire(realEntry)')
     expect(script).toContain("execution: 'service', activateNewBundles: false")
     expect(script).not.toContain('demo@1.2.3')
@@ -743,7 +743,7 @@ describe('真实Node与隔离operations模块', () => {
       const output = JSON.parse(JSON.parse(result.stdout).output)
       expect(output.args).toEqual(['add', 'demo@1.0.0'])
       expect(output.installAnchor).toBe(await realpath(entry))
-      expect(output.resolved).toBe(await realpath(join(webAppDir, 'package.json')))
+      expect(await realpath(output.resolved)).toBe(await realpath(join(webAppDir, 'package.json')))
       expect(output.resolved).toContain('.pnpm')
     } finally {
       await rm(root, { recursive: true, force: true })

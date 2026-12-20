@@ -368,7 +368,7 @@ const MANAGED_SCRIPT = [
   '  try {',
   '    let operations',
   '    try {',
-  '      realEntry = realpathSync(entry)',
+  '      realEntry = realpathSync.native(entry)',
   '      const anchor = createRequire(realEntry)',
   "      operations = await import(pathToFileURL(anchor.resolve('@deepseek-ai/dsh-plugin-manager/operations')).href)",
   "      if (typeof operations.runPluginCommand !== 'function') throw new Error('runPluginCommand export is missing')",
