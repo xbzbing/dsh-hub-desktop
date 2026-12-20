@@ -645,6 +645,26 @@ describe('真实Node与隔离operations模块', () => {
     })
   })
 
+  it('入口不可达按托管执行失败回报，不误报为缺少官方operations', async () => {
+    await withTarget(
+      'export async function runPluginCommand() { return { exitCode: 0, output: "ok", truncated: false, logPath: "/log" } }',
+      async (runner, resolved, root) => {
+        const missing = { ...resolved, entry: join(root, 'removed', 'bin.js') }
+        await expect(runner.supportsManagedProbe(INSTANCE, missing)).rejects.toMatchObject({
+          code: 'invalid-state',
+          reason: 'managed-failed',
+          message: expect.stringContaining('ENOENT')
+        })
+        await expect(
+          runner.runManagedPlugin(INSTANCE, ['remove', 'demo'], missing)
+        ).rejects.toMatchObject({
+          reason: 'managed-failed',
+          message: expect.not.stringContaining('require newer dsh operations')
+        })
+      }
+    )
+  })
+
   it('pnpm隔离布局经符号链接入口也可探测并解析官方operations与安装锚点', async () => {
     const root = await mkdtemp(join(tmpdir(), 'hub-managed-pnpm-'))
     try {

@@ -345,7 +345,16 @@ function trustedCompletion(
     : null
 }
 
-/** 固定控制脚本只解析主进程 JSON 和白名单命令参数，不创建 Host 或加载插件。 */
+/**
+ * 固定控制脚本只解析主进程 JSON 和白名单命令参数，不创建 Host 或加载插件。
+ *
+ * 官方 operations 与内置 bundle 必须经入口的真实路径解析：pnpm 隔离布局把
+ * `@deepseek-ai/dsh` 链接进 `.pnpm/...`，`@deepseek-ai/dsh-plugin-manager` 等依赖
+ * 只在真实目录旁可解析，因此 `createRequire` 与 `runPluginCommand` 的 `installAnchor`
+ * 都使用 `realEntry`。规范化必须用 `realpathSync.native`：JS 版 `realpathSync` 在
+ * Windows 不展开 8.3 短名、在 macOS 不纠正路径大小写；`profileKey` 仍用 JS 版比较
+ * profile 路径，两处口径不同是有意的。
+ */
 const MANAGED_SCRIPT = [
   "const { createRequire } = require('node:module')",
   "const { realpathSync } = require('node:fs')",
@@ -367,8 +376,8 @@ const MANAGED_SCRIPT = [
   '  let realEntry = entry',
   '  try {',
   '    let operations',
+  '    realEntry = realpathSync.native(entry)',
   '    try {',
-  '      realEntry = realpathSync.native(entry)',
   '      const anchor = createRequire(realEntry)',
   "      operations = await import(pathToFileURL(anchor.resolve('@deepseek-ai/dsh-plugin-manager/operations')).href)",
   "      if (typeof operations.runPluginCommand !== 'function') throw new Error('runPluginCommand export is missing')",

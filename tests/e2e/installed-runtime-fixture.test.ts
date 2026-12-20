@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Page } from '@playwright/test'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import { dirname, join, sep } from 'node:path'
 import { E2E_DATA_ROOT } from './data-dir'
 import {
   seedInstalledRuntimeFixture,
@@ -38,6 +39,28 @@ afterEach(async () => {
 })
 
 describe('installed plugin runtime fixture', () => {
+  it('seeds pnpm isolated layout where official operations resolve only from the real entry', async () => {
+    const fixture = await seedPluginFixture(dataDir)
+    const publicEntry = join(fixture.entryDir, 'bin.js')
+    const realEntry = await realpath(publicEntry)
+    const storeScope = await realpath(
+      join(fixture.dataDir, 'runtimes', `dsh-${VERSION}`, 'node_modules', '.pnpm')
+    )
+    expect(realEntry).not.toBe(publicEntry)
+    expect(realEntry.startsWith(storeScope + sep)).toBe(true)
+    expect(realEntry).toContain(`@deepseek-ai+dsh@${VERSION}`)
+    expect(() =>
+      createRequire(publicEntry).resolve('@deepseek-ai/dsh-plugin-manager/operations')
+    ).toThrow()
+    const operations = createRequire(realEntry).resolve(
+      '@deepseek-ai/dsh-plugin-manager/operations'
+    )
+    expect(
+      operations.startsWith(join(storeScope, `@deepseek-ai+dsh-plugin-manager@${VERSION}`) + sep)
+    ).toBe(true)
+    expect(await readFile(operations, 'utf8')).toContain('export async function runPluginCommand')
+  })
+
   it('is admitted by the real installer without falling back to PATH or downloading', async () => {
     const fixture = await seedPluginFixture(dataDir)
     const installer = createRuntimeInstaller({
