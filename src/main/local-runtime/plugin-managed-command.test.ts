@@ -1,5 +1,15 @@
 import { describe, expect, it, vi } from 'vitest'
-import { access, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import {
+  access,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  symlink,
+  writeFile
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { LocalInstance } from '@shared/contracts'
@@ -275,7 +285,8 @@ describe('托管插件命令', () => {
     ])
     expect(args).toContain('--registry=https://registry.npmjs.org')
     const script = args[args.indexOf('--eval') + 1]!
-    expect(script).toContain('createRequire(entry)')
+    expect(script).toContain('realpathSync(entry)')
+    expect(script).toContain('createRequire(realEntry)')
     expect(script).toContain("execution: 'service', activateNewBundles: false")
     expect(script).not.toContain('demo@1.2.3')
     const request = JSON.parse(args[args.indexOf('--') + 1]!)
@@ -601,7 +612,7 @@ describe('真实Node与隔离operations模块', () => {
         expect(output.context).toMatchObject({
           profile: 'web',
           dir: join(root, 'home', 'profiles', 'web'),
-          installAnchor: resolved.entry,
+          installAnchor: await realpath(resolved.entry),
           cwd: process.cwd()
         })
         expect(output.args).toEqual([
@@ -632,6 +643,111 @@ describe('真实Node与隔离operations模块', () => {
         runner.runManagedPlugin(INSTANCE, ['remove', 'demo'], resolved)
       ).rejects.toMatchObject({ reason: 'managed-unavailable' })
     })
+  })
+
+  it('pnpm隔离布局经符号链接入口也可探测并解析官方operations与安装锚点', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'hub-managed-pnpm-'))
+    try {
+      const storeScope = join(
+        root,
+        'runtime',
+        'node_modules',
+        '.pnpm',
+        '@deepseek-ai+dsh@0.3.0-rc.4',
+        'node_modules',
+        '@deepseek-ai'
+      )
+      const dshDir = join(storeScope, 'dsh')
+      await mkdir(join(dshDir, 'lib'), { recursive: true })
+      await writeFile(
+        join(dshDir, 'package.json'),
+        JSON.stringify({
+          name: '@deepseek-ai/dsh',
+          version: '0.3.0-rc.4',
+          type: 'module',
+          exports: { './package.json': './package.json', './lib/*': './lib/*' }
+        })
+      )
+      await writeFile(
+        join(dshDir, 'lib', 'bin.js'),
+        "throw new Error('CLI entry must never execute')"
+      )
+
+      const managerDir = join(
+        root,
+        'runtime',
+        'node_modules',
+        '.pnpm',
+        '@deepseek-ai+dsh-plugin-manager@0.3.0-rc.4',
+        'node_modules',
+        '@deepseek-ai',
+        'dsh-plugin-manager'
+      )
+      await mkdir(managerDir, { recursive: true })
+      await writeFile(
+        join(managerDir, 'package.json'),
+        JSON.stringify({
+          name: '@deepseek-ai/dsh-plugin-manager',
+          type: 'module',
+          exports: { './operations': './operations.js' }
+        })
+      )
+      await writeFile(
+        join(managerDir, 'operations.js'),
+        [
+          "import { createRequire } from 'node:module'",
+          'export async function runPluginCommand(context, args) {',
+          "  const resolved = createRequire(context.installAnchor).resolve('@deepseek-ai/dsh-web-app/package.json')",
+          '  return { exitCode: 0, output: JSON.stringify({ args, installAnchor: context.installAnchor, resolved }), truncated: false, logPath: context.dir + "/log" }',
+          '}'
+        ].join('\n')
+      )
+
+      const webAppDir = join(
+        root,
+        'runtime',
+        'node_modules',
+        '.pnpm',
+        '@deepseek-ai+dsh-web-app@0.3.0-rc.4',
+        'node_modules',
+        '@deepseek-ai',
+        'dsh-web-app'
+      )
+      await mkdir(webAppDir, { recursive: true })
+      await writeFile(
+        join(webAppDir, 'package.json'),
+        JSON.stringify({
+          name: '@deepseek-ai/dsh-web-app',
+          version: '0.3.0-rc.4',
+          exports: { './package.json': './package.json' }
+        })
+      )
+
+      const linkType = process.platform === 'win32' ? 'junction' : 'dir'
+      await symlink(managerDir, join(storeScope, 'dsh-plugin-manager'), linkType)
+      await symlink(webAppDir, join(storeScope, 'dsh-web-app'), linkType)
+      const publicScope = join(root, 'runtime', 'node_modules', '@deepseek-ai')
+      await mkdir(publicScope, { recursive: true })
+      await symlink(dshDir, join(publicScope, 'dsh'), linkType)
+      const entry = join(publicScope, 'dsh', 'lib', 'bin.js')
+
+      const { runner } = build({
+        runManaged: undefined,
+        resolveNode: () => process.execPath,
+        nodeInvocation: { command: process.execPath, args: [], env: {} },
+        homeAndProfile: () => ({ home: join(root, 'home'), profile: 'web' })
+      })
+      const resolved = { entry, version: '0.3.0-rc.4' }
+      expect(await runner.supportsManagedProbe(INSTANCE, resolved)).toBe(true)
+      const result = await runner.runManagedPlugin(INSTANCE, ['add', 'demo@1.0.0'], resolved)
+      const output = JSON.parse(JSON.parse(result.stdout).output)
+      expect(output.args).toEqual(['add', 'demo@1.0.0'])
+      expect(output.installAnchor).toBe(await realpath(entry))
+      expect(output.resolved).toBe(await realpath(join(webAppDir, 'package.json')))
+      expect(output.resolved).toContain('.pnpm')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
   })
 
   it.each([0, 200])(
