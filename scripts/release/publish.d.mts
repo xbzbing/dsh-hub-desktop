@@ -26,13 +26,14 @@ export function findReleaseByTag(
 export function parsePublishArgs(argv: string[]): { dryRun: boolean; doPublish: boolean }
 
 /**
- * 本地资产校验：windows-unsigned 要求安装包与 SHA256SUMS.txt 齐全且哈希一致，
+ * 本地资产校验：windows-unsigned 要求安装包与 SHA256SUMS.txt 齐全且哈希一致；
+ * windows-macos-unsigned 还要求 macOS arm64 zip 与 SHA256SUMS.txt 齐全且哈希一致，
  * source-only 不需要文件。返回待上传的绝对路径列表。
  */
 export function verifyLocalAssets(input: {
   root?: string
   version: string
-  distribution: 'source-only' | 'windows-unsigned'
+  distribution: 'source-only' | 'windows-unsigned' | 'windows-macos-unsigned'
 }): Promise<string[]>
 
 /** 本地 tag 决策：缺失创建；存在须正指 HEAD，否则抛 PublishError。 */

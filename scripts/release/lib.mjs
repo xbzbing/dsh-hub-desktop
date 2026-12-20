@@ -185,15 +185,20 @@ export function verifyUpdateMetadata({ metadata, appVersion, artifacts }) {
  * 允许出现在公开 Release 的分发模式:
  * - `source-only`：tag、发布说明与 GitHub 自动生成的源码归档,不上传任何二进制资产。
  * - `windows-unsigned`：附带本地构建的未签名 Windows NSIS 安装包与其 SHA-256 校验清单
- *   (SmartScreen 会提示未知发布者);mac 二进制在未签名未公证前仍不随发布分发。
+ *   (SmartScreen 会提示未知发布者)。
+ * - `windows-macos-unsigned`：在 windows-unsigned 基础上附带未签名、未公证的 macOS arm64 zip。
  */
-export const DISTRIBUTION_MODES = ['source-only', 'windows-unsigned']
+export const DISTRIBUTION_MODES = ['source-only', 'windows-unsigned', 'windows-macos-unsigned']
 
-/** 任何模式都不得出现的资产形态(未签名 mac 二进制 / 自动更新元数据 / 差分中间产物) */
+/** 公开 Release 必须显式声明的 macOS arm64 zip 文件名。 */
+export function macosArm64ZipName(version) {
+  return `DSH-Hub-${version}-arm64-mac.zip`
+}
+
+/** 任何模式都不得出现的资产形态(dmg/app / 自动更新元数据 / 差分中间产物) */
 const ALWAYS_FORBIDDEN = [
-  { pattern: /\.(dmg|app)$/i, reason: 'macOS 二进制在未签名未公证前不得公开分发' },
-  { pattern: /\.zip$/i, reason: 'zip 归档不是当前声明的分发形态' },
-  { pattern: /^latest(-.*)?\.ya?ml$/i, reason: '未签名安装包不随发布提供自动更新元数据' },
+  { pattern: /\.(dmg|app)$/i, reason: 'macOS 只分发 arm64 zip，不提供 dmg 或 app' },
+  { pattern: /^latest(-.*)?\.ya?ml$/i, reason: '不随发布提供自动更新元数据' },
   { pattern: /\.blockmap$/i, reason: '差分包中间产物不属于分发给人的产物' }
 ]
 
@@ -203,9 +208,10 @@ const WINDOWS_UNSIGNED_ALLOWED = [WINDOWS_INSTALLER, /^SHA256SUMS\.txt$/i]
 
 /**
  * 校验「分发方式 ↔ 产物清单」是否自洽:
- * - 任何模式都拒绝未签名 mac 二进制、自动更新元数据与差分中间产物;
+ * - 任何模式都拒绝 dmg/app、自动更新元数据与差分中间产物;
  * - `source-only` 一律无资产;
- * - `windows-unsigned` 只接受 Windows 安装包与 `SHA256SUMS.txt`,且必须含安装包。
+ * - `windows-unsigned` 只接受 Windows 安装包与 `SHA256SUMS.txt`,且必须含安装包;
+ * - `windows-macos-unsigned` 还必须声明 macOS arm64 zip，且只接受该精确文件名。
  */
 export function validateDistributionArtifacts(distribution, version, artifacts) {
   if (!DISTRIBUTION_MODES.includes(distribution)) {
@@ -225,17 +231,42 @@ export function validateDistributionArtifacts(distribution, version, artifacts) 
     }
     return
   }
-  // windows-unsigned
-  for (const artifact of artifacts) {
-    if (!WINDOWS_UNSIGNED_ALLOWED.some((pattern) => pattern.test(artifact))) {
+  if (distribution === 'windows-unsigned') {
+    for (const artifact of artifacts) {
+      if (!WINDOWS_UNSIGNED_ALLOWED.some((pattern) => pattern.test(artifact))) {
+        throw new UpdateMetadataError(
+          `windows-unsigned 发布说明只允许 Windows 安装包与 SHA256SUMS.txt，但声明了 ${artifact}`
+        )
+      }
+    }
+    if (!artifacts.some((artifact) => WINDOWS_INSTALLER.test(artifact))) {
       throw new UpdateMetadataError(
-        `windows-unsigned 发布说明只允许 Windows 安装包与 SHA256SUMS.txt，但声明了 ${artifact}`
+        'windows-unsigned 发布说明必须声明 Windows 安装包（DSH-Hub-Setup-<版本>.exe）'
+      )
+    }
+    return
+  }
+  // windows-macos-unsigned
+  const macZip = macosArm64ZipName(version)
+  for (const artifact of artifacts) {
+    if (
+      !WINDOWS_INSTALLER.test(artifact) &&
+      artifact !== macZip &&
+      !/^SHA256SUMS\.txt$/i.test(artifact)
+    ) {
+      throw new UpdateMetadataError(
+        `windows-macos-unsigned 发布说明只允许 Windows 安装包、${macZip} 与 SHA256SUMS.txt，但声明了 ${artifact}`
       )
     }
   }
   if (!artifacts.some((artifact) => WINDOWS_INSTALLER.test(artifact))) {
     throw new UpdateMetadataError(
-      'windows-unsigned 发布说明必须声明 Windows 安装包（DSH-Hub-Setup-<版本>.exe）'
+      'windows-macos-unsigned 发布说明必须声明 Windows 安装包（DSH-Hub-Setup-<版本>.exe）'
+    )
+  }
+  if (!artifacts.includes(macZip)) {
+    throw new UpdateMetadataError(
+      `windows-macos-unsigned 发布说明必须声明 macOS arm64 zip（${macZip}）`
     )
   }
 }
@@ -244,7 +275,7 @@ export function validateDistributionArtifacts(distribution, version, artifacts) 
  * 从发布说明里抽出机器可校验的发布字段。
  * 只接受 `DISTRIBUTION_MODES` 中显式声明的模式,避免把未签名桌面包误当作官方资产。
  *
- * @returns {{version: string, date: string, distribution: 'source-only'|'windows-unsigned', artifacts: string[]}}
+ * @returns {{version: string, date: string, distribution: 'source-only'|'windows-unsigned'|'windows-macos-unsigned', artifacts: string[]}}
  */
 export function parseReleaseNotes(markdown) {
   if (typeof markdown !== 'string' || markdown.trim() === '') {

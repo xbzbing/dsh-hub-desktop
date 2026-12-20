@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os'
 import { basename, isAbsolute, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { macosArm64ZipName } from '../../scripts/release/lib.mjs'
 import {
   decideDraft,
   decideLocalTag,
@@ -63,6 +64,14 @@ describe('expectedAssets：分发方式 → 精确资产集合', () => {
   it('windows-unsigned 只有安装包与校验清单', () => {
     expect(expectedAssets('windows-unsigned', '9.9.9')).toEqual([
       'DSH-Hub-Setup-9.9.9.exe',
+      'SHA256SUMS.txt'
+    ])
+  })
+
+  it('windows-macos-unsigned 包含安装包、macOS arm64 zip 与校验清单', () => {
+    expect(expectedAssets('windows-macos-unsigned', '9.9.9')).toEqual([
+      'DSH-Hub-Setup-9.9.9.exe',
+      'DSH-Hub-9.9.9-arm64-mac.zip',
       'SHA256SUMS.txt'
     ])
   })
@@ -159,6 +168,42 @@ describe('verifyLocalAssets：本地资产校验', () => {
       expect(isAbsolute(file)).toBe(true)
       expect(existsSync(file)).toBe(true)
     }
+  })
+
+  it('windows-macos-unsigned 缺少 macOS zip 时提示先构建', async () => {
+    const root = makeUploadDir({
+      [installer]: Buffer.from('exe'),
+      'SHA256SUMS.txt': `${'a'.repeat(64)}  ${installer}\n`
+    })
+    await expect(
+      verifyLocalAssets({ root, version, distribution: 'windows-macos-unsigned' })
+    ).rejects.toThrow(/dist:mac:zip/)
+  })
+
+  it('windows-macos-unsigned 校验两个产物与清单并返回全部上传路径', async () => {
+    const exeBody = Buffer.from('exe-bytes')
+    const zipBody = Buffer.from('zip-bytes')
+    const macZip = macosArm64ZipName(version)
+    const root = makeUploadDir({
+      [installer]: exeBody,
+      [macZip]: zipBody,
+      'SHA256SUMS.txt': `${sha256(exeBody)}  ${installer}\n${sha256(zipBody)}  ${macZip}\n`
+    })
+    const files = await verifyLocalAssets({ root, version, distribution: 'windows-macos-unsigned' })
+    expect(files.map((file) => basename(file))).toEqual([installer, macZip, 'SHA256SUMS.txt'])
+  })
+
+  it('windows-macos-unsigned 的 macOS zip 哈希不一致时拒绝', async () => {
+    const exeBody = Buffer.from('exe-bytes')
+    const macZip = macosArm64ZipName(version)
+    const root = makeUploadDir({
+      [installer]: exeBody,
+      [macZip]: Buffer.from('zip-bytes'),
+      'SHA256SUMS.txt': `${sha256(exeBody)}  ${installer}\n${'a'.repeat(64)}  ${macZip}\n`
+    })
+    await expect(
+      verifyLocalAssets({ root, version, distribution: 'windows-macos-unsigned' })
+    ).rejects.toThrow(new RegExp(`${macZip.replaceAll('.', '\\.')} 实测 sha256`))
   })
 })
 
@@ -298,6 +343,20 @@ describe('verifyRemoteAssets：远端资产白名单', () => {
   it('多资产（mac 产物 / 更新元数据）→ 拒绝', () => {
     expect(() =>
       verifyRemoteAssets('windows-unsigned', version, [...full, 'latest.yml', 'x.dmg'])
+    ).toThrow(/多出/)
+  })
+
+  it('windows-macos-unsigned 需要同时含 Windows 安装包、macOS arm64 zip 与校验清单', () => {
+    const macZip = macosArm64ZipName(version)
+    const macFull = [full[0], macZip, full[1]]
+    expect(verifyRemoteAssets('windows-macos-unsigned', version, macFull).sort()).toEqual(
+      [...macFull].sort()
+    )
+    expect(() => verifyRemoteAssets('windows-macos-unsigned', version, [full[0], full[1]])).toThrow(
+      /缺少/
+    )
+    expect(() =>
+      verifyRemoteAssets('windows-macos-unsigned', version, [...macFull, 'x.dmg'])
     ).toThrow(/多出/)
   })
 })
