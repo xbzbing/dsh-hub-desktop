@@ -25,6 +25,9 @@ jobs:
   macos-arm64:
     runs-on: macos-15
     timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -36,6 +39,12 @@ jobs:
         env:
           RELEASE_VERSION: ${{ inputs.version }}
         run: node scripts/release/ci-guard.mjs
+      # 发布只能建立在已过 CI 的提交上：先在这里拒绝，避免 CI 红时白跑 mac 构建。
+      - name: Require green CI on HEAD
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release/ci-guard.mjs --require-ci
       - run: pnpm install --frozen-lockfile
       # Electron 44 起二进制按需下载；缓存命中省掉每次约 100MB 的下载，构建前缺失时
       # electron:prepare 会补下。

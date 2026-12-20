@@ -33,7 +33,7 @@ CI=true pnpm release:check -- --pre
 
 1. `package.json` 的 `version` 改为目标版本（纯 semver，无 `SNAPSHOT`）。
 2. 新增 `docs/releases/v<version>.md`，沿用上一版结构：
-   - 一级标题 `# DSH Hub v<version>`、「- 发布日期: YYYY-MM-DD」、「## 分发方式」是 `- \`windows-unsigned\`` 或 `- \`windows-macos-unsigned\``；
+   - 一级标题 `# DSH Hub v<version>`、「- 发布日期: YYYY-MM-DD」、「## 分发方式」是 `- \`windows-macos-unsigned\``（Release workflow 只接受此模式；本地兜底仍可用 `source-only` 或 `windows-unsigned`）；
    - 「## 产物」声明 `DSH-Hub-Setup-<version>.exe` 与 `SHA256SUMS.txt`；`windows-macos-unsigned` 还必须声明 `DSH-Hub-<version>-arm64-mac.zip`；
    - 占位符（TODO/待填等）会被 `pnpm test` 拒绝。
 3. 提交：`chore: 版本升至 <version> 并添加发布说明`。
@@ -62,6 +62,8 @@ node scripts/release/checksums.mjs dist/upload       # 生成 dist/upload/SHA256
 shasum -a 256 dist/DSH-Hub-Setup-<version>.exe       # 与 SHA256SUMS.txt 第一列比对
 ```
 
+以上示例对应 `windows-macos-unsigned`；若发布说明声明 `windows-unsigned`，只构建并拷贝 Windows 安装包与 `SHA256SUMS.txt`，不要生成或拷贝 macOS zip。
+
 产物量级参考（本机交叉构建）：v0.1.17 的 exe 为 120,651,536 字节，比 v0.1.16（120,631,547 字节）多 19,989 字节（三处修复带来的载荷变化，仍在同一档位）；v0.1.16 的 exe 为 120,631,547 字节，比 v0.1.15（120,723,157 字节）少 91,610 字节（Electron 45.3.3→45.3.4 与随包 npm 12.2.3 带来的载荷变化，仍在同一档位）；v0.1.15 的 exe 为 120,723,157 字节，比 v0.1.14（120,629,264 字节）多 93,893 字节（Electron 45.2.3→45.3.3 带来 Chromium 载荷变化，属正常档位）；v0.1.14 比 v0.1.13（120,625,095 字节）多 4,169 字节；v0.1.13 比 v0.1.12（120,624,208 字节）多 887 字节；v0.1.12 比 v0.1.11（120,623,576 字节）多 632 字节；v0.1.11 比 v0.1.10（120,597,490 字节）多 26 KB；v0.1.10 比 v0.1.9（120,595,763 字节）多 1.7 KB，v0.1.9 又比 v0.1.8（120,593,361 字节）多 2.4 KB；这一档差异来自载荷变化。相对更早版本多出的约 9 MB 来自 electron-builder 26.18 的 NSIS 归档压缩率（同一载荷手工 7z -mx=9 为 96 MB）；`compression` 选项不影响该归档，出现更大偏离时先比载荷再比压缩。workflow 在 Windows runner 上原生构建，字节数与本机交叉构建不同，以当次 Release 资产为准。
 
 ## 4. 发布
@@ -70,7 +72,7 @@ shasum -a 256 dist/DSH-Hub-Setup-<version>.exe       # 与 SHA256SUMS.txt 第一
 
 Actions → **Release** → **Run workflow**，输入目标版本（与 `package.json` 一致）。workflow 会：
 
-1. 校验版本输入、`package.json`、发布说明三者一致，且发布说明符合 `windows-unsigned` / `windows-macos-unsigned` 契约；
+1. 校验版本输入、`package.json`、发布说明三者一致，且发布说明符合 `windows-macos-unsigned` 契约；
 2. 确认该提交的 CI 已成功（未跑完或失败直接拒绝）；
 3. 跑 lint / typecheck / test；
 4. 在 `macos-15`（arm64）上构建 `DSH-Hub-<version>-arm64-mac.zip`，在 `windows-latest` 上构建 `DSH-Hub-Setup-<version>.exe`，汇总到 `dist/upload/` 并生成 `SHA256SUMS.txt`；

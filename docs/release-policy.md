@@ -10,7 +10,7 @@
 
 任何模式都**不上传**自动更新元数据（`latest-*.yml`）、差分中间产物（`.blockmap`）以及 `.dmg` / `.app`；`windows-macos-unsigned` 只允许 Windows 安装包、macOS arm64 zip 与统一的 `SHA256SUMS.txt`。`scripts/release/lib.mjs` 做形态白名单校验，发布说明声明越界资产会被 `pnpm test` 与 `pnpm release:check` 拒绝。
 
-发布主路径是 GitHub Actions 的 `Release` workflow：在 Actions 页面手动触发并输入版本，workflow 校验该提交的 CI 已成功、跑门禁，在 `macos-15`（arm64）上构建 macOS zip、在 `windows-latest` 上构建 Windows 安装包，汇总到 `dist/upload/` 后生成覆盖全部产物的 `SHA256SUMS.txt`，然后推 tag、建 Draft 并做资产白名单核验；Draft 通过后由人在 Release 页面点 Publish。workflow 不自动发布，也不上传白名单之外的资产（决策依据见 `docs/adr/0031-unsigned-macos-arm64-release.md`）。本地 `pnpm release:publish` 保留为断网或 workflow 故障时的兜底路径。
+发布主路径是 GitHub Actions 的 `Release` workflow（只接受 `windows-macos-unsigned` 发布说明）：在 Actions 页面手动触发并输入版本，workflow 校验该提交的 CI 已成功、跑门禁，在 `macos-15`（arm64）上构建 macOS zip、在 `windows-latest` 上构建 Windows 安装包，汇总到 `dist/upload/` 后生成覆盖全部产物的 `SHA256SUMS.txt`，然后推 tag、建 Draft 并做资产白名单核验；Draft 通过后由人在 Release 页面点 Publish。workflow 不自动发布，也不上传白名单之外的资产（决策依据见 `docs/adr/0031-unsigned-macos-arm64-release.md`）。本地 `pnpm release:publish` 保留为断网或 workflow 故障时的兜底路径；`source-only` 与 `windows-unsigned` 模式仍可用于本地兜底。
 
 关于未签名 Windows 安装包：产物未经代码签名，Windows 首次运行会触发 SmartScreen「未知发布者」提示（点「更多信息 → 仍要运行」可继续）。发布说明必须明示这一点并提供 `SHA256SUMS.txt` 供手工校验完整性。
 
@@ -50,6 +50,8 @@ node scripts/release/checksums.mjs dist/upload
 pnpm release:publish                   # 幂等：停在 Draft 并完成资产白名单核验
 pnpm release:publish -- --publish      # PATCH draft=false make_latest=true 并复核 Latest
 ```
+
+以上示例对应 `windows-macos-unsigned`；若发布说明声明 `windows-unsigned`，只构建并拷贝 Windows 安装包与 `SHA256SUMS.txt`，不要生成或拷贝 macOS zip。
 
 或在网页点 **Publish release**（自动迁移 "Latest" 徽标）。手动走 API 时必须带 `make_latest="true"`，否则徽标会留在更早的版本上。逐步命令、人工兜底命令与失败恢复见 `docs/release-runbook.md`。
 

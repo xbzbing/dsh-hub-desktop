@@ -31,7 +31,7 @@ export function assertVersionInput(inputVersion) {
 }
 
 /**
- * 校验版本输入、package.json 与发布说明三者一致，且发布说明符合 Windows/macOS 未签名分发契约。
+ * 校验版本输入、package.json 与发布说明三者一致，且发布说明符合 windows-macos-unsigned 契约。
  * @returns 解析后的发布说明
  */
 export function assertReleaseInput(params) {
@@ -45,12 +45,9 @@ export function assertReleaseInput(params) {
   if (notes.version !== version) {
     throw new ReleaseInputError(`发布说明写的是 v${notes.version}，输入是 v${version}`)
   }
-  if (
-    notes.distribution !== 'windows-unsigned' &&
-    notes.distribution !== 'windows-macos-unsigned'
-  ) {
+  if (notes.distribution !== 'windows-macos-unsigned') {
     throw new ReleaseInputError(
-      `发布说明的分发方式是 ${notes.distribution}，发布 workflow 只产出 windows-unsigned 或 windows-macos-unsigned`
+      `发布说明的分发方式是 ${notes.distribution}，发布 workflow 只产出 windows-macos-unsigned（windows-unsigned 仅用于本地兜底）`
     )
   }
   const placeholders = findPlaceholders(params.notesText)
@@ -61,11 +58,9 @@ export function assertReleaseInput(params) {
   if (!notes.artifacts.includes(installer)) {
     throw new ReleaseInputError(`发布说明没有声明安装包 ${installer}`)
   }
-  if (notes.distribution === 'windows-macos-unsigned') {
-    const macZip = macosArm64ZipName(version)
-    if (!notes.artifacts.includes(macZip)) {
-      throw new ReleaseInputError(`发布说明没有声明 macOS arm64 zip ${macZip}`)
-    }
+  const macZip = macosArm64ZipName(version)
+  if (!notes.artifacts.includes(macZip)) {
+    throw new ReleaseInputError(`发布说明没有声明 macOS arm64 zip ${macZip}`)
   }
   return notes
 }

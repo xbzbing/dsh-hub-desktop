@@ -260,7 +260,7 @@ pnpm release:publish   # 半自动发布：推 tag → Draft → 资产核验；
 
 Electron 44 起二进制按需下载：`pnpm install` 之后 `node_modules/electron/dist` 可能不存在，而打包配置的 `electronDist` 指向它，因此 `dist`、`dist:mac`、`dist:mac:zip`、`dist:win` 都会先执行 `pnpm electron:prepare`（已存在则立即跳过）。`dist:win:local` 在 mac 上交叉构建 Windows 包：`-c.electronDist=` 置空后 electron-builder 改为自行下载 win 版 Electron zip（缓存在 `~/Library/Caches/electron`，复用构建），不使用本机 dist；`dist:win` 在 mac 上直接执行会把 mac 版 Electron 打进 Windows 包，不要这样用。
 
-发布主路径是 GitHub Actions 的 `Release` workflow：Actions 页面手动触发并输入版本，workflow 校验版本与发布说明、确认该提交 CI 已成功，再在 `macos-15`（arm64）与 `windows-latest` 上分别构建 macOS zip 与 Windows 安装包，汇总生成校验清单、推 tag 并停在 Draft，人工确认资产后 Publish；本地 `pnpm release:publish` 为断网或 workflow 故障时的兜底。兜底前运行 `CI=true pnpm release:check -- --pre`，确认发布说明的分发模式与资产清单自洽；演练按声明的模式（`source-only`、`windows-unsigned` 或 `windows-macos-unsigned`）输出对应的收口步骤。详见 [`docs/release-policy.md`](docs/release-policy.md)。macOS 当前只发布未签名、未公证的 arm64 zip；签名与公证的后续门槛见该文档。
+发布主路径是 GitHub Actions 的 `Release` workflow（只接受 `windows-macos-unsigned` 发布说明）：Actions 页面手动触发并输入版本，workflow 校验版本与发布说明、确认该提交 CI 已成功，再在 `macos-15`（arm64）与 `windows-latest` 上分别构建 macOS zip 与 Windows 安装包，汇总生成校验清单、推 tag 并停在 Draft，人工确认资产后 Publish；本地 `pnpm release:publish` 为断网或 workflow 故障时的兜底。兜底前运行 `CI=true pnpm release:check -- --pre`，确认发布说明的分发模式与资产清单自洽；演练按声明的模式（`source-only`、`windows-unsigned` 或 `windows-macos-unsigned`）输出对应的收口步骤。详见 [`docs/release-policy.md`](docs/release-policy.md)。macOS 当前只发布未签名、未公证的 arm64 zip；签名与公证的后续门槛见该文档。
 
 > 无 TTY 环境跑 `pnpm <script>` 需带 `CI=true`（依赖检查在无 TTY 时会中止）。
 

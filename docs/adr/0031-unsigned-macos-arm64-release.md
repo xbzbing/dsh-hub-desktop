@@ -11,7 +11,7 @@ v0.2.5 及之前只公开 Windows 未签名安装包，macOS 用户需要自行�
 ## 决策
 
 1. 新增分发模式 `windows-macos-unsigned`：在 `windows-unsigned` 的资产基础上，附带未签名、未公证的 macOS arm64 zip（`DSH-Hub-<版本>-arm64-mac.zip`）与统一的 `SHA256SUMS.txt`。
-2. `.github/workflows/release.yml` 增加 `macos-15`（arm64）构建 job；Windows 仍在 `windows-latest` 构建。两者先产出 artifacts，再由 draft job 汇总到 `dist/upload/`、生成校验清单并调用 `scripts/release/publish.mjs`；仍只手动触发、停在 Draft。
+2. `.github/workflows/release.yml` 增加 `macos-15`（arm64）构建 job，上传 macOS artifact；Windows 仍在 `windows-latest` 构建。draft job 汇总 Windows 安装包与下载的 macOS artifact 到 `dist/upload/`、生成校验清单并调用 `scripts/release/publish.mjs`；Release workflow 只接受 `windows-macos-unsigned`，仍只手动触发、停在 Draft。
 3. 资产白名单：`windows-macos-unsigned` 只接受 Windows 安装包、`DSH-Hub-<版本>-arm64-mac.zip` 与 `SHA256SUMS.txt`；`.dmg`、`.app`、`latest-*.yml`、`.blockmap` 继续禁止。macOS 只提供 arm64 zip，不提供自动更新元数据，也不做代码签名或公证。
 4. 发布说明必须明确 Windows 与 macOS 均未签名，并给出 Gatekeeper / SmartScreen 提示与 `SHA256SUMS.txt` 校验方法。
 5. 本地打包脚本保持 `--publish never`；`electron-builder.yml` 不配置 GitHub publish provider。

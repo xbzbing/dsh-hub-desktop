@@ -48,11 +48,15 @@ describe('发布 workflow 的输入校验', () => {
     const parsed = assertReleaseInput({
       inputVersion: '0.1.18',
       packageVersion: '0.1.18',
-      notesText: notesFor('0.1.18')
+      notesText: macNotesFor('0.1.18')
     })
     expect(parsed.version).toBe('0.1.18')
-    expect(parsed.distribution).toBe('windows-unsigned')
-    expect(parsed.artifacts).toEqual(['DSH-Hub-Setup-0.1.18.exe', 'SHA256SUMS.txt'])
+    expect(parsed.distribution).toBe('windows-macos-unsigned')
+    expect(parsed.artifacts).toEqual([
+      'DSH-Hub-Setup-0.1.18.exe',
+      'DSH-Hub-0.1.18-arm64-mac.zip',
+      'SHA256SUMS.txt'
+    ])
   })
 
   it('输入与 package.json 版本不一致时拒绝，提示先提交版本变更', () => {
@@ -60,7 +64,7 @@ describe('发布 workflow 的输入校验', () => {
       assertReleaseInput({
         inputVersion: '0.1.18',
         packageVersion: '0.1.17',
-        notesText: notesFor('0.1.18')
+        notesText: macNotesFor('0.1.18')
       })
     ).toThrow(/package\.json 是 0\.1\.17/)
   })
@@ -70,20 +74,23 @@ describe('发布 workflow 的输入校验', () => {
       assertReleaseInput({
         inputVersion: '0.1.18',
         packageVersion: '0.1.18',
-        notesText: notesFor('0.1.17')
+        notesText: macNotesFor('0.1.17')
       })
     ).toThrow(/发布说明写的是 v0\.1\.17/)
   })
 
   it('发布说明完全没有安装包声明时由发布说明契约拒绝', () => {
-    const text = notesFor('0.1.18').replace(/^- `DSH-Hub-Setup-0\.1\.18\.exe`.*$/m, '')
+    const text = macNotesFor('0.1.18').replace(/^- `DSH-Hub-Setup-0\.1\.18\.exe`.*$/m, '')
     expect(() =>
       assertReleaseInput({ inputVersion: '0.1.18', packageVersion: '0.1.18', notesText: text })
     ).toThrow(/必须声明 Windows 安装包/)
   })
 
   it('发布说明声明的安装包版本与输入不一致时拒绝', () => {
-    const text = notesFor('0.1.18').replace('DSH-Hub-Setup-0.1.18.exe', 'DSH-Hub-Setup-0.1.17.exe')
+    const text = macNotesFor('0.1.18').replace(
+      'DSH-Hub-Setup-0.1.18.exe',
+      'DSH-Hub-Setup-0.1.17.exe'
+    )
     expect(() =>
       assertReleaseInput({ inputVersion: '0.1.18', packageVersion: '0.1.18', notesText: text })
     ).toThrow(/没有声明安装包 DSH-Hub-Setup-0\.1\.18\.exe/)
@@ -94,7 +101,7 @@ describe('发布 workflow 的输入校验', () => {
       assertReleaseInput({
         inputVersion: '0.1.18',
         packageVersion: '0.1.18',
-        notesText: `${notesFor('0.1.18')}\nTODO 补充说明\n`
+        notesText: `${macNotesFor('0.1.18')}\nTODO 补充说明\n`
       })
     ).toThrow(/占位符/)
   })
@@ -121,6 +128,16 @@ describe('发布 workflow 的输入校验', () => {
         notesText: macNotesFor('0.1.18').replace(/^- `DSH-Hub-0\.1\.18-arm64-mac\.zip`.*$/m, '')
       })
     ).toThrow(/必须声明 macOS arm64 zip/)
+  })
+
+  it('windows-unsigned 发布说明被 workflow 拒绝，只留给本地兜底', () => {
+    expect(() =>
+      assertReleaseInput({
+        inputVersion: '0.1.18',
+        packageVersion: '0.1.18',
+        notesText: notesFor('0.1.18')
+      })
+    ).toThrow(/只产出 windows-macos-unsigned/)
   })
 })
 

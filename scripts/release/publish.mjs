@@ -62,7 +62,9 @@ export async function verifyLocalAssets({ root = ROOT, version, distribution }) 
   const required = expectedAssets(distribution, version).filter((name) => name !== SUMS_FILE)
   for (const name of required) {
     if (!existsSync(join(dir, name))) {
-      const command = name.endsWith('.exe') ? 'pnpm dist:win:local' : 'pnpm dist:mac:zip'
+      const command = name.endsWith('.exe')
+        ? 'pnpm dist:win（或在 mac 上 pnpm dist:win:local）'
+        : 'pnpm dist:mac:zip'
       throw new PublishError(
         `${join(dir, name)} 不存在 —— 先构建：${command} 并拷贝到 dist/upload/（runbook §3）`
       )
@@ -88,6 +90,13 @@ export async function verifyLocalAssets({ root = ROOT, version, distribution }) 
       )
     }
     files.push(path)
+  }
+  for (const name of sums.keys()) {
+    if (!required.includes(name)) {
+      throw new PublishError(
+        `SHA256SUMS.txt 含未声明资产 ${name}（清单与分发方式不一致，重新生成清单）`
+      )
+    }
   }
   return [...files, sumsPath]
 }

@@ -156,6 +156,17 @@ describe('verifyLocalAssets：本地资产校验', () => {
     ).rejects.toThrow(/不一致/)
   })
 
+  it('清单含未声明资产的额外条目时拒绝', async () => {
+    const body = Buffer.from('exe')
+    const root = makeUploadDir({
+      [installer]: body,
+      'SHA256SUMS.txt': `${sha256(body)}  ${installer}\n${'a'.repeat(64)}  DSH-Hub-9.9.9-arm64-mac.zip\n`
+    })
+    await expect(
+      verifyLocalAssets({ root, version, distribution: 'windows-unsigned' })
+    ).rejects.toThrow(/未声明资产/)
+  })
+
   it('齐全且哈希一致时返回待上传文件的绝对路径（调用方直接交给 gh，不得再拼仓库根）', async () => {
     const body = Buffer.from('exe-bytes')
     const root = makeUploadDir({
