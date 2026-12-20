@@ -91,10 +91,16 @@ export default function App() {
         void store.reopenWorkspaceRefreshed(event.instanceId)
       }
     })
+    // safeStorage 可用性运行中首次解析为不可用时，主进程推送新快照；
+    // 凭据卡与认证面板共用这份 store 状态，避免继续显示「已记住」。
+    const unsubscribeVault = BRIDGE.vault.onStatusChanged((snapshot) => {
+      useAppStore.getState().setVaultStatus(snapshot)
+    })
     return () => {
       unsubscribeStatus()
       unsubscribeVersion()
       unsubscribeAuth()
+      unsubscribeVault()
     }
   }, [])
 

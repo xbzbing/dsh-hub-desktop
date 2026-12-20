@@ -119,7 +119,7 @@ test('preload 白名单桥接形状正确(无多余暴露)', async () => {
   const vaultKeys = await win.evaluate(() =>
     window.dshHub?.vault ? Object.keys(window.dshHub.vault).sort() : null
   )
-  expect(vaultKeys).toEqual(['clear', 'forget', 'setPolicy', 'status'])
+  expect(vaultKeys).toEqual(['clear', 'forget', 'onStatusChanged', 'setPolicy', 'status'])
   // openDataDir 不接收参数，目录由主进程自行解析。
   const settingsKeys = await win.evaluate(() =>
     window.dshHub?.settings ? Object.keys(window.dshHub.settings).sort() : null

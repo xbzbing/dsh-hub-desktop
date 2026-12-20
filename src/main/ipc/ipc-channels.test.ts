@@ -56,6 +56,7 @@ const INVOKE_CONSTANTS: Record<string, Record<string, string>> = {
 const EVENT_CONSTANTS: Record<string, Record<string, string> | string> = {
   SSH_IPC: { hostKeyDecision: SSH_IPC.hostKeyDecision, askpassRequest: SSH_IPC.askpassRequest },
   AUTH_IPC: { state: AUTH_IPC.state, signal: AUTH_IPC.signal },
+  VAULT_IPC: { statusChanged: VAULT_IPC.statusChanged },
   DSH_VERSION_IPC: { confirmRequest: DSH_VERSION_IPC.confirmRequest },
   INSTANCE_STATUS_EVENT,
   DSH_VERSION_PROGRESS_EVENT,
@@ -155,7 +156,7 @@ describe('IPC 通道四面对账（contracts ↔ 注册 ↔ preload invoke ↔ p
     expect([...invoke].filter((channel) => event.has(channel))).toEqual([])
     // 契约成员必须非空，防扫描退化成空集对空集「假绿」。
     expect(invoke.size).toBeGreaterThan(50)
-    expect(event.size).toBe(10)
+    expect(event.size).toBe(11)
   })
 
   it('主进程注册的 handle 通道 = 契约 invoke 集合（不多注册、不漏注册）', () => {

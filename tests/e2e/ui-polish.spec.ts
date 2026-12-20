@@ -739,8 +739,12 @@ test('认证链路:按钮状态化 + 密码屏/OTP 屏 + 无 OTP 直连 + pill h
     await backToOverview(win)
     await win.getByTestId('instances-table').getByText('OTP 网关实例', { exact: true }).click()
     await expect(win.getByTestId('view-detail')).toBeVisible()
-    // 新实例默认保存密码与会话，用户可显式取消。
+    // 新实例默认不保存密码与会话；本用例显式勾选，验证「记住」链路。
+    await expect(win.getByTestId('vault-remember-password')).not.toBeChecked()
+    await expect(win.getByTestId('vault-remember-session')).not.toBeChecked()
+    await win.getByTestId('vault-remember-password').click()
     await expect(win.getByTestId('vault-remember-password')).toBeChecked()
+    await win.getByTestId('vault-remember-session').click()
     await expect(win.getByTestId('vault-remember-session')).toBeChecked()
 
     // 未登录态 —— 按钮是「登录」且没有「登出」
@@ -814,6 +818,11 @@ test('认证链路:按钮状态化 + 密码屏/OTP 屏 + 无 OTP 直连 + pill h
     await backToOverview(win)
     await win.getByTestId('instances-table').getByText('无 OTP 网关实例', { exact: true }).click()
     await expect(win.getByTestId('view-detail')).toBeVisible()
+    // 凭据默认不记住；本用例要验证「记住密码」复用，显式勾选。
+    await win.getByTestId('vault-remember-password').click()
+    await expect(win.getByTestId('vault-remember-password')).toBeChecked()
+    await win.getByTestId('vault-remember-session').click()
+    await expect(win.getByTestId('vault-remember-session')).toBeChecked()
     await win.getByTestId('login-btn').click()
     await expect(win.getByTestId('auth-panel')).toBeVisible()
     await win.getByTestId('auth-password').fill('pw1234')
@@ -902,6 +911,12 @@ test('从已连接的工作区重新登录成功后自动重开工作区', async
     await backToOverview(win)
     await win.getByTestId('instances-table').getByText('重登自动重开实例', { exact: true }).click()
     await expect(win.getByTestId('view-detail')).toBeVisible()
+
+    // 凭据默认不记住；本用例需要已存密码，显式勾选。
+    await win.getByTestId('vault-remember-password').click()
+    await expect(win.getByTestId('vault-remember-password')).toBeChecked()
+    await win.getByTestId('vault-remember-session').click()
+    await expect(win.getByTestId('vault-remember-session')).toBeChecked()
 
     // 首次登录 → connected（密码入保险库供后续显式复用）
     await win.getByTestId('login-btn').click()

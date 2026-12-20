@@ -8,7 +8,7 @@ import type { StoredSession, VaultCrypto } from './vault'
 /** 可用的假加密后端(可逆的 base64 标记,便于断言「落盘不是明文」) */
 function fakeCrypto(available = true): VaultCrypto {
   return {
-    isAvailable: () => available,
+    isAvailable: async () => available,
     encrypt: async (plain) => `enc:${Buffer.from(plain, 'utf8').toString('base64')}`,
     decrypt: async (payload) => {
       if (!payload.startsWith('enc:')) throw new Error('密文损坏')
@@ -48,18 +48,42 @@ async function optIn(
 }
 
 describe('vault（ 凭据存储策略）', () => {
-  it('默认不存条目，但默认策略会保存密码并复用会话', async () => {
-    const vault = createVault({ filePath, crypto: fakeCrypto() })
+  it('默认不保存凭据：未勾选时拒绝写入，也不探测 safeStorage', async () => {
+    const crypto = fakeCrypto()
+    const probe = vi.spyOn(crypto, 'isAvailable')
+    const vault = createVault({ filePath, crypto })
     expect(vault.status()).toEqual({ available: true, degraded: false, instanceCount: 0 })
-    expect(vault.getPolicy('i1')).toEqual({ rememberPassword: true, rememberSession: true })
-    expect(DEFAULT_VAULT_POLICY).toEqual({ rememberPassword: true, rememberSession: true })
-    expect(await vault.getPassword('i1')).toBeNull()
-    expect(await vault.getSession('i1')).toBeNull()
+    expect(vault.getPolicy('i1')).toEqual({ rememberPassword: false, rememberSession: false })
+    expect(DEFAULT_VAULT_POLICY).toEqual({ rememberPassword: false, rememberSession: false })
+    await expect(vault.rememberPassword('i1', 'hunter2')).rejects.toThrow()
+    await expect(vault.rememberSession('i1', SESSION)).rejects.toThrow()
+    expect(probe).not.toHaveBeenCalled()
     expect(vault.rememberedIds()).toEqual([])
   })
 
-  it('默认策略可保存凭据；显式取消后拒绝落盘', async () => {
+  it('可用性只在首次实际读写凭据时探测：状态/策略查询不触发', async () => {
+    const crypto = fakeCrypto()
+    const probe = vi.spyOn(crypto, 'isAvailable')
+    const vault = createVault({ filePath, crypto })
+    expect(vault.status().degraded).toBe(false)
+    expect(vault.getPolicy('i1')).toEqual({ rememberPassword: false, rememberSession: false })
+    expect(vault.rememberedIds()).toEqual([])
+    expect(vault.policyIds()).toEqual([])
+    expect(probe).not.toHaveBeenCalled()
+
+    // 勾选记住只写非敏感策略，不探测系统钥匙串；首次写入凭据时才解析可用性
+    await vault.setPolicy('i1', { rememberPassword: true, rememberSession: false })
+    expect(probe).not.toHaveBeenCalled()
+
+    await vault.rememberPassword('i1', 'hunter2')
+    expect(probe).toHaveBeenCalledTimes(1)
+    expect(await vault.getPassword('i1')).toBe('hunter2')
+    expect(probe).toHaveBeenCalledTimes(1)
+  })
+
+  it('显式勾选后可保存凭据；未勾选时拒绝落盘', async () => {
     const vault = createVault({ filePath, crypto: fakeCrypto() })
+    await vault.setPolicy('i-default', BOTH)
     await vault.rememberPassword('i-default', 'hunter2')
     expect(await vault.getPassword('i-default')).toBe('hunter2')
     await vault.setPolicy('i1', { rememberPassword: false, rememberSession: false })
@@ -68,6 +92,66 @@ describe('vault（ 凭据存储策略）', () => {
     expect(vault.rememberedIds()).toEqual(['i-default'])
     const persisted = await readFile(filePath, 'utf8')
     expect(persisted).toContain('i-default')
+  })
+
+  it('旧版默认留下的无 policy 条目：只勾选一项不会删掉另一项', async () => {
+    const seed = createVault({ filePath, crypto: fakeCrypto() })
+    await seed.setPolicy('i1', BOTH)
+    await seed.rememberPassword('i1', 'hunter2')
+    await seed.rememberSession('i1', SESSION)
+    // 旧版默认 true/true 时不会把等于默认值的 policy 写盘：删除 policy 模拟旧文件。
+    const parsed = JSON.parse(await readFile(filePath, 'utf8')) as { policy?: unknown }
+    delete parsed.policy
+    await writeFile(filePath, JSON.stringify(parsed))
+
+    const legacy = createVault({ filePath, crypto: fakeCrypto() })
+    expect(legacy.getPolicy('i1')).toEqual({ rememberPassword: false, rememberSession: false })
+    expect(legacy.hasPassword('i1')).toBe(true)
+    expect(legacy.hasSession('i1')).toBe(true)
+
+    // 只勾选「记住密码」：未显式取消的旧会话条目必须保留
+    await legacy.setPolicy('i1', { rememberPassword: true, rememberSession: false })
+    expect(await legacy.getPassword('i1')).toBe('hunter2')
+    expect(await legacy.getSession('i1')).toEqual(SESSION)
+
+    // 从「已开启」显式取消才会删除
+    await legacy.setPolicy('i1', { rememberPassword: true, rememberSession: true })
+    await legacy.setPolicy('i1', { rememberPassword: true, rememberSession: false })
+    expect(await legacy.getSession('i1')).toBeNull()
+    expect(await legacy.getPassword('i1')).toBe('hunter2')
+  })
+
+  it('首次动作是读取已有密文时才探测；解析为不可用则清空条目不把密文当明文', async () => {
+    const seed = createVault({ filePath, crypto: fakeCrypto() })
+    await seed.setPolicy('i1', BOTH)
+    await seed.rememberPassword('i1', 'hunter2')
+    const before = await readFile(filePath, 'utf8')
+
+    const crypto = fakeCrypto(false)
+    const probe = vi.spyOn(crypto, 'isAvailable')
+    const reopened = createVault({ filePath, crypto })
+    expect(reopened.hasPassword('i1')).toBe(true) // 未探测前只按存在性读取，不解密
+    expect(probe).not.toHaveBeenCalled()
+
+    expect(await reopened.getPassword('i1')).toBeNull()
+    expect(probe).toHaveBeenCalledTimes(1)
+    expect(reopened.status()).toEqual({ available: false, degraded: true, instanceCount: 0 })
+    expect(reopened.rememberedIds()).toEqual([])
+    // 读取路径不改写文件
+    expect(await readFile(filePath, 'utf8')).toBe(before)
+  })
+
+  it('首次动作是读取已有密文且可用时正常解密', async () => {
+    const seed = createVault({ filePath, crypto: fakeCrypto() })
+    await seed.setPolicy('i1', BOTH)
+    await seed.rememberPassword('i1', 'hunter2')
+
+    const crypto = fakeCrypto()
+    const probe = vi.spyOn(crypto, 'isAvailable')
+    const reopened = createVault({ filePath, crypto })
+    expect(probe).not.toHaveBeenCalled()
+    expect(await reopened.getPassword('i1')).toBe('hunter2')
+    expect(probe).toHaveBeenCalledTimes(1)
   })
 
   it('勾选后:密码 记住 → 读回 → 清除', async () => {
@@ -161,7 +245,7 @@ describe('vault（ 凭据存储策略）', () => {
     await vault.setPolicy('i1', { rememberPassword: false, rememberSession: false })
     expect(await vault.getSession('i1')).toBeNull()
     expect(vault.getPolicy('i1')).toEqual({ rememberPassword: false, rememberSession: false })
-    expect(DEFAULT_VAULT_POLICY).toEqual({ rememberPassword: true, rememberSession: true })
+    expect(DEFAULT_VAULT_POLICY).toEqual({ rememberPassword: false, rememberSession: false })
     expect(vault.rememberedIds()).toEqual([])
 
     // 落盘文件里也不再有密文
@@ -169,13 +253,70 @@ describe('vault（ 凭据存储策略）', () => {
     expect(raw).not.toContain('enc:')
   })
 
-  it('safeStorage 不可用 → 降级为纯内存且不落盘', async () => {
+  it('safeStorage 不可用 → 首次写入凭据时降级为纯内存且不写凭据', async () => {
     const vault = await optIn({}, false)
-    expect(vault.status()).toEqual({ available: false, degraded: true, instanceCount: 0 })
+    // 勾选只写非敏感策略；可用性尚未探测
+    expect(vault.status()).toEqual({ available: true, degraded: false, instanceCount: 0 })
     await vault.rememberPassword('i1', 'hunter2')
+    expect(vault.status()).toEqual({ available: false, degraded: true, instanceCount: 1 })
     expect(await vault.getPassword('i1')).toBe('hunter2') // 本会话可用
-    // 关键:降级模式绝不把明文写到磁盘
-    await expect(readFile(filePath, 'utf8')).rejects.toThrow()
+    // 关键:降级模式绝不把明文凭据写到磁盘（策略文件可能已存在）
+    const raw = await readFile(filePath, 'utf8')
+    expect(raw).not.toContain('hunter2')
+    expect((JSON.parse(raw) as { items: Record<string, unknown> }).items).toEqual({})
+  })
+
+  it('降级后取消勾选会把删除落到磁盘，重启可用时旧凭据不复活', async () => {
+    const seed = createVault({ filePath, crypto: fakeCrypto() })
+    await seed.setPolicy('i1', BOTH)
+    await seed.rememberPassword('i1', 'hunter2')
+    await seed.rememberSession('i1', SESSION)
+
+    const degraded = createVault({ filePath, crypto: fakeCrypto(false) })
+    expect(await degraded.getPassword('i1')).toBeNull() // 首次读取触发降级
+    expect(degraded.status().degraded).toBe(true)
+
+    await degraded.setPolicy('i1', { rememberPassword: false, rememberSession: true })
+
+    const restarted = createVault({ filePath, crypto: fakeCrypto() })
+    expect(await restarted.getPassword('i1')).toBeNull()
+    expect(await restarted.getSession('i1')).toEqual(SESSION)
+    expect(restarted.getPolicy('i1')).toEqual({
+      rememberPassword: false,
+      rememberSession: true
+    })
+  })
+
+  it('降级后 clearAll 清空磁盘密文与策略', async () => {
+    const seed = createVault({ filePath, crypto: fakeCrypto() })
+    await seed.setPolicy('i1', BOTH)
+    await seed.rememberPassword('i1', 'hunter2')
+    await seed.rememberSession('i1', SESSION)
+
+    const degraded = createVault({ filePath, crypto: fakeCrypto(false) })
+    expect(await degraded.getPassword('i1')).toBeNull()
+    await degraded.clearAll()
+
+    const restarted = createVault({ filePath, crypto: fakeCrypto() })
+    expect(await restarted.getPassword('i1')).toBeNull()
+    expect(await restarted.getSession('i1')).toBeNull()
+    expect(restarted.rememberedIds()).toEqual([])
+    expect(restarted.getPolicy('i1')).toEqual({ rememberPassword: false, rememberSession: false })
+  })
+
+  it('降级后 forgetPassword 会删除磁盘上的对应字段', async () => {
+    const seed = createVault({ filePath, crypto: fakeCrypto() })
+    await seed.setPolicy('i1', BOTH)
+    await seed.rememberPassword('i1', 'hunter2')
+    await seed.rememberSession('i1', SESSION)
+
+    const degraded = createVault({ filePath, crypto: fakeCrypto(false) })
+    expect(await degraded.getPassword('i1')).toBeNull()
+    await degraded.forgetPassword('i1')
+
+    const restarted = createVault({ filePath, crypto: fakeCrypto() })
+    expect(await restarted.getPassword('i1')).toBeNull()
+    expect(await restarted.getSession('i1')).toEqual(SESSION)
   })
 
   it('降级模式下另一实例(模拟重启)读不到内容', async () => {
@@ -311,9 +452,9 @@ describe('vault（ 凭据存储策略）', () => {
     expect(reopened.getPolicy('i1')).toEqual({ rememberPassword: false, rememberSession: false })
     expect(reopened.getPolicy('i2')).toEqual({ rememberPassword: false, rememberSession: false })
     expect(reopened.getPolicy('i3')).toEqual({ rememberPassword: false, rememberSession: false })
-    // 从未存在过的实例使用默认勾选策略。
-    expect(reopened.getPolicy('i4')).toEqual({ rememberPassword: true, rememberSession: true })
-    // 垃圾值收敛为显式禁用策略;下一次写入会把它们保留在落盘文件中，避免重启后恢复默认。
+    // 从未存在过的实例使用默认不保存策略。
+    expect(reopened.getPolicy('i4')).toEqual({ rememberPassword: false, rememberSession: false })
+    // 垃圾值收敛为默认(不勾选)；显式勾选后的策略随下一次写入保留。
     await reopened.setPolicy('i9', BOTH)
     await reopened.rememberPassword('i9', 'p9')
     const convergedFile = JSON.parse(await readFile(filePath, 'utf8')) as {
@@ -322,7 +463,8 @@ describe('vault（ 凭据存储策略）', () => {
     expect(convergedFile.policy['i1']).toEqual({ rememberPassword: false, rememberSession: false })
     expect(convergedFile.policy['i2']).toEqual({ rememberPassword: false, rememberSession: false })
     expect(convergedFile.policy['i3']).toEqual({ rememberPassword: false, rememberSession: false })
-    expect(Object.keys(convergedFile.policy ?? {}).sort()).toEqual(['i1', 'i2', 'i3'])
+    expect(convergedFile.policy['i9']).toEqual(BOTH)
+    expect(Object.keys(convergedFile.policy ?? {}).sort()).toEqual(['i1', 'i2', 'i3', 'i9'])
   })
 
   it('空密码/空会话被拒绝(即便已勾选)', async () => {
@@ -342,8 +484,8 @@ describe('vault（ 凭据存储策略）', () => {
     await vault.forgetInstance('i1')
     expect(await vault.getPassword('i1')).toBeNull()
     expect(await vault.getSession('i1')).toBeNull()
-    expect(vault.getPolicy('i1')).toEqual({ rememberPassword: true, rememberSession: true })
-    expect(DEFAULT_VAULT_POLICY).toEqual({ rememberPassword: true, rememberSession: true })
+    expect(vault.getPolicy('i1')).toEqual({ rememberPassword: false, rememberSession: false })
+    expect(DEFAULT_VAULT_POLICY).toEqual({ rememberPassword: false, rememberSession: false })
     expect(await vault.getPassword('i2')).toBe('p2')
     expect(vault.getPolicy('i2')).toEqual(BOTH)
 

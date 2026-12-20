@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { AppUpdateCheck } from '@shared/bridge'
-import type { EnvironmentDiff, VaultStatusSnapshot, LocalSpaceSnapshot } from '@shared/contracts'
+import type { EnvironmentDiff, LocalSpaceSnapshot } from '@shared/contracts'
 import { LANGUAGES, THEMES } from '@shared/settings'
 import type { LanguagePreference, Theme } from '@shared/settings'
 import { Icon } from '../lib/icons'
@@ -24,7 +24,9 @@ export default function SettingsView(): ReactNode {
   const userDataPath = useAppStore((state) => state.userDataPath)
   const createWithExistingSpace = useAppStore((state) => state.createWithExistingSpace)
   const openDetail = useAppStore((state) => state.openDetail)
-  const [vault, setVault] = useState<VaultStatusSnapshot | null>(null)
+  const vault = useAppStore((state) => state.vaultStatus)
+  const setVaultStatus = useAppStore((state) => state.setVaultStatus)
+  const refreshVault = useAppStore((state) => state.refreshVault)
   const [spaces, setSpaces] = useState<LocalSpaceSnapshot[]>([])
   const [trashTarget, setTrashTarget] = useState<LocalSpaceSnapshot | null>(null)
   /** 重新检测环境后、正在运行且可重启的本机实例 id；非 null 时弹出重启确认框。 */
@@ -37,10 +39,8 @@ export default function SettingsView(): ReactNode {
   const [updateDialogOpen, setUpdateDialogOpen] = useState(false)
 
   useEffect(() => {
-    void BRIDGE?.vault.status().then((result) => {
-      if (result.ok) setVault(result.value)
-    })
-  }, [])
+    void refreshVault()
+  }, [refreshVault])
 
   useEffect(() => {
     void BRIDGE?.spaces.list().then((result) => {
@@ -87,7 +87,7 @@ export default function SettingsView(): ReactNode {
   const clearVault = (): void => {
     void BRIDGE?.vault.clear().then((result) => {
       if (result.ok) {
-        setVault(result.value)
+        setVaultStatus(result.value)
         toast('ok', t('settings.cleared'))
       }
     })

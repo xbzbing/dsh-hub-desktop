@@ -20,29 +20,29 @@ export interface VaultHandlerDeps {
   audit?: (entry: AuditEntry) => void
 }
 
+/** 从保险库构造渲染层状态快照；IPC 查询与可用性翻转推送共用同一口径。 */
+export function vaultStatusSnapshot(vault: Vault): VaultStatusSnapshot {
+  const status = vault.status()
+  const remembered = vault.rememberedIds()
+  const policies: Record<string, VaultPolicy> = {}
+  for (const id of new Set([...remembered, ...vault.policyIds()])) {
+    policies[id] = vault.getPolicy(id)
+  }
+  return {
+    available: status.available,
+    degraded: status.degraded,
+    rememberedInstances: remembered,
+    policies
+  }
+}
+
 export function registerVaultHandlers(
   deps: VaultHandlerDeps,
   externalAccessUrls: ExternalAccessUrls,
   wrap: IpcWrap
 ): void {
-  /** vault 状态快照(渲染层据此显示降级告警与「已记住」标记) */
-  function vaultSnapshot(): VaultStatusSnapshot {
-    const status = deps.vault.status()
-    const remembered = deps.vault.rememberedIds()
-    const policies: Record<string, VaultPolicy> = {}
-    for (const id of new Set([...remembered, ...deps.vault.policyIds()])) {
-      policies[id] = deps.vault.getPolicy(id)
-    }
-    return {
-      available: status.available,
-      degraded: status.degraded,
-      rememberedInstances: remembered,
-      policies
-    }
-  }
-
   ipcMain.handle(VAULT_IPC.status, (): Promise<IpcResult<VaultStatusSnapshot>> =>
-    wrap(() => vaultSnapshot())
+    wrap(() => vaultStatusSnapshot(deps.vault))
   )
 
   ipcMain.handle(
@@ -90,7 +90,7 @@ export function registerVaultHandlers(
     wrap(async () => {
       await deps.vault.clearAll()
       deps.audit?.({ event: 'vault-clear', result: 'ok' })
-      return vaultSnapshot()
+      return vaultStatusSnapshot(deps.vault)
     })
   )
 }
