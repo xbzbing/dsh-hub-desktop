@@ -437,7 +437,9 @@ export function createLivePluginExecutor(options: LiveExecutorOptions = {}) {
         const refusedBeforeUpdate =
           update.step === 'check' &&
           update.from === '' &&
-          (update.result.application === 'failed' || update.result.application === 'cancelled')
+          update.result.changed === false &&
+          update.result.application === 'failed' &&
+          update.restore === undefined
         if (update.to !== version || (update.from !== previous.version && !refusedBeforeUpdate))
           invalidResponse()
         if (update.result.application === 'failed' || update.result.application === 'cancelled') {
