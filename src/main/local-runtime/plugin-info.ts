@@ -123,7 +123,21 @@ export function authorName(author: unknown): string | null {
   return null
 }
 
-/** 安装来源判定：resolved 指向 registry → npm；from/version 指向 github / file。 */
+const LOCAL_SOURCE = /^(file:|link:)/
+const LOCAL_ARCHIVE = /\.(?:tgz|tar\.gz)(?:#.*)?$/i
+
+/** 本地安装的列表说明：version 优先，其次 from 与 resolved。 */
+function localSourceSpecOf(entry: {
+  from?: string
+  version?: string
+  resolved?: string
+}): string | undefined {
+  return [entry.version, entry.from, entry.resolved].find(
+    (value): value is string => typeof value === 'string' && LOCAL_SOURCE.test(value)
+  )
+}
+
+/** 安装来源判定：先识别 github/file 来源；无来源特征时按 registry URL 或语义化 version 判 npm。 */
 export function installSourceOf(entry: {
   from?: string
   version?: string
@@ -141,7 +155,7 @@ export function installSourceOf(entry: {
   ) {
     return 'github'
   }
-  if (/^(file:|link:)/.test(from) || /^(file:|link:)/.test(version)) return 'file'
+  if (localSourceSpecOf(entry) !== undefined) return 'file'
   if (resolved.includes('/') && /https?:\/\//.test(resolved)) return 'npm'
   // 无 resolved 但有普通语义化 version（本地 node_modules 已解析）：按 npm 处理。
   if (version !== '' && !version.includes('/')) return 'npm'
@@ -149,20 +163,19 @@ export function installSourceOf(entry: {
 }
 
 /**
- * 本地 file:/link: 安装源解析出的绝对安装目录。
+ * 本地 file:/link: 安装源解析出的绝对安装目录（来自 version、from 或 resolved）。
  * package.json 里的相对说明以 profile 目录为基准（node_modules 的父目录）；`file:` URL 按
- * URL 解析。非本地安装、空说明或无法解析时返回 null。
+ * URL 解析。非本地安装、空说明、本地归档或无法解析时返回 null。
  */
 export function installDirOf(
-  entry: { from?: string; version?: string },
+  entry: { from?: string; version?: string; resolved?: string },
   profileNodeModules: string
 ): string | null {
-  const spec = [entry.version, entry.from].find(
-    (value): value is string => typeof value === 'string' && /^(file:|link:)/.test(value)
-  )
+  const spec = localSourceSpecOf(entry)
   if (spec === undefined) return null
-  const target = spec.replace(/^(file:|link:)/, '').trim()
+  const target = spec.replace(LOCAL_SOURCE, '').trim()
   if (target === '') return null
+  if (LOCAL_ARCHIVE.test(target)) return null
   if (target.startsWith('//')) {
     try {
       return fileURLToPath(`file:${target}`)

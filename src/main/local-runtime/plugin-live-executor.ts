@@ -433,7 +433,15 @@ export function createLivePluginExecutor(options: LiveExecutorOptions = {}) {
             options: { registry: pluginRegistryUrl(request.registry), requestId: randomUUID() }
           })
         )
-        if (update.from !== previous.version || update.to !== version) invalidResponse()
+        // dsh 在进入更新前拒绝时 step=check 且 from=''；它仍是官方失败回执，不是未知结果。
+        const refusedBeforeUpdate =
+          update.step === 'check' &&
+          update.from === '' &&
+          update.result.changed === false &&
+          update.result.application === 'failed' &&
+          update.restore === undefined
+        if (update.to !== version || (update.from !== previous.version && !refusedBeforeUpdate))
+          invalidResponse()
         if (update.result.application === 'failed' || update.result.application === 'cancelled') {
           failure(update.result, update.restore)
         }

@@ -354,6 +354,37 @@ describe('official live plugin lifecycle', () => {
     expect(fixture.unknown).not.toHaveBeenCalled()
   })
 
+  it('reports a check-step refusal instead of treating its empty from as unknown', async () => {
+    const fixture = setup()
+    const original = fixture.call.getMockImplementation()!
+    fixture.call.mockImplementation(async (method, args) =>
+      method === 'updateBundle'
+        ? {
+            from: '',
+            to: '2.0.0',
+            step: 'check',
+            result: change('failed', {
+              changed: false,
+              error: {
+                code: 'invalid-spec',
+                diagnostic: 'demo-plugin is installed neither from a registry nor from a Git commit'
+              }
+            })
+          }
+        : original(method, args)
+    )
+    await expect(fixture.execute(fixture.request, fixture.control)).rejects.toThrow(
+      /installed neither from a registry/
+    )
+    expect(fixture.settle).toHaveBeenCalledOnce()
+    expect(fixture.unknown).not.toHaveBeenCalled()
+    expect(fixture.call.mock.calls.map(([method]) => method)).toEqual([
+      'listBundles',
+      'updateBundle'
+    ])
+    expect(fixture.client.close).toHaveBeenCalledOnce()
+  })
+
   it.each(['transport', 'domain', 'installed-version'])(
     '%s uncertainty is quarantined and not retried or redirected to another mutation',
     async (failure) => {
@@ -367,6 +398,114 @@ describe('official live plugin lifecycle', () => {
           return { from: '1.0.0', to: '2.0.0', step: 'install', result: change() }
         return original(method, args)
       })
+      await expect(fixture.execute(fixture.request, fixture.control)).rejects.toThrow(/结果待确认/)
+      expect(fixture.unknown).toHaveBeenCalledOnce()
+      expect(fixture.settle).not.toHaveBeenCalled()
+      expect(fixture.call.mock.calls.filter(([method]) => method === 'updateBundle')).toHaveLength(
+        1
+      )
+      expect(
+        fixture.call.mock.calls.some(([method]) =>
+          ['installBundle', 'removeBundle'].includes(method)
+        )
+      ).toBe(false)
+      expect(fixture.client.close).toHaveBeenCalledOnce()
+    }
+  )
+
+  const invalidRefusalReceipts: [string, unknown][] = [
+    [
+      'install-step-empty-from',
+      {
+        from: '',
+        to: '2.0.0',
+        step: 'install',
+        result: change('failed', {
+          changed: false,
+          error: { code: 'operation-error', diagnostic: 'install failed' }
+        })
+      }
+    ],
+    [
+      'check-step-version-mismatch',
+      {
+        from: '0.0.1',
+        to: '2.0.0',
+        step: 'check',
+        result: change('failed', {
+          changed: false,
+          error: { code: 'invalid-spec', diagnostic: 'stale refusal' }
+        })
+      }
+    ],
+    [
+      'check-step-changed',
+      {
+        from: '',
+        to: '2.0.0',
+        step: 'check',
+        result: change('failed', {
+          changed: true,
+          error: { code: 'invalid-spec', diagnostic: 'contradictory refusal' }
+        })
+      }
+    ],
+    [
+      'check-step-restored',
+      {
+        from: '',
+        to: '2.0.0',
+        step: 'check',
+        result: change('failed', {
+          changed: false,
+          error: { code: 'invalid-spec', diagnostic: 'restored refusal' }
+        }),
+        restore: change()
+      }
+    ],
+    [
+      'check-step-cancelled',
+      {
+        from: '',
+        to: '2.0.0',
+        step: 'check',
+        result: change('cancelled', {
+          changed: false,
+          error: { code: 'invalid-spec', diagnostic: 'cancelled refusal' }
+        })
+      }
+    ],
+    [
+      'check-step-applied',
+      {
+        from: '',
+        to: '2.0.0',
+        step: 'check',
+        result: change('applied', { changed: false })
+      }
+    ],
+    [
+      'check-step-to-mismatch',
+      {
+        from: '',
+        to: '1.5.0',
+        step: 'check',
+        result: change('failed', {
+          changed: false,
+          error: { code: 'invalid-spec', diagnostic: 'wrong target' }
+        })
+      }
+    ]
+  ]
+
+  it.each(invalidRefusalReceipts)(
+    '%s receipt is quarantined instead of treated as a check-step refusal',
+    async (_name, reply) => {
+      const fixture = setup()
+      const original = fixture.call.getMockImplementation()!
+      fixture.call.mockImplementation(async (method, args) =>
+        method === 'updateBundle' ? reply : original(method, args)
+      )
       await expect(fixture.execute(fixture.request, fixture.control)).rejects.toThrow(/结果待确认/)
       expect(fixture.unknown).toHaveBeenCalledOnce()
       expect(fixture.settle).not.toHaveBeenCalled()

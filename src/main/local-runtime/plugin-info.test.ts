@@ -99,6 +99,23 @@ describe('installSourceOf', () => {
     expect(installSourceOf({ from: 'link:../local' })).toBe('file')
   })
 
+  it('resolved 为 file: / link: 的 tarball 列表形态 → file', () => {
+    expect(
+      installSourceOf({
+        from: 'demo-plugin',
+        version: '0.9.1',
+        resolved: 'file:../../plugin-data/demo-plugin/demo-plugin-0.9.1.tgz'
+      })
+    ).toBe('file')
+    expect(
+      installSourceOf({
+        from: 'demo-plugin',
+        version: '1.0.0',
+        resolved: 'link:../demo-plugin'
+      })
+    ).toBe('file')
+  })
+
   it('无 resolved 但有普通语义化 version → npm', () => {
     expect(installSourceOf({ from: 'demo-plugin', version: '1.0.0' })).toBe('npm')
   })
@@ -169,6 +186,40 @@ describe('installDirOf', () => {
         '/tmp/profile/node_modules'
       )
     ).toBe(resolvePath('/tmp/profile', '../demo-plugin'))
+  })
+
+  it('resolved 的本地目录说明 → 解析目录', () => {
+    expect(
+      installDirOf(
+        { from: 'demo-plugin', version: '0.9.1', resolved: 'link:../resolved-plugin' },
+        '/tmp/profile/node_modules'
+      )
+    ).toBe(resolvePath('/tmp/profile', '../resolved-plugin'))
+    expect(
+      installDirOf(
+        { from: 'demo-plugin', version: '0.9.1', resolved: 'file:../resolved-plugin' },
+        '/tmp/profile/node_modules'
+      )
+    ).toBe(resolvePath('/tmp/profile', '../resolved-plugin'))
+  })
+
+  it('resolved 的本地归档不是安装目录 → null', () => {
+    expect(
+      installDirOf(
+        {
+          from: 'demo-plugin',
+          version: '0.9.1',
+          resolved: 'file:../../plugin-data/demo-plugin/demo-plugin-0.9.1.tgz'
+        },
+        '/tmp/profile/node_modules'
+      )
+    ).toBeNull()
+    expect(
+      installDirOf(
+        { from: 'demo-plugin', version: '0.9.1', resolved: 'link:../demo-plugin.tar.gz' },
+        '/tmp/profile/node_modules'
+      )
+    ).toBeNull()
   })
 
   it('file: URL 与绝对路径原样解析', () => {
@@ -349,6 +400,43 @@ describe('infoFromPath', () => {
     expect(info.installDir).toBe(resolvePath('/tmp/profile', '../demo-plugin'))
     // 本地安装无法确认是否发布到 npm：不给出 npm 地址。
     expect(info.npmUrl).toBeNull()
+  })
+
+  it('本地 tarball 安装：resolved 的 file: 来源按 file 识别，不参与 npm 检查', () => {
+    const info = infoFromPath(
+      readersOf({ manifest }),
+      'demo-plugin',
+      {
+        from: 'demo-plugin',
+        version: '0.9.1',
+        resolved: 'file:../../plugin-data/demo-plugin/demo-plugin-0.9.1.tgz'
+      },
+      '/tmp/profile/node_modules',
+      'zh',
+      null
+    )
+    expect(info.installSource).toBe('file')
+    expect(info.updateCheckable).toBe(false)
+    expect(info.npmUrl).toBeNull()
+    expect(info.installDir).toBeNull()
+  })
+
+  it('resolved 的本地 link: 安装：安装目录与工作树 GitHub 地址按 resolved 解析', () => {
+    const info = infoFromPath(
+      readersOf({
+        manifest,
+        gitConfig: '[remote "origin"]\n\turl = git@github.com:resolved/demo-plugin.git\n'
+      }),
+      'demo-plugin',
+      { from: 'demo-plugin', version: '0.9.1', resolved: 'link:../demo-plugin' },
+      '/tmp/profile/node_modules',
+      'zh',
+      null
+    )
+    expect(info.installSource).toBe('file')
+    expect(info.updateCheckable).toBe(false)
+    expect(info.installDir).toBe(resolvePath('/tmp/profile', '../demo-plugin'))
+    expect(info.githubUrl).toBe('https://github.com/resolved/demo-plugin')
   })
 
   it('本地安装且工作树是 GitHub 仓库：GitHub 地址取 git remote', () => {
