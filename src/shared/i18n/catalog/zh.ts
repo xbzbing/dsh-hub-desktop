@@ -1192,6 +1192,7 @@ export const ZH_MESSAGES = {
   'main.plugin.managed.resultUnknown': '无法确认托管插件命令结果：{reason}',
   'main.plugin.managed.receiptMissing': '托管插件命令没有有效完成回执，操作结果待确认：{reason}',
   'main.plugin.managed.failed': '托管插件操作失败',
+  'main.plugin.managed.failedReason': '托管插件操作失败：{reason}',
   'main.plugin.managed.probeInvalid': '目标 dsh 未返回有效能力探测回执',
   'main.plugin.managed.receiptInvalid': '托管插件命令完成回执形状不正确，操作结果待确认',
   'main.plugin.managed.exitStatusMissing': '托管插件命令缺少有效退出状态，操作结果待确认',

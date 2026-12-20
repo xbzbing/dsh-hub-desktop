@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { existsSync, realpathSync } from 'node:fs'
 import {
   access,
   mkdir,
@@ -16,6 +17,7 @@ import type { LocalInstance } from '@shared/contracts'
 import { createPluginCommandRunner, type PluginCommandDeps } from './plugin-command'
 import type { CommandRunner } from './exec-file'
 import { isManagedProfileQuarantined, waitManagedProfileSettled } from './plugin-managed-command'
+import { configurePluginMessages } from './plugin-messages'
 import { assertNativePnpmProfile } from './pnpm-profile-compatibility'
 
 const INSTANCE = { id: 'inst-1', transport: 'local' } as LocalInstance
@@ -612,7 +614,7 @@ describe('真实Node与隔离operations模块', () => {
         expect(output.context).toMatchObject({
           profile: 'web',
           dir: join(root, 'home', 'profiles', 'web'),
-          installAnchor: await realpath(resolved.entry),
+          installAnchor: realpathSync.native(resolved.entry),
           cwd: process.cwd()
         })
         expect(output.args).toEqual([
@@ -653,7 +655,7 @@ describe('真实Node与隔离operations模块', () => {
         await expect(runner.supportsManagedProbe(INSTANCE, missing)).rejects.toMatchObject({
           code: 'invalid-state',
           reason: 'managed-failed',
-          message: expect.stringContaining('ENOENT')
+          message: expect.stringMatching(/托管插件操作失败：[\s\S]*ENOENT/)
         })
         await expect(
           runner.runManagedPlugin(INSTANCE, ['remove', 'demo'], missing)
@@ -661,6 +663,49 @@ describe('真实Node与隔离operations模块', () => {
           reason: 'managed-failed',
           message: expect.not.stringContaining('require newer dsh operations')
         })
+        configurePluginMessages(() => 'en')
+        try {
+          await expect(runner.supportsManagedProbe(INSTANCE, missing)).rejects.toMatchObject({
+            message: expect.stringMatching(/The managed plugin operation failed: [\s\S]*ENOENT/)
+          })
+        } finally {
+          configurePluginMessages(() => 'zh')
+        }
+      }
+    )
+  })
+
+  it('operations已解析但模块加载失败按托管执行失败回报，不误报为缺少官方operations', async () => {
+    await withTarget(
+      "throw new Error('operations module load failed')",
+      async (runner, resolved) => {
+        await expect(runner.supportsManagedProbe(INSTANCE, resolved)).rejects.toMatchObject({
+          reason: 'managed-failed',
+          message: expect.stringContaining('operations module load failed')
+        })
+        await expect(
+          runner.runManagedPlugin(INSTANCE, ['remove', 'demo'], resolved)
+        ).rejects.toMatchObject({ reason: 'managed-failed' })
+      }
+    )
+  })
+
+  it('大小写不敏感文件系统上不同大小写的入口仍解析官方operations并返回真实安装锚点', async ({
+    skip
+  }) => {
+    await withTarget(
+      'export async function runPluginCommand(context) { return { exitCode: 0, output: JSON.stringify(context), truncated: false, logPath: context.dir + "/log" } }',
+      async (runner, resolved) => {
+        const wrongEntry = resolved.entry.replace('hub-managed-', 'HUB-MANAGED-')
+        if (!existsSync(wrongEntry)) skip('需要大小写不敏感的文件系统')
+        if (realpathSync(wrongEntry) === realpathSync.native(wrongEntry))
+          skip('当前平台的 JS realpath 不保留入口大小写差异')
+        const entry = { ...resolved, entry: wrongEntry }
+        expect(await runner.supportsManagedProbe(INSTANCE, entry)).toBe(true)
+        const result = await runner.runManagedPlugin(INSTANCE, ['add', 'demo'], entry)
+        const output = JSON.parse(JSON.parse(result.stdout).output) as { installAnchor: string }
+        expect(output.installAnchor).toBe(realpathSync.native(wrongEntry))
+        expect(output.installAnchor).not.toBe(realpathSync(wrongEntry))
       }
     )
   })
@@ -762,7 +807,7 @@ describe('真实Node与隔离operations模块', () => {
       const result = await runner.runManagedPlugin(INSTANCE, ['add', 'demo@1.0.0'], resolved)
       const output = JSON.parse(JSON.parse(result.stdout).output)
       expect(output.args).toEqual(['add', 'demo@1.0.0'])
-      expect(output.installAnchor).toBe(await realpath(entry))
+      expect(output.installAnchor).toBe(realpathSync.native(entry))
       expect(await realpath(output.resolved)).toBe(await realpath(join(webAppDir, 'package.json')))
       expect(output.resolved).toContain('.pnpm')
     } finally {
