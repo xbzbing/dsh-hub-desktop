@@ -1,5 +1,5 @@
 import { app, BrowserWindow } from 'electron'
-import { lstatSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { delimiter, dirname, join } from 'node:path'
 import { homedir } from 'node:os'
 import { DSH_VERSION_PROGRESS_EVENT, INSTANCE_STATUS_EVENT } from '@shared/contracts'
@@ -29,7 +29,10 @@ import type {
 } from './local-runtime/runtime-installer'
 import { isNativePnpmExecutable, runCommand, spawnPnpm } from './local-runtime/pnpm-invocation'
 import { resolveE2ERuntimeRegistry } from './local-runtime/runtime-e2e-registry'
-import { assertNativePnpmProfile } from './local-runtime/pnpm-profile-compatibility'
+import {
+  assertNativePnpmProfile,
+  resolveHostModulesDir
+} from './local-runtime/pnpm-profile-compatibility'
 import { createPluginManager } from './local-runtime/plugin-manager'
 import { resolveLoginPathOnce } from './local-runtime/login-path'
 import { resolveBaseEnv, resolveShellEnvOnce } from './local-runtime/shell-env'
@@ -270,27 +273,9 @@ export function createRuntimeController(deps: RuntimeControllerDeps): RuntimeCon
         }),
     nodeFallbackBinDir,
     assertPnpmProfile: async (profileDir, entry) => {
-      let hostModulesDir: string | undefined
-      try {
-        const packageDir = dirname(dirname(realpathSync(entry)))
-        const manifestPath = join(packageDir, 'package.json')
-        const info = lstatSync(manifestPath)
-        if (info.isFile() && !info.isSymbolicLink() && info.size <= 1024 * 1024) {
-          const manifest: unknown = JSON.parse(readFileSync(manifestPath, 'utf8'))
-          if (
-            manifest !== null &&
-            typeof manifest === 'object' &&
-            !Array.isArray(manifest) &&
-            (manifest as Record<string, unknown>).name === '@deepseek-ai/dsh'
-          ) {
-            const modules = join(packageDir, 'node_modules')
-            if (lstatSync(modules).isDirectory()) hostModulesDir = realpathSync(modules)
-          }
-        }
-      } catch {
-        // 没有可验证的 Host 提供目录时，既有链接按未知布局拒绝，空目录仍可首装。
-      }
-      await assertNativePnpmProfile(profileDir, { hostModulesDir })
+      await assertNativePnpmProfile(profileDir, {
+        hostModulesDir: resolveHostModulesDir(entry)
+      })
     },
     securityChecker,
     ...(artifactFetcher ? { registryMetadataFetcher: artifactFetcher } : {}),

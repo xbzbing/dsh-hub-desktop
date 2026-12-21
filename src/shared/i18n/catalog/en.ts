@@ -1346,6 +1346,7 @@ export const EN_MESSAGES = {
   'main.plugin.managed.receiptMissing':
     'The managed plugin command has no valid completion receipt; its result is unknown: {reason}',
   'main.plugin.managed.failed': 'The managed plugin operation failed',
+  'main.plugin.managed.failedReason': 'The managed plugin operation failed: {reason}',
   'main.plugin.managed.probeInvalid':
     'The target dsh did not return a valid capability probe receipt',
   'main.plugin.managed.receiptInvalid':

@@ -345,9 +345,20 @@ function trustedCompletion(
     : null
 }
 
-/** 固定控制脚本只解析主进程 JSON 和白名单命令参数，不创建 Host 或加载插件。 */
+/**
+ * 固定控制脚本只解析主进程 JSON 和白名单命令参数，不创建 Host 或加载插件。
+ *
+ * 官方 operations 与内置 bundle 必须经入口的真实路径解析：pnpm 隔离布局把
+ * `@deepseek-ai/dsh` 链接进 `.pnpm/...`，`@deepseek-ai/dsh-plugin-manager` 等依赖
+ * 只在真实目录旁可解析，因此 `createRequire` 与 `runPluginCommand` 的 `installAnchor`
+ * 都使用 `realEntry`。规范化必须用 `realpathSync.native`：JS 版 `realpathSync` 在
+ * Windows 不展开 8.3 短名、在 macOS 不纠正路径大小写；Host 模块目录同样按原生
+ * realpath 解析，只有 `profileKey` 仍用 JS 版比较 profile 路径，与其它 profile
+ * 互斥键保持同口径。
+ */
 const MANAGED_SCRIPT = [
   "const { createRequire } = require('node:module')",
+  "const { realpathSync } = require('node:fs')",
   "const { pathToFileURL } = require('node:url')",
   "const { createInterface } = require('node:readline')",
   'const request = JSON.parse(process.argv[1])',
@@ -364,13 +375,23 @@ const MANAGED_SCRIPT = [
   ';(async () => {',
   '  let operationStarted = false',
   '  try {',
+  '    const realEntry = realpathSync.native(entry)',
   '    let operations',
+  '    let operationsPath',
   '    try {',
-  '      const anchor = createRequire(entry)',
-  "      operations = await import(pathToFileURL(anchor.resolve('@deepseek-ai/dsh-plugin-manager/operations')).href)",
-  "      if (typeof operations.runPluginCommand !== 'function') throw new Error('runPluginCommand export is missing')",
+  "      operationsPath = createRequire(realEntry).resolve('@deepseek-ai/dsh-plugin-manager/operations')",
   '    } catch (error) {',
   "      await emit({ kind: 'error', settled: true, reason: 'managed-unavailable', message: 'require newer dsh operations: ' + String(error?.message ?? error) })",
+  '      return',
+  '    }',
+  '    try {',
+  '      operations = await import(pathToFileURL(operationsPath).href)',
+  '    } catch (error) {',
+  "      await emit({ kind: 'error', settled: true, reason: 'managed-failed', message: String(error?.message ?? error) })",
+  '      return',
+  '    }',
+  "    if (typeof operations.runPluginCommand !== 'function') {",
+  "      await emit({ kind: 'error', settled: true, reason: 'managed-unavailable', message: 'require newer dsh operations: runPluginCommand export is missing' })",
   '      return',
   '    }',
   "    if (controller.signal.aborted) { await emit({ kind: 'error', settled: true, reason: 'managed-cancelled', message: 'Plugin operation cancelled before package command' }); return }",
@@ -378,7 +399,7 @@ const MANAGED_SCRIPT = [
   "    const env = Object.fromEntries(Object.entries(process.env).filter(([, value]) => typeof value === 'string'))",
   '    operationStarted = true',
   '    const result = await operations.runPluginCommand({',
-  '      profile: request.profile, dir: request.dir, installAnchor: entry, cwd: request.cwd',
+  '      profile: request.profile, dir: request.dir, installAnchor: realEntry, cwd: request.cwd',
   '    }, args, {',
   "      execution: 'service', activateNewBundles: false, expected: request.expected,",
   '      env, signal: controller.signal, outputBytes: request.outputBytes,',
@@ -662,13 +683,14 @@ export function createManagedPluginCommandRunner(
         record.reason === 'managed-unavailable' || record.reason === 'managed-cancelled'
           ? record.reason
           : 'managed-failed'
+      const detail = safeText(typeof record.message === 'string' ? record.message : '')
       throw new ManagedPluginCommandError(
         reason,
-        safeText(
-          typeof record.message === 'string'
-            ? record.message
-            : pluginMessage('main.plugin.managed.failed')
-        )
+        detail === ''
+          ? pluginMessage('main.plugin.managed.failed')
+          : reason === 'managed-failed'
+            ? pluginMessage('main.plugin.managed.failedReason', { reason: detail })
+            : detail
       )
     }
     return record

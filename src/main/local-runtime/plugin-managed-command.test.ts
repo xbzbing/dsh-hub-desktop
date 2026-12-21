@@ -1,11 +1,23 @@
 import { describe, expect, it, vi } from 'vitest'
-import { access, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { existsSync, realpathSync } from 'node:fs'
+import {
+  access,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  symlink,
+  writeFile
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { LocalInstance } from '@shared/contracts'
 import { createPluginCommandRunner, type PluginCommandDeps } from './plugin-command'
 import type { CommandRunner } from './exec-file'
 import { isManagedProfileQuarantined, waitManagedProfileSettled } from './plugin-managed-command'
+import { configurePluginMessages } from './plugin-messages'
 import { assertNativePnpmProfile } from './pnpm-profile-compatibility'
 
 const INSTANCE = { id: 'inst-1', transport: 'local' } as LocalInstance
@@ -275,7 +287,8 @@ describe('托管插件命令', () => {
     ])
     expect(args).toContain('--registry=https://registry.npmjs.org')
     const script = args[args.indexOf('--eval') + 1]!
-    expect(script).toContain('createRequire(entry)')
+    expect(script).toContain('realpathSync.native(entry)')
+    expect(script).toContain('createRequire(realEntry)')
     expect(script).toContain("execution: 'service', activateNewBundles: false")
     expect(script).not.toContain('demo@1.2.3')
     const request = JSON.parse(args[args.indexOf('--') + 1]!)
@@ -601,7 +614,7 @@ describe('真实Node与隔离operations模块', () => {
         expect(output.context).toMatchObject({
           profile: 'web',
           dir: join(root, 'home', 'profiles', 'web'),
-          installAnchor: resolved.entry,
+          installAnchor: realpathSync.native(resolved.entry),
           cwd: process.cwd()
         })
         expect(output.args).toEqual([
@@ -632,6 +645,174 @@ describe('真实Node与隔离operations模块', () => {
         runner.runManagedPlugin(INSTANCE, ['remove', 'demo'], resolved)
       ).rejects.toMatchObject({ reason: 'managed-unavailable' })
     })
+  })
+
+  it('入口不可达按托管执行失败回报，不误报为缺少官方operations', async () => {
+    await withTarget(
+      'export async function runPluginCommand() { return { exitCode: 0, output: "ok", truncated: false, logPath: "/log" } }',
+      async (runner, resolved, root) => {
+        const missing = { ...resolved, entry: join(root, 'removed', 'bin.js') }
+        await expect(runner.supportsManagedProbe(INSTANCE, missing)).rejects.toMatchObject({
+          code: 'invalid-state',
+          reason: 'managed-failed',
+          message: expect.stringMatching(/托管插件操作失败：[\s\S]*ENOENT/)
+        })
+        await expect(
+          runner.runManagedPlugin(INSTANCE, ['remove', 'demo'], missing)
+        ).rejects.toMatchObject({
+          reason: 'managed-failed',
+          message: expect.not.stringContaining('require newer dsh operations')
+        })
+        configurePluginMessages(() => 'en')
+        try {
+          await expect(runner.supportsManagedProbe(INSTANCE, missing)).rejects.toMatchObject({
+            message: expect.stringMatching(/The managed plugin operation failed: [\s\S]*ENOENT/)
+          })
+        } finally {
+          configurePluginMessages(() => 'zh')
+        }
+      }
+    )
+  })
+
+  it('operations已解析但模块加载失败按托管执行失败回报，不误报为缺少官方operations', async () => {
+    await withTarget(
+      "throw new Error('operations module load failed')",
+      async (runner, resolved) => {
+        await expect(runner.supportsManagedProbe(INSTANCE, resolved)).rejects.toMatchObject({
+          reason: 'managed-failed',
+          message: expect.stringContaining('operations module load failed')
+        })
+        await expect(
+          runner.runManagedPlugin(INSTANCE, ['remove', 'demo'], resolved)
+        ).rejects.toMatchObject({ reason: 'managed-failed' })
+      }
+    )
+  })
+
+  it('大小写不敏感文件系统上不同大小写的入口仍解析官方operations并返回真实安装锚点', async ({
+    skip
+  }) => {
+    await withTarget(
+      'export async function runPluginCommand(context) { return { exitCode: 0, output: JSON.stringify(context), truncated: false, logPath: context.dir + "/log" } }',
+      async (runner, resolved) => {
+        const wrongEntry = resolved.entry.replace('hub-managed-', 'HUB-MANAGED-')
+        if (!existsSync(wrongEntry)) skip('需要大小写不敏感的文件系统')
+        if (realpathSync(wrongEntry) === realpathSync.native(wrongEntry))
+          skip('当前平台的 JS realpath 不保留入口大小写差异')
+        const entry = { ...resolved, entry: wrongEntry }
+        expect(await runner.supportsManagedProbe(INSTANCE, entry)).toBe(true)
+        const result = await runner.runManagedPlugin(INSTANCE, ['add', 'demo'], entry)
+        const output = JSON.parse(JSON.parse(result.stdout).output) as { installAnchor: string }
+        expect(output.installAnchor).toBe(realpathSync.native(wrongEntry))
+        expect(output.installAnchor).not.toBe(realpathSync(wrongEntry))
+      }
+    )
+  })
+
+  it('pnpm隔离布局经符号链接入口也可探测并解析官方operations与安装锚点', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'hub-managed-pnpm-'))
+    try {
+      const storeScope = join(
+        root,
+        'runtime',
+        'node_modules',
+        '.pnpm',
+        '@deepseek-ai+dsh@0.3.0-rc.4',
+        'node_modules',
+        '@deepseek-ai'
+      )
+      const dshDir = join(storeScope, 'dsh')
+      await mkdir(join(dshDir, 'lib'), { recursive: true })
+      await writeFile(
+        join(dshDir, 'package.json'),
+        JSON.stringify({
+          name: '@deepseek-ai/dsh',
+          version: '0.3.0-rc.4',
+          type: 'module',
+          exports: { './package.json': './package.json', './lib/*': './lib/*' }
+        })
+      )
+      await writeFile(
+        join(dshDir, 'lib', 'bin.js'),
+        "throw new Error('CLI entry must never execute')"
+      )
+
+      const managerDir = join(
+        root,
+        'runtime',
+        'node_modules',
+        '.pnpm',
+        '@deepseek-ai+dsh-plugin-manager@0.3.0-rc.4',
+        'node_modules',
+        '@deepseek-ai',
+        'dsh-plugin-manager'
+      )
+      await mkdir(managerDir, { recursive: true })
+      await writeFile(
+        join(managerDir, 'package.json'),
+        JSON.stringify({
+          name: '@deepseek-ai/dsh-plugin-manager',
+          type: 'module',
+          exports: { './operations': './operations.js' }
+        })
+      )
+      await writeFile(
+        join(managerDir, 'operations.js'),
+        [
+          "import { createRequire } from 'node:module'",
+          'export async function runPluginCommand(context, args) {',
+          "  const resolved = createRequire(context.installAnchor).resolve('@deepseek-ai/dsh-web-app/package.json')",
+          '  return { exitCode: 0, output: JSON.stringify({ args, installAnchor: context.installAnchor, resolved }), truncated: false, logPath: context.dir + "/log" }',
+          '}'
+        ].join('\n')
+      )
+
+      const webAppDir = join(
+        root,
+        'runtime',
+        'node_modules',
+        '.pnpm',
+        '@deepseek-ai+dsh-web-app@0.3.0-rc.4',
+        'node_modules',
+        '@deepseek-ai',
+        'dsh-web-app'
+      )
+      await mkdir(webAppDir, { recursive: true })
+      await writeFile(
+        join(webAppDir, 'package.json'),
+        JSON.stringify({
+          name: '@deepseek-ai/dsh-web-app',
+          version: '0.3.0-rc.4',
+          exports: { './package.json': './package.json' }
+        })
+      )
+
+      const linkType = process.platform === 'win32' ? 'junction' : 'dir'
+      await symlink(managerDir, join(storeScope, 'dsh-plugin-manager'), linkType)
+      await symlink(webAppDir, join(storeScope, 'dsh-web-app'), linkType)
+      const publicScope = join(root, 'runtime', 'node_modules', '@deepseek-ai')
+      await mkdir(publicScope, { recursive: true })
+      await symlink(dshDir, join(publicScope, 'dsh'), linkType)
+      const entry = join(publicScope, 'dsh', 'lib', 'bin.js')
+
+      const { runner } = build({
+        runManaged: undefined,
+        resolveNode: () => process.execPath,
+        nodeInvocation: { command: process.execPath, args: [], env: {} },
+        homeAndProfile: () => ({ home: join(root, 'home'), profile: 'web' })
+      })
+      const resolved = { entry, version: '0.3.0-rc.4' }
+      expect(await runner.supportsManagedProbe(INSTANCE, resolved)).toBe(true)
+      const result = await runner.runManagedPlugin(INSTANCE, ['add', 'demo@1.0.0'], resolved)
+      const output = JSON.parse(JSON.parse(result.stdout).output)
+      expect(output.args).toEqual(['add', 'demo@1.0.0'])
+      expect(output.installAnchor).toBe(realpathSync.native(entry))
+      expect(await realpath(output.resolved)).toBe(await realpath(join(webAppDir, 'package.json')))
+      expect(output.resolved).toContain('.pnpm')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
   })
 
   it.each([0, 200])(

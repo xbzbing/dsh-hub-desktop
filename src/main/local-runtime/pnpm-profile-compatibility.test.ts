@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { existsSync, realpathSync } from 'node:fs'
 import {
   lstat,
   mkdir,
@@ -13,7 +14,7 @@ import {
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { assertNativePnpmProfile } from './pnpm-profile-compatibility'
+import { assertNativePnpmProfile, resolveHostModulesDir } from './pnpm-profile-compatibility'
 import { configurePluginMessages } from './plugin-messages'
 
 let root: string
@@ -310,5 +311,40 @@ describe('assertNativePnpmProfile', () => {
     await expect(assertNativePnpmProfile(profile, { hostModulesDir })).rejects.toMatchObject({
       code: 'invalid-state'
     })
+  })
+
+  it('Host 的 node_modules 从入口原生 realpath 推导并规范化大小写', async ({ skip }) => {
+    const packageDir = join(root, 'Runtime', 'node_modules', '@deepseek-ai', 'dsh')
+    const hostModulesDir = join(packageDir, 'node_modules')
+    await mkdir(join(hostModulesDir, '@deepseek-ai', 'dsh-web-app'), { recursive: true })
+    await mkdir(join(packageDir, 'lib'), { recursive: true })
+    await writeFile(join(packageDir, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh' }))
+    await writeFile(join(packageDir, 'lib', 'bin.js'), '')
+    const wrongEntry = join(root, 'runtime', 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js')
+    const wrongHostModulesDir = join(
+      root,
+      'runtime',
+      'node_modules',
+      '@deepseek-ai',
+      'dsh',
+      'node_modules'
+    )
+    if (!existsSync(wrongEntry)) skip('需要大小写不敏感的文件系统')
+    if (realpathSync(wrongEntry) === realpathSync.native(wrongEntry))
+      skip('当前平台的 JS realpath 不保留入口大小写差异')
+    expect(resolveHostModulesDir(wrongEntry)).toBe(realpathSync.native(hostModulesDir))
+    expect(resolveHostModulesDir(join(packageDir, 'lib', 'bin.js'))).toBe(
+      realpathSync.native(hostModulesDir)
+    )
+    expect(resolveHostModulesDir(wrongEntry)).not.toBe(realpathSync(wrongHostModulesDir))
+    await mkdir(join(profile, 'node_modules', '@deepseek-ai'), { recursive: true })
+    await symlink(
+      join(hostModulesDir, '@deepseek-ai', 'dsh-web-app'),
+      join(profile, 'node_modules', '@deepseek-ai', 'dsh-web-app'),
+      process.platform === 'win32' ? 'junction' : 'dir'
+    )
+    await expect(
+      assertNativePnpmProfile(profile, { hostModulesDir: resolveHostModulesDir(wrongEntry) })
+    ).resolves.toBeUndefined()
   })
 })

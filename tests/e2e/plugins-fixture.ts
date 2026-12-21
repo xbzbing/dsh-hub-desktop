@@ -2,12 +2,14 @@
  * 插件相关 E2E 的共享装置。
  *
  * CLI 目录、官方 operations 接口、合法 npm 包体和 profile 播种共用一个隔离数据根。
+ * 假 dsh 采用 pnpm 隔离布局：公开入口是指向 `.pnpm` store 的目录链接，真实包与官方
+ * operations 依赖只在 store 内可解析。
  *
  * 每个 spec 仍各自持有 `hub-data/e2e-*` 数据目录与一次应用启动，因此可以跨文件并行。
  */
 import { expect, _electron as electron } from '@playwright/test'
 import type { ElectronApplication, Page } from '@playwright/test'
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { join, dirname, resolve, sep } from 'node:path'
 import { e2eEnv } from './data-dir'
 import { buildLaunchArgs } from './launch-args'
@@ -19,7 +21,8 @@ import {
 } from './plugins-artifacts-fixture'
 import { pluginLiveHttpFixture } from './plugin-live-http-fixture'
 import {
-  seedInstalledRuntimeFixture,
+  directoryLinkType,
+  seedIsolatedRuntimeFixture,
   seedNativePnpmProfileFixture
 } from './installed-runtime-fixture'
 import { E2E_TIMEOUT } from './timeouts'
@@ -52,7 +55,7 @@ export interface PluginFixture {
   dataDir: string
   /** 假 dsh 的 add/remove 插桩：每次变更追加一行 JSON。 */
   mutationLog: string
-  /** 假 dsh 入口目录（<dataDir>/runtimes/dsh-<version>/node_modules/@deepseek-ai/dsh/lib）。 */
+  /** 假 dsh 公开入口目录（<dataDir>/runtimes/dsh-<version>/node_modules/@deepseek-ai/dsh/lib，链接到 store）。 */
   entryDir: string
 }
 
@@ -220,9 +223,26 @@ function fakeManagedOperations(dataDir: string): string {
   ].join('\n')
 }
 
-/** 为自定义 fake CLI 提供同一套隔离的官方 service 接口与资源地图。 */
-export async function seedManagedPluginFixture(dataDir: string, entryDir: string): Promise<void> {
-  const operationsDir = join(dirname(dirname(entryDir)), 'dsh-plugin-manager')
+/**
+ * 为自定义 fake CLI 提供同一套隔离的官方 service 接口与资源地图。
+ *
+ * 传入 `isolated` 时，官方 operations 包播种在私有 `.pnpm` store，并从 dsh 真实包目录的
+ * 同级作用域链接过去；否则直接播种在扁平入口的同级作用域，供仍使用扁平布局的夹具调用。
+ */
+export async function seedManagedPluginFixture(
+  dataDir: string,
+  entryDir: string,
+  isolated?: { packageDir: string; storeDir: string }
+): Promise<void> {
+  const operationsDir = isolated
+    ? join(
+        isolated.storeDir,
+        `@deepseek-ai+dsh-plugin-manager@${VERSION}`,
+        'node_modules',
+        '@deepseek-ai',
+        'dsh-plugin-manager'
+      )
+    : join(dirname(dirname(entryDir)), 'dsh-plugin-manager')
   await mkdir(operationsDir, { recursive: true })
   await writeFile(
     join(operationsDir, 'package.json'),
@@ -233,6 +253,13 @@ export async function seedManagedPluginFixture(dataDir: string, entryDir: string
     })
   )
   await writeFile(join(operationsDir, 'operations.mjs'), fakeManagedOperations(dataDir))
+  if (isolated) {
+    await symlink(
+      operationsDir,
+      join(dirname(isolated.packageDir), 'dsh-plugin-manager'),
+      directoryLinkType
+    )
+  }
   await seedPluginArtifacts(dataDir)
   const artifactFile = join(dataDir, 'plugin-artifact-fixture.json')
   const artifacts = JSON.parse(await readFile(artifactFile, 'utf8')) as {
@@ -319,17 +346,13 @@ export async function seedPluginFixture(dataDir: string): Promise<PluginFixture>
   )
     throw new Error('Refuse cleanup outside isolated E2E data root')
   await rm(dataDir, { recursive: true, force: true })
-  const entryDir = join(
-    dataDir,
-    'runtimes',
-    `dsh-${VERSION}`,
-    'node_modules',
-    '@deepseek-ai',
-    'dsh',
-    'lib'
-  )
-  await seedInstalledRuntimeFixture(entryDir, VERSION, fakeBin(dataDir))
-  await seedManagedPluginFixture(dataDir, entryDir)
+  const runtimeDir = join(dataDir, 'runtimes', `dsh-${VERSION}`)
+  const runtime = await seedIsolatedRuntimeFixture(runtimeDir, VERSION, fakeBin(dataDir))
+  const entryDir = runtime.entryDir
+  await seedManagedPluginFixture(dataDir, entryDir, {
+    packageDir: runtime.packageDir,
+    storeDir: runtime.storeDir
+  })
 
   const pluginDir = join(dataDir, 'fake-plugin')
   await mkdir(join(pluginDir, 'assets'), { recursive: true })

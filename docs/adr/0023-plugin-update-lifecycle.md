@@ -1,6 +1,6 @@
 # 0023. 插件版本策略、受控停止切换与未知操作持久隔离
 
-- 状态：运行中默认停止实例与固定重启回执部分已被 [0025](./0025-live-plugin-management-without-instance-stop.md) 取代；其它决策保留
+- 状态：运行中默认停止实例与固定重启回执部分已被 [0025](./0025-live-plugin-management-without-instance-stop.md) 取代；其它决策保留；官方 operations 入口口径见「修订」节
 - 日期：2026-12-04
 - 取代：[0013](./0013-plugin-upgrade-remove-then-install.md)，以及 [0005](./0005-plugin-restart-parity-with-dsh.md) 中安装 / 升级 / 卸载仅凭 HMR 推断生效的部分；不改写旧篇历史论证，不改变独立启用 / 禁用入口的既有判定。
 
@@ -134,3 +134,12 @@ Hub 的包操作入口与运行中的 dsh Host 并非同一个上下文。profil
 - **只保存最近 20 条回执，淘汰后允许 nonce 重用**：旧请求可能重放副作用；claim 必须独立保存。
 - **只按实例 ID 或注册表一次快照持有 lease**：新 ID、编辑 profile 与目录别名可以绕过；必须以实际 canonical profile 为边界。
 - **重启 Hub 自动清除未知隔离**：进程退出与应用重启不能证明磁盘状态一致，需先人工核验。
+
+## 修订
+
+- 2026-12-21：§2 的官方 `runPluginCommand` 调用补充入口口径。pnpm 隔离布局下
+  `node_modules/@deepseek-ai/dsh` 是指向 `.pnpm` store 的目录链接，`@deepseek-ai/dsh-plugin-manager`
+  与内置 bundle 只在真实入口旁的依赖作用域可解析。因此解析官方 operations 的
+  `createRequire` 与传给 `runPluginCommand` 的 `installAnchor` 都必须使用
+  `realpathSync.native` 规范化后的真实入口，不能用公开链接路径；Host 模块目录与
+  入口预检也按同一原生 realpath 口径推导。
