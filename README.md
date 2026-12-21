@@ -291,6 +291,26 @@ Electron 44 起二进制按需下载：`pnpm install` 之后 `node_modules/elect
   恢复只能显式遗忘该主机指纹
 - 静默登录使用保险库已存密码时，密码不跨进程传递：主进程自取，渲染层无读回通道
 
+### 为什么更新后 macOS 会要求输入「Chrome 登录钥匙串」密码？
+
+更新 DSH Hub 后第一次读取或保存已记住的凭据时，macOS 可能弹出系统钥匙串授权框，要求输入登录钥匙串密码。
+弹窗里的 `... Safe Storage` 是 Electron/Chromium `safeStorage` 使用的钥匙串项（DSH Hub 使用的是
+`dsh-hub-desktop Safe Storage`；Chrome 等 Chromium 应用使用同类机制，但 DSH Hub 不读取 Chrome 浏览器的数据）。
+它要的是 **macOS 登录钥匙串密码**，不是 dsh 网关密码，输入的密码也不会经过 DSH Hub。
+
+原因：
+
+- 凭据保险库用 Electron `safeStorage` 加密已记住的网关密码与登录会话，`safeStorage` 的密钥保存在 macOS 登录钥匙串里。
+- 当前 macOS 包没有 Apple Developer ID 签名，只有 ad-hoc 签名。macOS 的钥匙串访问控制按签名标识授权，
+  ad-hoc 签名的 partition 绑定每次构建都会变化的 cdhash；更新后新版本和旧授权对不上，系统就会再次询问。
+- 「始终允许」只对当前版本的 cdhash 生效，下次更新仍会再问一次。要彻底消除弹窗，只能改用 Apple Developer ID
+  签名（稳定 teamid），或不记住凭据。
+
+DSH Hub 默认不记住网关密码和登录态，启动时也不探测 `safeStorage`：不勾选「记住密码 / 记住登录态」时，
+不会因网关凭据而访问钥匙串；只有显式勾选并实际读写凭据后才会请求授权（见 [ADR-0032](docs/adr/0032-vault-default-off-and-lazy-safe-storage.md)）。
+需认证的代理密码与外部访问 token 始终只存保险库，使用时同样可能触发该授权。
+不想保留已存凭据，可在实例详情或设置里点「清除已记住的凭据」。
+
 ## 文档
 
 - 发布策略（入库）：[`docs/release-policy.md`](docs/release-policy.md)
