@@ -28,19 +28,21 @@ export const AUTH_IPC = {
 
 /**
  * 凭据保险库。
- * 通道命名与 auth:* 并列；策略默认保存，用户可显式取消。
+ * 通道命名与 auth:* 并列；默认不保存，用户可显式勾选记住。
  */
 export const VAULT_IPC = {
   status: 'vault:status',
   setPolicy: 'vault:setPolicy',
   forget: 'vault:forget',
-  clear: 'vault:clear'
+  clear: 'vault:clear',
+  /** 主→渲染：safeStorage 可用性首次解析后推送最新状态快照。 */
+  statusChanged: 'vault:statusChanged'
 } as const
 
-/** 单个实例的记住策略。新实例默认保存密码和会话，用户可显式取消。 */
+/** 单个实例的记住策略。默认不保存密码和会话，用户显式勾选后才写入钥匙串。 */
 export const DEFAULT_VAULT_POLICY = {
-  rememberPassword: true,
-  rememberSession: true
+  rememberPassword: false,
+  rememberSession: false
 } as const satisfies VaultPolicy
 
 export const VaultPolicySchema = z.object({
@@ -51,9 +53,9 @@ export type VaultPolicy = z.infer<typeof VaultPolicySchema>
 
 /** vault 状态(渲染层据此显示降级告警与「已记住」标记) */
 export interface VaultStatusSnapshot {
-  /** 系统钥匙串可用(safeStorage) */
+  /** 系统钥匙串可用(safeStorage)；尚未探测时按可用返回 */
   available: boolean
-  /** 降级为纯内存模式:此时勾选也无意义,UI 必须告警 */
+  /** 降级为纯内存模式:此时勾选也无意义,UI 必须告警；只有解析确认不可用后才为 true */
   degraded: boolean
   /** 已记住凭据的实例 id */
   rememberedInstances: string[]

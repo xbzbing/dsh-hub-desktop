@@ -42,3 +42,4 @@
 | [0029](./0029-ci-e2e-shards.md) | CI E2E 拆分为两个分片并行（完成 0026 第 6 条的分片评估） | 已采纳 |
 | [0030](./0030-private-runtime-release-age.md) | 用 pnpm include 隔离运行时发布年龄状态与构建授权 | 已采纳 |
 | [0031](./0031-unsigned-macos-arm64-release.md) | 未签名 macOS arm64 zip 纳入公开 Release | 已采纳 |
+| [0032](./0032-vault-default-off-and-lazy-safe-storage.md) | 凭据保险库默认不记住并惰性解析 safeStorage | 已采纳 |

@@ -223,7 +223,8 @@ const bridge: DshHubBridge = {
       ipcRenderer.invoke(VAULT_IPC.forget, instanceId, target ?? null) as Promise<
         IpcResult<VaultPolicy>
       >,
-    clear: () => ipcRenderer.invoke(VAULT_IPC.clear) as Promise<IpcResult<VaultStatusSnapshot>>
+    clear: () => ipcRenderer.invoke(VAULT_IPC.clear) as Promise<IpcResult<VaultStatusSnapshot>>,
+    onStatusChanged: (listener) => subscribe(VAULT_IPC.statusChanged, listener)
   }
 }
 

@@ -9,7 +9,7 @@ import { useAppStore } from '../store'
 const BRIDGE = window.dshHub
 
 /**
- * 凭据默认安全保存在系统钥匙串；用户可在此显式取消任一保存策略。
+ * 凭据默认不保存；用户可在此显式勾选任一保存策略，凭据会加密保存在系统钥匙串。
  * safeStorage 不可用时后端使用内存存储，界面显示警告。
  *
  * 快照放在 store 而不是组件本地状态：登录成功后主进程会静默写入凭据，

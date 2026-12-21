@@ -392,7 +392,7 @@ export interface DshHubBridge {
      */
     refreshEnvironment: () => Promise<IpcResult<EnvironmentRefreshResult>>
   }
-  /** 凭据保险库：默认保存密码和会话；用户可显式取消。 */
+  /** 凭据保险库：默认不保存密码和会话；用户显式勾选后才记住。 */
   vault: {
     status: () => Promise<IpcResult<VaultStatusSnapshot>>
     setPolicy: (instanceId: string, policy: VaultPolicy) => Promise<IpcResult<VaultPolicy>>
@@ -403,5 +403,7 @@ export interface DshHubBridge {
     ) => Promise<IpcResult<VaultPolicy>>
     /** 一键清空全部已记住凭据 */
     clear: () => Promise<IpcResult<VaultStatusSnapshot>>
+    /** safeStorage 可用性首次解析后主进程推送最新快照（可能翻转为降级）。 */
+    onStatusChanged: (listener: (snapshot: VaultStatusSnapshot) => void) => () => void
   }
 }

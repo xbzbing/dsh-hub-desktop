@@ -15,11 +15,13 @@ import { registerRendererAssets } from './renderer-assets'
 import type { InstanceRuntimeStatus } from '@shared/contracts'
 import {
   AUTH_IPC,
+  VAULT_IPC,
   WORKSPACE_FIND_REQUEST_EVENT,
   WORKSPACE_FIND_RESULT_EVENT,
   WORKSPACE_HOTKEY_EVENT
 } from '@shared/contracts'
 import { registerIpc } from './ipc/register'
+import { vaultStatusSnapshot } from './ipc/vault-handlers'
 import type { AuthProbeController } from './ipc/register'
 import type { LocalRuntimeManager } from './local-runtime/local-runtime'
 import type { RuntimeInstaller } from './local-runtime/runtime-installer'
@@ -334,7 +336,7 @@ void app.whenReady().then(async () => {
       })
     )
     .catch((error: unknown) => console.error('[main] 插件操作日志归并失败：', error))
-  const vaultControl = await createVaultControl(dataRoot)
+  const vaultControl = createVaultControl(dataRoot)
   vault = vaultControl.vault
   // 代理认证由 Chromium 在页面/独立窗口发起；按分区 session 找回实例与 vault 密码。
   const instanceProxy = createInstanceProxy({
@@ -414,10 +416,18 @@ void app.whenReady().then(async () => {
   workspaceHost.setCacheLimit(settings.read().workspaceCacheSize)
   applyNativeThemeSource(settings.read().theme, nativeTheme)
   nativeApplier.apply(settings.read(), { startup: true })
-  createAudit({
-    dataRoot,
-    safeStorageAvailable: vaultControl.safeStorageAvailable,
-    safeStorageBackend: () => vaultControl.safeStorageBackend()
+  createAudit({ dataRoot })
+  // safeStorage 可用性惰性解析；首次解析为不可用时补记降级审计（只记后端枚举）。
+  vaultControl.onSafeStorageResolved((available) => {
+    if (available) return
+    const backend = vaultControl.safeStorageBackend()
+    auditWrite({ event: 'vault-unavailable', result: backend ? `degraded:${backend}` : 'degraded' })
+    // 可用性首次解析为不可用时保险库会丢弃磁盘密文：推送新快照，让凭据卡、
+    // 认证面板与设置页立即撤下「已记住」并显示降级告警。
+    const snapshot = vaultStatusSnapshot(vaultControl.vault)
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.webContents.send(VAULT_IPC.statusChanged, snapshot)
+    }
   })
 
   const runtimeController = createRuntimeController({

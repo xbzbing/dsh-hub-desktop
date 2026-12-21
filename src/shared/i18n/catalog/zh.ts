@@ -96,7 +96,8 @@ export const ZH_MESSAGES = {
   'auth.submitting': '提交中…',
   'auth.locked': '失败次数过多，请等待 {seconds}s',
   'auth.lockButton': '锁定 {seconds}s',
-  'auth.credentialsLocalOnly': '密码和登录态默认安全保存在系统钥匙串；可在实例详情中取消记住。',
+  'auth.credentialsLocalOnly':
+    '密码和登录态默认不保存；可在实例详情中勾选记住，凭据会加密保存在系统钥匙串。',
   'auth.onboarding': '该实例仍在使用初始密码，请先在实例页面内完成改密后再登录。',
   'auth.passwordForOtp': '密码（验证码需与密码同一次提交）',
   'auth.needReusedPassword': '需要复用本次登录的密码',

@@ -92,6 +92,7 @@ export default function AuthPanel(): ReactNode {
   // 面板状态经纯归约函数流转(auth-panel-state.ts):跨实例事件被忽略、锁定用绝对到期时刻
   const t = useAppStore((state) => state.t)
   const refreshVault = useAppStore((state) => state.refreshVault)
+  const vaultStatus = useAppStore((state) => state.vaultStatus)
   const [model, setModel] = useState(initialAuthPanelModel)
   const [password, setPassword] = useState('')
   const [otpPassword, setOtpPassword] = useState('')
@@ -103,7 +104,12 @@ export default function AuthPanel(): ReactNode {
   const [, setTick] = useState(0)
   // 已保存密码仅在用户选择记住密码且保险库中存在凭据时可用。
   // 主进程仍会验证此条件，渲染层不能绕过该检查。
-  const [storedAvailable, setStoredAvailable] = useState(false)
+  const targetId = model.target?.id ?? null
+  const targetPhase = model.state?.phase ?? null
+  const storedAvailable =
+    targetId !== null &&
+    vaultStatus?.policies[targetId]?.rememberPassword === true &&
+    vaultStatus.rememberedInstances.includes(targetId)
 
   useEffect(() => {
     if (!BRIDGE) return
@@ -171,32 +177,12 @@ export default function AuthPanel(): ReactNode {
     })
   }, [])
 
-  // 面板目标或认证相位变化时读取保险库状态，避免使用过期的已保存密码状态。
-  const targetId = model.target?.id ?? null
-  const targetPhase = model.state?.phase ?? null
+  // 面板目标或认证相位变化时刷新保险库状态，避免使用过期的已保存密码状态。
+  // 可用性运行中翻转由 App 订阅的主进程快照推送更新同一份 store 状态。
   useEffect(() => {
-    if (targetId === null || !BRIDGE) {
-      setStoredAvailable(false)
-      return
-    }
-    const instanceId = targetId
-    let cancelled = false
-    void BRIDGE.vault.status().then((result) => {
-      if (cancelled) return
-      if (!result.ok) {
-        setStoredAvailable(false)
-        return
-      }
-      const snapshot = result.value
-      setStoredAvailable(
-        snapshot.policies[instanceId]?.rememberPassword === true &&
-          snapshot.rememberedInstances.includes(instanceId)
-      )
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [targetId, targetPhase])
+    if (targetId === null) return
+    void refreshVault()
+  }, [targetId, targetPhase, refreshVault])
 
   // 面板关闭(含登录成功后的自动关闭)即丢弃已输入内容,避免密码在渲染层留存。
   useEffect(() => {

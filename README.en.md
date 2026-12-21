@@ -29,7 +29,7 @@ Privacy policy: [PRIVACY.md](PRIVACY.md) — this app collects no personal data,
 - **Integrated Authentication**: Gateway five-state detection (login page / OTP / onboarding / API 401 / no auth required). Auth panel with full state flow (password → 6-digit OTP / backup codes → lockout countdown). **Silent login with saved passwords** (after checking "Remember password", no re-entry needed on restart/session expiry — passwords never cross process boundaries)
 - **WebView Integration**: Partitioned cookie injection (inject before loadURL), 302/401 request interception, session expiry signal-driven re-authentication
 - **Find in Page**: Press ⌘/Ctrl+F (or Edit → Find) while a workspace is open to search from the top bar; live match count, previous/next navigation, and Esc to close and clear highlights. When the page handles the shortcut itself (e.g. a file preview or diff inside dsh), the page takes precedence; the Hub bar opens only when the page leaves it unhandled
-- **Credential Vault**: System keychain (safeStorage), remembered by default after login (uncheck to opt out); instant clear on uncheck/forget
+- **Credential Vault**: Off by default; opt in per instance to save the password/session in the system keychain (safeStorage); instant clear on uncheck/forget; the keychain is only touched on the first actual credential read/write
 - **Audit Log**: Whitelist projection, credentials never stored
 - **SSH Security**: TOFU host fingerprint verification (trust on first use / reject on change), passwords passed via ephemeral memory channel
 - **Plugin Management**: List installed plugins for the instance's environment in the detail page (icon / name / version / npm / GitHub / install source), with search by name or package name, install (can continue in background), check-for-update, and uninstall; plugins installed from a local path or GitHub keep their version from the install source and are not checked against npm. Update checks evaluate both the dsh main package and sub-package peers for compatibility, warning instead of upgrading when incompatible; plugins with host-side code prompt an instance restart after changes; metadata is localized to the UI language
@@ -91,7 +91,7 @@ src/
 │  ├─ transport/    Local spawn / SSH tunnel / HTTP direct connection
 │  ├─ auth/         Gateway client + auth state machine + session restoration + silent login
 │  ├─ webview/      Partitioned cookie injection, request interception, view planning
-│  ├─ vault/        Credential vault (keychain, remembered by default)
+│  ├─ vault/        Credential vault (keychain, opt-in)
 │  ├─ audit/        Audit log (whitelist projection)
 │  └─ shell/        Tray / native settings / notifications (injectable implementation)
 ├─ preload/         contextBridge whitelist, only exposes dshHub.*
@@ -170,7 +170,7 @@ The Release workflow (which accepts only `windows-macos-unsigned` release notes)
 
 - Registry / audit / logs / documentation **never store** passwords, OTPs, cookies, or private keys;
   passwords and OTPs are only passed ephemerally via IPC parameters and reside in memory
-- Vault writes: **remembered by default** after login (user can uncheck); degraded mode (keychain unavailable) never persists to disk
+- Vault writes: gateway passwords and sessions are **opt-in** via "Remember password" / "Remember session"; proxy passwords and external access tokens always live only in the vault; degraded mode (keychain unavailable) never persists credentials to disk
 - Audit records are constructed via whitelist projection (object spread prohibited), structurally preventing credential leaks
 - SSH host key TOFU: trust on first fingerprint confirmation, **reject on any fingerprint change**;
   recovery requires explicit forgetting of that host fingerprint

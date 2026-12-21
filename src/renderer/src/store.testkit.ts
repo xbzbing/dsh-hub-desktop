@@ -99,7 +99,7 @@ function installGlobals(): void {
       },
       getInfo: async () => ({ ok: false }),
       instances: { list: async () => ({ ok: true, value: [] }) },
-      vault: { status: async () => vaultResult }
+      vault: { status: async () => vaultResult, onStatusChanged: () => () => undefined }
     }
   })
 }

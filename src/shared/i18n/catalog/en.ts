@@ -99,7 +99,7 @@ export const EN_MESSAGES = {
   'auth.locked': 'Too many failures. Wait {seconds}s',
   'auth.lockButton': 'Locked {seconds}s',
   'auth.credentialsLocalOnly':
-    'Passwords and sessions are saved in the system keychain by default; you can opt out in instance details.',
+    'Passwords and sessions are not saved by default; opt in under instance details to store them encrypted in the system keychain.',
   'auth.onboarding':
     'This instance still uses its initial password. Change it in the instance page first.',
   'auth.passwordForOtp': 'Password (submitted together with the code)',

@@ -14,25 +14,16 @@ export function auditWrite(entry: AuditEntry): void {
 export interface AuditControlDeps {
   /** 数据根目录（审计目录为 `<dataRoot>/audit`） */
   dataRoot: string
-  /** safeStorage 是否可用；false 时必须记录降级 */
-  safeStorageAvailable: boolean
-  /** 当前 safeStorage 后端枚举（降级留痕用） */
-  safeStorageBackend: () => string | undefined
 }
 
 /**
  * 审计日志初始化与启动时的归档清理。
+ *
+ * `vault-unavailable` 由装配层在 safeStorage 可用性首次解析为不可用时写入
+ * （可用性是惰性解析的，启动时通常还不知道）。
  */
 export function createAudit(deps: AuditControlDeps): AuditLog {
   audit = createAuditLog({ dir: join(deps.dataRoot, 'audit') })
-  if (!deps.safeStorageAvailable) {
-    // 降级必须留痕,且只记枚举不记内容;后端枚举用于排查系统钥匙串选择失败
-    const backend = deps.safeStorageBackend()
-    auditWrite({
-      event: 'vault-unavailable',
-      result: backend ? `degraded:${backend}` : 'degraded'
-    })
-  }
   // 启动时清理过期归档(不阻塞启动)
   void audit.prune().catch((error: unknown) => console.error('[main] 审计归档清理失败：', error))
   return audit
