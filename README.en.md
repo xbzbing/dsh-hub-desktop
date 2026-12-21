@@ -176,6 +176,32 @@ The Release workflow (which accepts only `windows-macos-unsigned` release notes)
   recovery requires explicit forgetting of that host fingerprint
 - When silent login uses a saved vault password, the password never crosses process boundaries: the main process retrieves it directly, with no read-back channel to the renderer
 
+### Why does macOS ask for the "Chrome" login keychain password after an update?
+
+After updating DSH Hub, the first time it reads or writes remembered credentials, macOS may show a system keychain
+authorization dialog asking for the login keychain password. The `... Safe Storage` item in the dialog is the
+Electron/Chromium `safeStorage` keychain item (DSH Hub uses `dsh-hub-desktop Safe Storage`; Chrome and other
+Chromium-based apps use the same kind of safe-storage mechanism, but DSH Hub does not read Chrome browser data).
+The dialog asks for the **macOS login keychain password**, not the dsh gateway password, and the password you type
+never reaches DSH Hub.
+
+Why:
+
+- The credential vault encrypts remembered gateway passwords and sessions with Electron `safeStorage`; its key is
+  stored in the macOS login keychain.
+- The macOS build has no Apple Developer ID signature, only ad-hoc signing. macOS authorizes keychain access by
+  signature identity; for an ad-hoc signature the partition is a cdhash that changes with every build. After an
+  update the new build no longer matches the old grant, so macOS asks again.
+- "Always Allow" only applies to the current cdhash; the next update asks again. Removing the prompt entirely
+  requires Developer ID signing (a stable teamid) or not remembering credentials.
+
+DSH Hub does not save gateway passwords or sessions by default and does not probe `safeStorage` at startup:
+without "Remember password" / "Remember session" it does not access the keychain for gateway credentials; the
+keychain is only requested after you explicitly opt in and a credential is actually read or written (see
+[ADR-0032](docs/adr/0032-vault-default-off-and-lazy-safe-storage.md)). Proxy passwords and external access tokens
+still live only in the vault and may trigger the same authorization when used. To remove previously saved
+credentials, use "Clear remembered credentials" in instance details or settings.
+
 ## Documentation
 
 - Release strategy (committed): [`docs/release-policy.md`](docs/release-policy.md)
