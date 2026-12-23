@@ -322,25 +322,29 @@ export function createLocalRuntime(options: LocalRuntimeOptions): LocalRuntimeMa
     identity: string
   ): Promise<void> {
     const current = await currentInstance(instance)
+    // 旧适配器不持有运行态租约，只支持直接启动的实例。
+    assertProvenLauncher(current, null)
     assertProfileContext(instance, current, identity)
   }
 
-  function assertProfileContext(
-    instance: LocalInstance,
-    current: LocalInstance,
-    identity: string,
-    provenLauncher: string | null = null
-  ): void {
-    // null 与 dsh 都是直接启动；wrapper 必须与实际子进程的入口注入证据相符。
+  function assertProvenLauncher(current: LocalInstance, provenLauncher: string | null): void {
+    // null 表示直接启动；缺失的启动证据由调用方单独处理。
     const expectedLauncher = provenLauncher ?? 'dsh'
     if ((current.launcher ?? 'dsh') !== expectedLauncher) {
       throw rejectPluginLease({
         reason: 'entry',
         check: 'launcher-evidence-changed',
-        instanceId: instance.id,
+        instanceId: current.id,
         evidence: { record: current.launcher ?? 'dsh', proven: expectedLauncher }
       })
     }
+  }
+
+  function assertProfileContext(
+    instance: LocalInstance,
+    current: LocalInstance,
+    identity: string
+  ): void {
     if (profilePath(current) !== identity) {
       throw rejectPluginLease({
         reason: 'record',
@@ -433,8 +437,9 @@ export function createLocalRuntime(options: LocalRuntimeOptions): LocalRuntimeMa
           evidence: { launcher: context.launcher }
         })
       }
+      assertProvenLauncher(current, context.launcher)
     }
-    assertProfileContext(instance, current, identity, context?.launcher)
+    assertProfileContext(instance, current, identity)
     for (const id of pluginProfileCandidates(instance.id)) {
       const record = records.get(id)
       const paths = [
