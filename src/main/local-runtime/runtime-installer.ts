@@ -1051,6 +1051,18 @@ export function createRuntimeInstaller(options: RuntimeInstallerOptions): Runtim
         return false
       const owner = await lstat(evidence.wd)
       if (!owner.isDirectory() || owner.isSymbolicLink()) return false
+      const peerClosure = new Map<string, LifecycleIdentity>()
+      const ambiguousPeers = new Set<string>()
+      const collectPeers = (node: LifecycleIdentity): void => {
+        for (const peer of node.peers) {
+          const peerName = peer.id.slice(0, peer.id.lastIndexOf('@'))
+          const known = peerClosure.get(peerName)
+          if (known === undefined) peerClosure.set(peerName, peer)
+          else if (known.id !== peer.id) ambiguousPeers.add(peerName)
+          collectPeers(peer)
+        }
+      }
+      collectPeers(evidence.identity)
       const verifyNode = async (
         node: LifecycleIdentity,
         packageRoot: string,
@@ -1067,7 +1079,8 @@ export function createRuntimeInstaller(options: RuntimeInstallerOptions): Runtim
           void part
           moduleRoot = dirname(moduleRoot)
         }
-        // pnpm 的 depPath 会平铺传递 peer；只有 manifest 声明的直接 peer 才链接在当前包的 node_modules。
+        // pnpm 会平铺传递 peer，也可能在嵌套节点省略已由整体上下文提供的 peer；
+        // 只有 manifest 声明的直接 peer 才链接在当前包的 node_modules。
         const declared = new Set<string>()
         const optional = new Set<string>()
         const peerDependencies = manifest.peerDependencies
@@ -1094,10 +1107,13 @@ export function createRuntimeInstaller(options: RuntimeInstallerOptions): Runtim
           if (directPeers.has(peerName)) throw new Error(t('main.runtime.packageIdentityMismatch'))
           directPeers.set(peerName, peer)
         }
-        if (root)
-          for (const peerName of declared)
-            if (!directPeers.has(peerName) && !optional.has(peerName))
-              throw new Error(t('main.runtime.packageIdentityMismatch'))
+        for (const peerName of declared) {
+          if (directPeers.has(peerName) || optional.has(peerName)) continue
+          const resolved = peerClosure.get(peerName)
+          if (root || !resolved || ambiguousPeers.has(peerName))
+            throw new Error(t('main.runtime.packageIdentityMismatch'))
+          directPeers.set(peerName, resolved)
+        }
         for (const [peerName, peer] of directPeers) {
           await verifyNode(peer, await realpath(join(moduleRoot, peerName)), false)
         }

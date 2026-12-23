@@ -2337,6 +2337,161 @@ describe('peer与hashed目录的native证据', () => {
     expect(await installer.hasIncompleteInstall('1.0.0')).toBe(false)
   })
 
+  it.each(['deduplicated', 'nested-missing', 'wrong-nested-link'])(
+    '嵌套节点的必需直接 peer 在整个上下文中核验：%s',
+    async (mode) => {
+      const runtimesDir = tmpDir(),
+        cacheDir = tmpDir(),
+        dir = runtimeDirFor(runtimesDir, '1.0.0')
+      const identity = 'native-peer@1.0.0',
+        midIdentity = 'mid-peer@1.0.0',
+        leafIdentity = 'leaf@1.0.0'
+      const depPath =
+        mode === 'nested-missing'
+          ? `${identity}(${midIdentity})`
+          : `${identity}(${midIdentity})(${leafIdentity})`
+      const confirmBuildScripts = vi.fn(async () => true)
+      let peerRoot = '',
+        leafRoot = ''
+      const runPnpm = vi.fn(async (_pnpm: PnpmInvocation, args: string[]) => {
+        if (args[0] === 'add') {
+          await fakeNativePendingState(runtimesDir, cacheDir, '1.0.0', [identity], {
+            [identity]: 'native-peer@1.0.0_mid-peer@1.0.0'
+          })
+          peerRoot = buildRoots.get(identity)!
+          const midRoot = await fakeBuildArtifact(dir, midIdentity, 'mid-peer@1.0.0_leaf@1.0.0', {
+            peerDependencies: { leaf: '1.0.0' }
+          })
+          leafRoot = await fakeBuildArtifact(dir, leafIdentity)
+          await writeFile(
+            join(peerRoot, 'package.json'),
+            JSON.stringify({
+              name: 'native-peer',
+              version: '1.0.0',
+              scripts: { install: 'node fixture.cjs', postinstall: 'node fixture.cjs' },
+              peerDependencies: { 'mid-peer': '1.0.0' }
+            })
+          )
+          const linkType = process.platform === 'win32' ? 'junction' : 'dir'
+          await symlink(midRoot, join(dirname(peerRoot), 'mid-peer'), linkType)
+          await symlink(leafRoot, join(dirname(midRoot), 'leaf'), linkType)
+          const lockPath = join(dir, 'pnpm-lock.yaml')
+          await writeFile(
+            lockPath,
+            (await readFile(lockPath, 'utf8')).replace(
+              'snapshots:\n',
+              `snapshots:\n  '${depPath}': {}\n`
+            )
+          )
+          return ignoredBuilds([identity], 1)
+        }
+        if (mode === 'wrong-nested-link')
+          await writeFile(
+            join(leafRoot, 'package.json'),
+            JSON.stringify({ name: 'leaf', version: '2.0.0' })
+          )
+        return okRun(
+          JSON.stringify({
+            name: 'pnpm:lifecycle',
+            depPath,
+            wd: peerRoot,
+            stage: 'postinstall',
+            exitCode: 0
+          })
+        )
+      })
+      const installer = createRuntimeInstaller({
+        runtimesDir,
+        cacheDir,
+        runPnpm,
+        confirmBuildScripts
+      })
+      if (mode === 'deduplicated')
+        await expect(installer.install('1.0.0')).resolves.toMatchObject({ version: '1.0.0' })
+      else await expect(installer.install('1.0.0')).rejects.toThrow('无法确认依赖构建完成')
+      expect(confirmBuildScripts).toHaveBeenCalledWith('1.0.0', [identity])
+      expect(runPnpm).toHaveBeenCalledTimes(2)
+      expect(await installer.hasIncompleteInstall('1.0.0')).toBe(mode !== 'deduplicated')
+    }
+  )
+
+  it.each(['absent', 'matched', 'mismatched'])(
+    'optional peer 缺失放行、存在时仍核验物理身份：%s',
+    async (mode) => {
+      const runtimesDir = tmpDir(),
+        cacheDir = tmpDir(),
+        dir = runtimeDirFor(runtimesDir, '1.0.0')
+      const identity = 'native-peer@1.0.0',
+        optionalIdentity = 'optional-peer@1.0.0'
+      const depPath = mode === 'absent' ? identity : `${identity}(${optionalIdentity})`
+      const confirmBuildScripts = vi.fn(async () => true)
+      let peerRoot = '',
+        optionalRoot = ''
+      const runPnpm = vi.fn(async (_pnpm: PnpmInvocation, args: string[]) => {
+        if (args[0] === 'add') {
+          await fakeNativePendingState(runtimesDir, cacheDir, '1.0.0', [identity], {
+            [identity]:
+              mode === 'absent' ? 'native-peer@1.0.0' : 'native-peer@1.0.0_optional-peer@1.0.0'
+          })
+          peerRoot = buildRoots.get(identity)!
+          await writeFile(
+            join(peerRoot, 'package.json'),
+            JSON.stringify({
+              name: 'native-peer',
+              version: '1.0.0',
+              scripts: { install: 'node fixture.cjs', postinstall: 'node fixture.cjs' },
+              peerDependencies: { 'optional-peer': '1.0.0' },
+              peerDependenciesMeta: { 'optional-peer': { optional: true } }
+            })
+          )
+          if (mode !== 'absent') {
+            optionalRoot = await fakeBuildArtifact(dir, optionalIdentity)
+            await symlink(
+              optionalRoot,
+              join(dirname(peerRoot), 'optional-peer'),
+              process.platform === 'win32' ? 'junction' : 'dir'
+            )
+          }
+          const lockPath = join(dir, 'pnpm-lock.yaml')
+          await writeFile(
+            lockPath,
+            (await readFile(lockPath, 'utf8')).replace(
+              'snapshots:\n',
+              `snapshots:\n  '${depPath}': {}\n`
+            )
+          )
+          return ignoredBuilds([identity], 1)
+        }
+        if (mode === 'mismatched')
+          await writeFile(
+            join(optionalRoot, 'package.json'),
+            JSON.stringify({ name: 'optional-peer', version: '2.0.0' })
+          )
+        return okRun(
+          JSON.stringify({
+            name: 'pnpm:lifecycle',
+            depPath,
+            wd: peerRoot,
+            stage: 'postinstall',
+            exitCode: 0
+          })
+        )
+      })
+      const installer = createRuntimeInstaller({
+        runtimesDir,
+        cacheDir,
+        runPnpm,
+        confirmBuildScripts
+      })
+      if (mode === 'mismatched')
+        await expect(installer.install('1.0.0')).rejects.toThrow('无法确认依赖构建完成')
+      else await expect(installer.install('1.0.0')).resolves.toMatchObject({ version: '1.0.0' })
+      expect(confirmBuildScripts).toHaveBeenCalledWith('1.0.0', [identity])
+      expect(runPnpm).toHaveBeenCalledTimes(2)
+      expect(await installer.hasIncompleteInstall('1.0.0')).toBe(mode === 'mismatched')
+    }
+  )
+
   it('缺少physical exact owner时不凭hash目录/锁名授权', async () => {
     const runtimesDir = tmpDir(),
       cacheDir = tmpDir()
