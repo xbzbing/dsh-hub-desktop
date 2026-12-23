@@ -28,7 +28,10 @@ describe('shared profile offline admission', () => {
     const fixture = setup()
     fixture.hasUnmanagedProfile.mockResolvedValue(true)
     await expect(
-      acquirePluginMutationProfile(localInstance({ useDefaultSpace: true }), fixture)
+      acquirePluginMutationProfile(
+        localInstance({ useDefaultSpace: true, launcher: 'duush' }),
+        fixture
+      )
     ).rejects.toThrow(pluginMessage('main.plugin.runtime.sharedUnknown'))
     expect(fixture.hasUnmanagedProfile).toHaveBeenCalledWith('web')
     expect(fixture.release).toHaveBeenCalledOnce()

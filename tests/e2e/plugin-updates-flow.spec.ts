@@ -375,43 +375,50 @@ test('version lock persists across restart, suppresses all checks, and unlocking
   expect(await viewsFor('demo-plugin')).toBe(baseline)
 })
 
-test('selecting a non-latest version installs it exactly and keeps disabled state', async () => {
-  await setFixtureDelay(E2E_TIMEOUT.test, E2E_TIMEOUT.test)
-  await win.getByTestId('plugin-toggle-demo-plugin').click()
-  await expect(win.getByTestId('plugin-toggle-demo-plugin')).toHaveAttribute(
-    'aria-checked',
-    'false'
-  )
-  await selectVersion('1.1.0')
-  await expect(
-    win.getByTestId('upgrade-confirm-dialog').locator('.plugin-stop-consent')
-  ).toHaveCount(0)
-  await win.getByTestId('upgrade-confirm-dialog').screenshot({
-    path: test.info().outputPath('upgrade-no-stop-consent.png')
+test.describe('offline duush fixture', () => {
+  test.use({ wrapperLauncher: 'duush' })
+
+  test('selecting a non-latest version installs it exactly and keeps disabled state', async () => {
+    await setFixtureDelay(E2E_TIMEOUT.test, E2E_TIMEOUT.test)
+    await win.getByTestId('plugin-toggle-demo-plugin').click()
+    await expect(win.getByTestId('plugin-toggle-demo-plugin')).toHaveAttribute(
+      'aria-checked',
+      'false'
+    )
+    await selectVersion('1.1.0')
+    await expect(
+      win.getByTestId('upgrade-confirm-dialog').locator('.plugin-stop-consent')
+    ).toHaveCount(0)
+    await win.getByTestId('upgrade-confirm-dialog').screenshot({
+      path: test.info().outputPath('upgrade-no-stop-consent.png')
+    })
+    await win.getByTestId('upgrade-confirm-submit').click()
+    const panel = win.getByTestId('upgrade-confirm-dialog').getByTestId('plugin-operation-panel')
+    await expect(panel).toContainText('准备资源与核验', { timeout: 10_000 })
+    await setFixtureDelay(E2E_TIMEOUT.test)
+    await expect(panel).toContainText('移除旧版本', { timeout: E2E_TIMEOUT.operation })
+    await setFixtureDelay(0)
+    await expect(win.getByTestId('upgrade-confirm-dialog')).toBeHidden({
+      timeout: E2E_TIMEOUT.operation
+    })
+    const mutations = await readMutations(fixture.mutationLog)
+    expect(mutations.map((item) => item.cmd)).toEqual(['remove', 'add'])
+    expect(mutations[1]?.args).toContain('demo-plugin@1.1.0')
+    expect(mutations[1]?.args).toContain('--save-exact')
+    await expect(win.getByTestId('plugin-row-demo-plugin')).toContainText('1.1.0')
+    await expect(win.getByTestId('plugin-toggle-demo-plugin')).toHaveAttribute(
+      'aria-checked',
+      'false'
+    )
+    const profile = JSON.parse(
+      await readFile(join(DATA_DIR, 'homes', instanceId, 'profiles', 'web', 'package.json'), 'utf8')
+    ) as { dependencies: Record<string, string>; dsh: { profile: { bundles: string[] } } }
+    expect(profile.dependencies['demo-plugin']).toBe('1.1.0')
+    expect(profile.dsh.profile.bundles).not.toContain('demo-plugin')
+    await expect(readFile(join(DATA_DIR, 'wrapper-spawn.json'))).rejects.toMatchObject({
+      code: 'ENOENT'
+    })
   })
-  await win.getByTestId('upgrade-confirm-submit').click()
-  const panel = win.getByTestId('upgrade-confirm-dialog').getByTestId('plugin-operation-panel')
-  await expect(panel).toContainText('准备资源与核验', { timeout: 10_000 })
-  await setFixtureDelay(E2E_TIMEOUT.test)
-  await expect(panel).toContainText('移除旧版本', { timeout: E2E_TIMEOUT.operation })
-  await setFixtureDelay(0)
-  await expect(win.getByTestId('upgrade-confirm-dialog')).toBeHidden({
-    timeout: E2E_TIMEOUT.operation
-  })
-  const mutations = await readMutations(fixture.mutationLog)
-  expect(mutations.map((item) => item.cmd)).toEqual(['remove', 'add'])
-  expect(mutations[1]?.args).toContain('demo-plugin@1.1.0')
-  expect(mutations[1]?.args).toContain('--save-exact')
-  await expect(win.getByTestId('plugin-row-demo-plugin')).toContainText('1.1.0')
-  await expect(win.getByTestId('plugin-toggle-demo-plugin')).toHaveAttribute(
-    'aria-checked',
-    'false'
-  )
-  const profile = JSON.parse(
-    await readFile(join(DATA_DIR, 'homes', instanceId, 'profiles', 'web', 'package.json'), 'utf8')
-  ) as { dependencies: Record<string, string>; dsh: { profile: { bundles: string[] } } }
-  expect(profile.dependencies['demo-plugin']).toBe('1.1.0')
-  expect(profile.dsh.profile.bundles).not.toContain('demo-plugin')
 })
 
 test('preparation cancellation finishes without removing the installed plugin', async () => {

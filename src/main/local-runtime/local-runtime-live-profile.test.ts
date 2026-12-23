@@ -11,6 +11,7 @@ import {
 import { localInstance, makeFakeChild, makeFakeInstaller, readyLine } from './local-runtime.testkit'
 import type { FakeChild } from './local-runtime.testkit'
 import { canonicalProfilePath } from './profile-path'
+import { pluginMessage } from './plugin-messages'
 import type { Entry } from './entry'
 import type { SpawnLike, SpawnedProcess } from '../transport/spawn'
 
@@ -257,14 +258,32 @@ describe('non-stopping plugin profile lease', () => {
   )
 
   it.each(['dush', 'duush'] as const)(
-    'does not use the configured %s launcher as offline identity evidence',
+    'acquires an offline lease for a stopped shared %s instance after its process tree drains',
     async (launcher) => {
-      const h = harness({}, { launcher })
-      await expect(h.manager.acquirePluginProfile(h.instance)).rejects.toMatchObject({
-        code: 'invalid-state',
-        message: expect.stringContaining('启动入口与 Hub 记录的运行证据不一致')
+      const killTreeAndWait = vi.fn(async (child: SpawnedProcess) => {
+        child.kill('SIGTERM')
+        return true
       })
-      expect(h.spawn).not.toHaveBeenCalled()
+      const h = harness({ killTreeAndWait }, { launcher, useDefaultSpace: true })
+      await h.boot()
+      await h.manager.stop(h.instance.id)
+      expect(h.manager.statusOf(h.instance.id)?.status).toBe('stopped')
+
+      const lease = await h.manager.acquirePluginProfile(h.instance)
+      expect(lease).toMatchObject({
+        mode: 'offline',
+        profileDir: canonicalProfilePath(join(dataRoot, '.dsh', 'profiles', 'web'))
+      })
+      await expect(lease.assertCurrent()).resolves.toBeUndefined()
+      await expect(h.manager.start(h.instance)).rejects.toMatchObject({ code: 'invalid-state' })
+      expect(h.spawn).toHaveBeenCalledOnce()
+
+      h.records.set(h.instance.id, { ...h.instance, launcher: 'dsh' })
+      await expect(lease.assertCurrent()).rejects.toMatchObject({
+        code: 'invalid-state',
+        message: expect.stringContaining(pluginMessage('main.plugin.lease.reason.record'))
+      })
+      lease.release()
     }
   )
 
@@ -516,11 +535,15 @@ describe('non-stopping plugin profile lease', () => {
 
   it('keeps an unconfirmed Windows tree blocking a later live lease', async () => {
     const killTreeAndWait = vi.fn(async () => false)
-    const h = harness({ killTreeAndWait })
+    const h = harness({ killTreeAndWait }, { launcher: 'duush' })
     await h.boot()
     vi.stubGlobal('process', { ...process, platform: 'win32' })
     await h.manager.stop(h.instance.id)
     expect(killTreeAndWait).toHaveBeenCalledWith(h.children[0], 1)
+    await expect(h.manager.acquirePluginProfile(h.instance)).rejects.toMatchObject({
+      code: 'invalid-state',
+      message: expect.stringContaining(pluginMessage('main.plugin.lease.reason.child'))
+    })
     await h.boot()
     await expect(h.manager.acquirePluginProfile(h.instance)).rejects.toMatchObject({
       code: 'invalid-state'
