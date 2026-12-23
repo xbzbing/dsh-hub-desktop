@@ -89,7 +89,12 @@ function fixtureRegistries(
   return routes
 }
 
-async function fakeBuildArtifact(dir: string, identity: string, folder?: string): Promise<string> {
+async function fakeBuildArtifact(
+  dir: string,
+  identity: string,
+  folder?: string,
+  manifest: Record<string, unknown> = {}
+): Promise<string> {
   const split = identity.lastIndexOf('@'),
     name = identity.slice(0, split),
     version = identity.slice(split + 1)
@@ -107,7 +112,8 @@ async function fakeBuildArtifact(dir: string, identity: string, folder?: string)
     JSON.stringify({
       name,
       version,
-      scripts: { install: 'node fixture.cjs', postinstall: 'node fixture.cjs' }
+      scripts: { install: 'node fixture.cjs', postinstall: 'node fixture.cjs' },
+      ...manifest
     })
   )
   buildRoots.set(identity, root)
@@ -2056,6 +2062,15 @@ describe('peer与hashed目录的native证据', () => {
           await fakeNativePendingState(runtimesDir, cacheDir, '1.0.0', pending, folders)
           peerRoot = buildRoots.get(peerId)!
           longRoot = buildRoots.get(longId)!
+          await writeFile(
+            join(peerRoot, 'package.json'),
+            JSON.stringify({
+              name: 'native-peer',
+              version: '1.0.0',
+              scripts: { install: 'node fixture.cjs', postinstall: 'node fixture.cjs' },
+              peerDependencies: { 'peer-anchor': '1.0.0' }
+            })
+          )
           anchorRoot = await fakeBuildArtifact(dir, 'peer-anchor@1.0.0')
           await writeFile(
             join(anchorRoot, 'package.json'),
@@ -2149,6 +2164,178 @@ describe('peer与hashed目录的native证据', () => {
       expect(await installer.hasIncompleteInstall('1.0.0')).toBe(mode !== 'valid')
     }
   )
+
+  it('根包声明的必需直接 peer 未出现在上下文中仍拒绝', async () => {
+    const runtimesDir = tmpDir(),
+      cacheDir = tmpDir(),
+      dir = runtimeDirFor(runtimesDir, '1.0.0'),
+      identity = 'native-peer@1.0.0',
+      depPath = 'native-peer@1.0.0(peer-anchor@1.0.0)'
+    const confirmBuildScripts = vi.fn(async () => true)
+    let peerRoot = ''
+    const runPnpm = vi.fn(async (_pnpm: PnpmInvocation, args: string[]) => {
+      if (args[0] === 'add') {
+        await fakeNativePendingState(runtimesDir, cacheDir, '1.0.0', [identity], {
+          [identity]: 'native-peer@1.0.0_peer-anchor@1.0.0'
+        })
+        peerRoot = buildRoots.get(identity)!
+        const anchorRoot = await fakeBuildArtifact(dir, 'peer-anchor@1.0.0')
+        await symlink(
+          anchorRoot,
+          join(dirname(peerRoot), 'peer-anchor'),
+          process.platform === 'win32' ? 'junction' : 'dir'
+        )
+        const manifest = JSON.parse(await readFile(join(peerRoot, 'package.json'), 'utf8'))
+        manifest.peerDependencies = { 'peer-anchor': '1.0.0', 'missing-peer': '1.0.0' }
+        await writeFile(join(peerRoot, 'package.json'), JSON.stringify(manifest))
+        const lockPath = join(dir, 'pnpm-lock.yaml')
+        await writeFile(
+          lockPath,
+          (await readFile(lockPath, 'utf8')).replace(
+            'snapshots:\n',
+            `snapshots:\n  '${depPath}': {}\n`
+          )
+        )
+        return ignoredBuilds([identity], 1)
+      }
+      return okRun(
+        JSON.stringify({
+          name: 'pnpm:lifecycle',
+          depPath,
+          wd: peerRoot,
+          stage: 'install',
+          exitCode: 0
+        })
+      )
+    })
+    const installer = createRuntimeInstaller({
+      runtimesDir,
+      cacheDir,
+      runPnpm,
+      confirmBuildScripts
+    })
+    await expect(installer.install('1.0.0')).rejects.toThrow('无法确认依赖构建完成')
+    expect(confirmBuildScripts).toHaveBeenCalledWith('1.0.0', [identity])
+    expect(await installer.hasIncompleteInstall('1.0.0')).toBe(true)
+  })
+
+  it('平铺的传递 peer 不作为直属链接，声明的直接 peer 全部核验后完成安装', async () => {
+    const runtimesDir = tmpDir(),
+      cacheDir = tmpDir(),
+      dir = runtimeDirFor(runtimesDir, '1.0.0')
+    const cordisName = '@deepseek-ai/cordis',
+      errorName = '@deepseek-ai/dsh-error',
+      proxyName = '@deepseek-ai/dsh-http-proxy',
+      subprocessName = '@deepseek-ai/dsh-subprocess',
+      timeoutName = '@deepseek-ai/dsh-timeout',
+      localName = '@deepseek-ai/dsh-subprocess-local'
+    const cordis = `${cordisName}@4.2.1`
+    const error = `${errorName}@0.3.0-rc.5(${cordis})`
+    const proxy = `${proxyName}@0.3.0-rc.5(${cordis})`
+    const subprocess = `${subprocessName}@0.3.0-rc.5(${cordis})(${error})(${proxy})`
+    const timeout = `${timeoutName}@0.3.0-rc.5(${cordis})`
+    const localId = `${localName}@0.3.0-rc.5`
+    const depPath = `${localId}(${cordis})(${error})(${subprocess})(${timeout})`
+    const confirmBuildScripts = vi.fn(async () => true)
+    let localRoot = ''
+    const linkPeer = async (
+      ownerRoot: string,
+      ownerName: string,
+      peerName: string,
+      target: string
+    ): Promise<void> => {
+      let modules = ownerRoot
+      for (let index = 0; index < ownerName.split('/').length; index++) modules = dirname(modules)
+      await symlink(
+        target,
+        join(modules, peerName),
+        process.platform === 'win32' ? 'junction' : 'dir'
+      )
+    }
+    const runPnpm = vi.fn(async (_pnpm: PnpmInvocation, args: string[]) => {
+      if (args[0] === 'add') {
+        await fakeNativePendingState(runtimesDir, cacheDir, '1.0.0', [localId], {
+          [localId]: '@deepseek-ai+dsh-subprocess_fb6efa763d5ec3b23964452784e46625'
+        })
+        localRoot = buildRoots.get(localId)!
+        await writeFile(
+          join(localRoot, 'package.json'),
+          JSON.stringify({
+            name: localName,
+            version: '0.3.0-rc.5',
+            scripts: { postinstall: 'node scripts/ensure-spawn-helper.mjs' },
+            peerDependencies: {
+              [cordisName]: '~4.2.1',
+              [subprocessName]: '0.3.0-rc.5',
+              [timeoutName]: '0.3.0-rc.5'
+            }
+          })
+        )
+        const cordisRoot = await fakeBuildArtifact(dir, cordis, undefined, {
+          peerDependencies: { '@deepseek-ai/cordis-plugin-include': '~1.2.1' },
+          peerDependenciesMeta: { '@deepseek-ai/cordis-plugin-include': { optional: true } }
+        })
+        const errorRoot = await fakeBuildArtifact(dir, `${errorName}@0.3.0-rc.5`, undefined, {
+          peerDependencies: { [cordisName]: '~4.2.1' }
+        })
+        const proxyRoot = await fakeBuildArtifact(dir, `${proxyName}@0.3.0-rc.5`, undefined, {
+          peerDependencies: { [cordisName]: '~4.2.1' }
+        })
+        const subprocessRoot = await fakeBuildArtifact(
+          dir,
+          `${subprocessName}@0.3.0-rc.5`,
+          undefined,
+          {
+            peerDependencies: {
+              [cordisName]: '~4.2.1',
+              [errorName]: '0.3.0-rc.5',
+              [proxyName]: '0.3.0-rc.5'
+            }
+          }
+        )
+        const timeoutRoot = await fakeBuildArtifact(dir, `${timeoutName}@0.3.0-rc.5`, undefined, {
+          peerDependencies: { [cordisName]: '~4.2.1' }
+        })
+        await linkPeer(localRoot, localName, cordisName, cordisRoot)
+        await linkPeer(localRoot, localName, subprocessName, subprocessRoot)
+        await linkPeer(localRoot, localName, timeoutName, timeoutRoot)
+        await linkPeer(subprocessRoot, subprocessName, cordisName, cordisRoot)
+        await linkPeer(subprocessRoot, subprocessName, errorName, errorRoot)
+        await linkPeer(subprocessRoot, subprocessName, proxyName, proxyRoot)
+        await linkPeer(errorRoot, errorName, cordisName, cordisRoot)
+        await linkPeer(proxyRoot, proxyName, cordisName, cordisRoot)
+        await linkPeer(timeoutRoot, timeoutName, cordisName, cordisRoot)
+        const lockPath = join(dir, 'pnpm-lock.yaml')
+        await writeFile(
+          lockPath,
+          (await readFile(lockPath, 'utf8')).replace(
+            'snapshots:\n',
+            `snapshots:\n  '${depPath}': {}\n`
+          )
+        )
+        return ignoredBuilds([localId], 1)
+      }
+      return okRun(
+        JSON.stringify({
+          name: 'pnpm:lifecycle',
+          depPath,
+          wd: localRoot,
+          stage: 'postinstall',
+          exitCode: 0
+        })
+      )
+    })
+    const installer = createRuntimeInstaller({
+      runtimesDir,
+      cacheDir,
+      runPnpm,
+      confirmBuildScripts
+    })
+    await expect(installer.install('1.0.0')).resolves.toMatchObject({ version: '1.0.0' })
+    expect(confirmBuildScripts).toHaveBeenCalledWith('1.0.0', [localId])
+    expect(runPnpm).toHaveBeenCalledTimes(2)
+    expect(await installer.hasIncompleteInstall('1.0.0')).toBe(false)
+  })
 
   it('缺少physical exact owner时不凭hash目录/锁名授权', async () => {
     const runtimesDir = tmpDir(),
