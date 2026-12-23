@@ -1051,9 +1051,22 @@ export function createRuntimeInstaller(options: RuntimeInstallerOptions): Runtim
         return false
       const owner = await lstat(evidence.wd)
       if (!owner.isDirectory() || owner.isSymbolicLink()) return false
+      const peerClosure = new Map<string, LifecycleIdentity>()
+      const ambiguousPeers = new Set<string>()
+      const collectPeers = (node: LifecycleIdentity): void => {
+        for (const peer of node.peers) {
+          const peerName = peer.id.slice(0, peer.id.lastIndexOf('@'))
+          const known = peerClosure.get(peerName)
+          if (known === undefined) peerClosure.set(peerName, peer)
+          else if (known.id !== peer.id) ambiguousPeers.add(peerName)
+          collectPeers(peer)
+        }
+      }
+      collectPeers(evidence.identity)
       const verifyNode = async (
         node: LifecycleIdentity,
-        packageRoot: string
+        packageRoot: string,
+        root: boolean
       ): Promise<Record<string, unknown>> => {
         const split = node.id.lastIndexOf('@'),
           name = node.id.slice(0, split),
@@ -1066,13 +1079,47 @@ export function createRuntimeInstaller(options: RuntimeInstallerOptions): Runtim
           void part
           moduleRoot = dirname(moduleRoot)
         }
+        // pnpm 会平铺传递 peer，也可能在嵌套节点省略已由整体上下文提供的 peer；
+        // 只有 manifest 声明的直接 peer 才链接在当前包的 node_modules。
+        const declared = new Set<string>()
+        const optional = new Set<string>()
+        const peerDependencies = manifest.peerDependencies
+        if (
+          peerDependencies &&
+          typeof peerDependencies === 'object' &&
+          !Array.isArray(peerDependencies)
+        )
+          for (const peerName of Object.keys(peerDependencies)) declared.add(peerName)
+        const peerMeta = manifest.peerDependenciesMeta
+        if (peerMeta && typeof peerMeta === 'object' && !Array.isArray(peerMeta))
+          for (const [peerName, value] of Object.entries(peerMeta))
+            if (
+              value &&
+              typeof value === 'object' &&
+              !Array.isArray(value) &&
+              (value as Record<string, unknown>).optional === true
+            )
+              optional.add(peerName)
+        const directPeers = new Map<string, LifecycleIdentity>()
         for (const peer of node.peers) {
           const peerName = peer.id.slice(0, peer.id.lastIndexOf('@'))
-          await verifyNode(peer, await realpath(join(moduleRoot, peerName)))
+          if (!declared.has(peerName)) continue
+          if (directPeers.has(peerName)) throw new Error(t('main.runtime.packageIdentityMismatch'))
+          directPeers.set(peerName, peer)
+        }
+        for (const peerName of declared) {
+          if (directPeers.has(peerName) || optional.has(peerName)) continue
+          const resolved = peerClosure.get(peerName)
+          if (root || !resolved || ambiguousPeers.has(peerName))
+            throw new Error(t('main.runtime.packageIdentityMismatch'))
+          directPeers.set(peerName, resolved)
+        }
+        for (const [peerName, peer] of directPeers) {
+          await verifyNode(peer, await realpath(join(moduleRoot, peerName)), false)
         }
         return manifest
       }
-      const manifest = await verifyNode(evidence.identity, evidence.wd)
+      const manifest = await verifyNode(evidence.identity, evidence.wd, true)
       const scripts = manifest.scripts as Record<string, unknown> | undefined
       const binding = await lstat(join(evidence.wd, 'binding.gyp')).catch(() => null)
       if (
