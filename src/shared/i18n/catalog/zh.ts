@@ -532,7 +532,10 @@ export const ZH_MESSAGES = {
   'detail.plugin.autoDisabledTitle': '已自动禁用不兼容的插件',
   'detail.plugin.autoDisabledBody':
     'dsh {dshVersion} 与以下插件的声明不兼容，已禁用它们以免启动异常：{list}。升级插件后可在列表中重新启用。',
-  'detail.plugin.autoDisabledDismiss': '知道了',
+  'detail.plugin.autoDisabledSummary':
+    'dsh {dshVersion} 与以下插件的声明不兼容，已自动禁用以免启动异常。',
+  'detail.plugin.autoDisabledHint': '升级插件后，可在列表中重新启用。',
+  'detail.plugin.autoDisabledDismiss': '确定',
   'detail.plugin.log.autoDisabled': 'dsh {dshVersion} 不兼容，已自动禁用：{list}',
   'detail.plugin.disable': '禁用',
   /** 开关的读屏/悬停说明：开=启用（已加载），关=禁用（已装但未加载）。 */

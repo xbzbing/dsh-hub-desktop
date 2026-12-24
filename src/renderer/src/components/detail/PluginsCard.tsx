@@ -204,7 +204,7 @@ export default function PluginsCard(props: {
           setLastCheckedAt(state.value.lastCheckedAt)
           const disabled = state.value.autoDisabled
           const dshVersion = disabled[0]?.dshVersion ?? ''
-          // 用户已确认过这一批（「知道了」记在 localStorage，刷新与应用重启后依然有效）时，
+          // 用户已确认过这一批（「确定」记在 localStorage，刷新与应用重启后依然有效）时，
           // 提示条与一次性提示都不再出现；dsh 版本再次变更会重新提示。
           const acked =
             disabled.length > 0 && isAutoDisabledAcked(localStorage, instanceId, dshVersion)
@@ -257,7 +257,7 @@ export default function PluginsCard(props: {
     if (backgroundInstallCount < previous) void load({ keepChecks: true })
   }, [backgroundInstallCount, load])
 
-  /** 「知道了」：记下这一批的确认（刷新与应用重启后都不再提示），并立即收起提示条。 */
+  /** 「确定」：记下这一批的确认（刷新与应用重启后都不再提示），并立即收起提示条。 */
   const dismissAutoDisabled = (): void => {
     const dshVersion = autoDisabled?.[0]?.dshVersion ?? ''
     if (dshVersion !== '') ackAutoDisabled(localStorage, instanceId, dshVersion)
@@ -989,25 +989,36 @@ export default function PluginsCard(props: {
       </div>
 
       {autoDisabled !== null && (
-        <div className="plugin-auto-disabled" data-testid="plugins-auto-disabled">
-          <Icon name="alert" />
+        <section
+          className="plugin-auto-disabled"
+          aria-labelledby="plugins-auto-disabled-title"
+          data-testid="plugins-auto-disabled"
+        >
+          <span className="plugin-auto-disabled-icon" aria-hidden="true">
+            <Icon name="alert" />
+          </span>
           <div className="plugin-auto-disabled-body">
-            <strong>{t('detail.plugin.autoDisabledTitle')}</strong>
-            <span className="meta">
-              {t('detail.plugin.autoDisabledBody', {
-                dshVersion: autoDisabled[0]?.dshVersion ?? '',
-                list: autoDisabled.map((item) => item.name).join(t('common.listSeparator'))
+            <strong id="plugins-auto-disabled-title">{t('detail.plugin.autoDisabledTitle')}</strong>
+            <p>
+              {t('detail.plugin.autoDisabledSummary', {
+                dshVersion: autoDisabled[0]?.dshVersion ?? ''
               })}
-            </span>
+            </p>
+            <ul className="plugin-auto-disabled-list">
+              {autoDisabled.map((item) => (
+                <li key={item.name}>{item.name}</li>
+              ))}
+            </ul>
+            <p className="plugin-auto-disabled-hint">{t('detail.plugin.autoDisabledHint')}</p>
           </div>
           <button
-            className="btn btn-ghost btn-sm"
+            className="btn btn-secondary btn-sm plugin-auto-disabled-dismiss"
             onClick={dismissAutoDisabled}
             data-testid="plugins-auto-disabled-dismiss"
           >
             {t('detail.plugin.autoDisabledDismiss')}
           </button>
-        </div>
+        </section>
       )}
 
       {loadError !== null && (

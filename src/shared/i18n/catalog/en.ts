@@ -573,7 +573,10 @@ export const EN_MESSAGES = {
   'detail.plugin.autoDisabledTitle': 'Incompatible plugins disabled',
   'detail.plugin.autoDisabledBody':
     'dsh {dshVersion} is incompatible with these plugins, so they were disabled to avoid startup problems: {list}. Upgrade them, then re-enable them in the list.',
-  'detail.plugin.autoDisabledDismiss': 'Got it',
+  'detail.plugin.autoDisabledSummary':
+    'These plugins are incompatible with dsh {dshVersion} and were disabled to avoid startup problems.',
+  'detail.plugin.autoDisabledHint': 'Upgrade the plugins, then re-enable them in the list.',
+  'detail.plugin.autoDisabledDismiss': 'OK',
   'detail.plugin.log.autoDisabled': 'Incompatible with dsh {dshVersion}; disabled: {list}',
   'detail.plugin.disable': 'Disable',
   /** 开关的读屏/悬停说明：开=启用（已加载），关=禁用（已装但未加载）。 */

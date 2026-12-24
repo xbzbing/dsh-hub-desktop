@@ -156,7 +156,9 @@ test('自动禁用提示：卡片顶部提示不兼容插件，且该行标注�
 
   const banner = win.getByTestId('plugins-auto-disabled')
   await expect(banner).toBeVisible({ timeout: E2E_TIMEOUT.operation })
-  await expect(banner).toContainText('demo-plugin')
+  await expect(banner.getByRole('listitem')).toHaveText('demo-plugin')
+  await expect(banner).toContainText('升级插件后')
+  await expect(banner.getByRole('button', { name: '确定' })).toBeVisible()
   // 该插件同时以「已禁用」标注出现在列表里（仍可见）
   await expect(win.getByTestId('plugin-disabled-demo-plugin')).toBeVisible()
 
@@ -164,8 +166,8 @@ test('自动禁用提示：卡片顶部提示不兼容插件，且该行标注�
   await expect(banner).toBeHidden()
 })
 
-test('「知道了」确认后刷新（Cmd+R）不再重复提示', async () => {
-  // 上一条用例点了「知道了」：确认落在渲染层，刷新渲染层后这一批自动禁用不该再提示。
+test('「确定」确认后刷新（Cmd+R）不再重复提示', async () => {
+  // 上一条用例点了「确定」：确认落在渲染层，刷新渲染层后这一批自动禁用不该再提示。
   await win.reload()
 
   // 刷新后仍停在详情页（视图恢复），提示条与一次性提示都不再出现。
@@ -201,7 +203,7 @@ test('未确认时提示只弹一次：清掉确认后进详情弹一次，重�
   await expect(win.getByTestId('plugin-row-demo-plugin')).toBeVisible({ timeout: 15_000 })
   await win.waitForTimeout(1_000)
   expect(await win.getByTestId('toast').count()).toBe(0)
-  // 未点「知道了」时提示条仍在：只有确认才让它消失。
+  // 未点「确定」时提示条仍在：只有确认才让它消失。
   await expect(banner).toBeVisible()
 })
 

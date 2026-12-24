@@ -2917,21 +2917,88 @@ details.adv[open] {
 
 /* 运行时变更后自动禁用不兼容插件的提示条。 */
 .plugin-auto-disabled {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 8px 10px;
-  margin-bottom: 10px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--warn-soft);
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 12px;
+  padding: 14px 16px;
+  margin-bottom: 12px;
+  border: 1px solid #edd9a4;
+  border-radius: var(--radius);
+  background: #fffbeb;
+}
+html[data-theme='dark'] .plugin-auto-disabled {
+  border-color: #6c572e;
+  background: #302818;
+}
+.plugin-auto-disabled-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius);
+  background: #fef0c2;
+  color: #92400e;
+}
+html[data-theme='dark'] .plugin-auto-disabled-icon {
+  background: #493b21;
+  color: #f5c760;
+}
+.plugin-auto-disabled-icon svg {
+  width: 17px;
+  height: 17px;
 }
 .plugin-auto-disabled-body {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  flex: 1;
+  gap: 6px;
   min-width: 0;
+}
+.plugin-auto-disabled-body strong {
+  font-size: 13px;
+  line-height: 1.4;
+}
+.plugin-auto-disabled-body p {
+  margin: 0;
+  color: var(--fg);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.plugin-auto-disabled-body .plugin-auto-disabled-hint {
+  color: var(--muted);
+}
+.plugin-auto-disabled-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 2px 0;
+  padding: 0;
+  list-style: none;
+}
+.plugin-auto-disabled-list li {
+  max-width: 100%;
+  padding: 3px 8px;
+  border: 1px solid #edd9a4;
+  border-radius: 5px;
+  background: var(--surface);
+  font-size: 11.5px;
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+html[data-theme='dark'] .plugin-auto-disabled-list li {
+  border-color: #6c572e;
+}
+.plugin-auto-disabled-dismiss {
+  min-width: 64px;
+}
+@media (max-width: 520px) {
+  .plugin-auto-disabled {
+    grid-template-columns: 32px minmax(0, 1fr);
+  }
+  .plugin-auto-disabled-dismiss {
+    grid-column: 2;
+    justify-self: start;
+  }
 }
 /* 已禁用：整行淡化，但操作（启用/升级/卸载/检查）照常可用。 */
 .plugin-row--disabled .plugin-name,
