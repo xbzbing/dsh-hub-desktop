@@ -93,6 +93,7 @@ describe('DshVersionPanel', () => {
     expect(html).toContain('检查中…')
     expect(html).toContain('aria-busy="true"')
     expect(html).toContain('dsh-version-control--active')
+    expect(html).toContain('dsh-version-control__icon--spin')
     expect(html).not.toContain('version-check-result')
     expect(html).not.toContain('old error')
     expect(html.match(/<button\b/g)).toHaveLength(html.match(/disabled=""/g)?.length ?? 0)
@@ -125,6 +126,7 @@ describe('DshVersionPanel', () => {
       expect(html).toContain('data-testid="upgrade-progress"')
       expect(html).toContain(label)
       expect(html).toContain('v0.3.0')
+      expect(html).toContain('dsh-version-control__icon--spin')
       expect(html).toContain('aria-busy="true"')
       expect(html).not.toContain('old check failure')
       expect(html).not.toContain('old upgrade failure')
@@ -138,6 +140,31 @@ describe('DshVersionPanel', () => {
       expect(value.runCheck).not.toHaveBeenCalled()
     }
   )
+
+  it('spins the status icon only while an update operation is in progress', () => {
+    const inactive: Partial<DshVersionControl>[] = [
+      {},
+      { versionCheck: update },
+      { versionCheck: { ...update, hasUpdate: false } },
+      { checkError: 'failed check' },
+      { upgradeFail: 'failed upgrade' },
+      { progress: { instanceId: 'isolated', phase: 'done', at: '2026-01-01T00:00:00Z' } }
+    ]
+    for (const state of inactive) {
+      expect(panel(control(state)).html).not.toContain('dsh-version-control__icon--spin')
+    }
+    expect(panel(control({ checking: true })).html).toContain('dsh-version-control__icon--spin')
+    for (const phase of ['done', 'error'] as const) {
+      const { html } = panel(
+        control({
+          active: true,
+          upgradeFail: phase === 'error' ? 'terminal error' : null,
+          progress: { instanceId: 'isolated', phase, version: '0.3.0', at: '2026-01-01T00:00:00Z' }
+        })
+      )
+      expect(html).not.toContain('dsh-version-control__icon--spin')
+    }
+  })
 
   it.each(['checking', 'active'] as const)(
     'guards a previously rendered upgrade against a new %s state',

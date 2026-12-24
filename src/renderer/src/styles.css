@@ -1712,6 +1712,9 @@ h3,
   flex: none;
   color: var(--muted);
 }
+.dsh-version-control__icon--spin {
+  animation: workspace-spin 0.9s linear infinite;
+}
 .dsh-version-control__copy {
   min-width: 0;
   font-size: 12px;

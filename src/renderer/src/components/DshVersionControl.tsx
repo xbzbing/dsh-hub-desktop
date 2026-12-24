@@ -113,7 +113,10 @@ export function DshVersionPanel({ control }: { control: DshVersionControl | null
         aria-atomic="true"
         aria-busy={busy}
       >
-        <Icon name={icon} className="dsh-version-control__icon" />
+        <Icon
+          name={icon}
+          className={`dsh-version-control__icon${tone === 'active' ? ' dsh-version-control__icon--spin' : ''}`}
+        />
         <div className="dsh-version-control__copy">
           <p className="meta dsh-version-control__title" title={title} data-testid={statusTestId}>
             {title}
