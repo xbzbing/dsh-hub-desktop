@@ -143,9 +143,7 @@ export function createAuthRegistry(options: AuthRegistryOptions): AuthRegistry {
     sessionCookie(instanceId) {
       const client = clients.get(instanceId)
       if (!client) return null
-      const record = client.jar.get('dsh_auth')
-      if (!record) return null
-      return { name: record.name, value: record.value, expiresAt: record.expiresAt }
+      return client.sessionCookie()
     },
     clientIds: () => [...clients.keys()]
   }

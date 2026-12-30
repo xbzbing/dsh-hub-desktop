@@ -16,6 +16,7 @@ export interface GatewayFixtureOptions {
   otpRequired?: boolean
   otpEnabled?: boolean
   basePath?: string
+  cookieName?: string
   lockMinutes?: number
   maxLoginFailures?: number
   minPasswordLength?: number

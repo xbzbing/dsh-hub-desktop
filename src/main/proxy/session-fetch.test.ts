@@ -104,6 +104,21 @@ describe('createSessionFetch（Electron net.request → fetch 形状）', () => 
     expect(seen).toEqual(['alice', 'secret'])
   })
 
+  it('主进程请求带内部标记头，供认证拦截排除', async () => {
+    let seen: Record<string, string> | undefined
+    requestMock.mockImplementation((options: { headers?: Record<string, string> }) => {
+      seen = options.headers
+      const request = new FakeRequest((self) => {
+        setImmediate(() => emitResponse(self, new FakeResponse(200, {}, 'ok')))
+      })
+      return request
+    })
+    const fetchImpl = createSessionFetch({ session })
+    await fetchImpl('http://target.invalid/', { headers: { accept: 'application/json' } })
+    expect(seen?.['x-dsh-hub-internal']).toBe('1')
+    expect(seen?.accept).toBe('application/json')
+  })
+
   it('已中止的 signal 不创建请求', async () => {
     const fetchImpl = createSessionFetch({ session })
     requestMock.mockClear()

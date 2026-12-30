@@ -10,6 +10,7 @@
  * AbortSignal、响应状态/头/文本。代理认证来自 vault 的密码，经 `login` 事件交给 Chromium。
  */
 import { net, type AuthInfo, type Session } from 'electron'
+import { INTERNAL_REQUEST_HEADER } from '../internal-request'
 
 export interface ProxyAuth {
   username: string
@@ -80,6 +81,7 @@ export function createSessionFetch(options: SessionFetchOptions): typeof fetch {
       typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
     const method = (init.method ?? 'GET').toUpperCase()
     const headers = headersOf(init)
+    headers[INTERNAL_REQUEST_HEADER] = '1'
     const body = bodyOf(init)
     const redirect = init.redirect ?? 'follow'
     const signal = init.signal

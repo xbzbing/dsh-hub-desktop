@@ -52,6 +52,7 @@ export async function startGatewayFixture(options = {}) {
     otpRequired = false,
     otpEnabled = false,
     basePath = '/',
+    cookieName = 'dsh_auth',
     lockMinutes = 5,
     maxLoginFailures = 5,
     minPasswordLength = 8,
@@ -87,6 +88,7 @@ export async function startGatewayFixture(options = {}) {
     upstreamHost: '127.0.0.1',
     upstreamPort: upstream.port,
     basePath,
+    cookieName,
     policy: {
       minPasswordLength,
       requireMixedCase: false,

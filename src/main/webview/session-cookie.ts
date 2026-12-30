@@ -1,6 +1,6 @@
 /**
  *
- * 登出/实例删除/切换账号时必须清掉分区内的 `dsh_auth`,否则 webview 仍带着旧会话
+ * 登出/实例删除/切换账号时必须清掉分区内的会话 Cookie,否则 webview 仍带着旧会话
  * 访问受保护页面(「已登出却还能看」)。Cookie 的 url 只需 origin(basePath 不影响 path)。
  */
 
@@ -25,7 +25,7 @@ export const DEFAULT_SESSION_COOKIE = 'dsh_auth'
  */
 export const sessionCookieUrl = cookieUrlFor
 
-/** 清理分区会话 Cookie;失败不抛(登出流程不因清理失败而中断) */
+/** 清理分区会话 Cookie(名称使用实例实际会话名,缺省回退网关默认名);失败不抛 */
 export async function clearSessionCookie(
   remover: SessionCookieRemover,
   options: ClearSessionCookieOptions

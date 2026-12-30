@@ -24,6 +24,7 @@ export interface VaultHandlerDeps {
 export function vaultStatusSnapshot(vault: Vault): VaultStatusSnapshot {
   const status = vault.status()
   const remembered = vault.rememberedIds()
+  const rememberedPassword = remembered.filter((id) => vault.hasPassword(id))
   const policies: Record<string, VaultPolicy> = {}
   for (const id of new Set([...remembered, ...vault.policyIds()])) {
     policies[id] = vault.getPolicy(id)
@@ -32,6 +33,7 @@ export function vaultStatusSnapshot(vault: Vault): VaultStatusSnapshot {
     available: status.available,
     degraded: status.degraded,
     rememberedInstances: remembered,
+    rememberedPasswordInstances: rememberedPassword,
     policies
   }
 }

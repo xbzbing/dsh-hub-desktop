@@ -19,6 +19,17 @@ describe('session-cookie（登出清理）', () => {
     expect(remover.remove).toHaveBeenCalledWith('http://127.0.0.1:3080/', DEFAULT_SESSION_COOKIE)
   })
 
+  it('清理实例实际使用的自定义会话 Cookie 名', async () => {
+    const remover: SessionCookieRemover = { remove: vi.fn(async () => undefined) }
+    expect(
+      await clearSessionCookie(remover, {
+        origin: 'http://127.0.0.1:3080',
+        cookieName: 'dsh_auth_3081'
+      })
+    ).toBe(true)
+    expect(remover.remove).toHaveBeenCalledWith('http://127.0.0.1:3080/', 'dsh_auth_3081')
+  })
+
   it('清理失败不抛(登出流程继续)', async () => {
     const remover: SessionCookieRemover = {
       remove: vi.fn(async () => {

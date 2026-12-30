@@ -23,7 +23,7 @@ export interface SessionRestoreDeps {
 
 /**
  * 把会话记录转成 `Set-Cookie` 头。
- * Cookie 属性与注入侧保持一致:网关的 `dsh_auth` 是 `Path=/; HttpOnly; SameSite=Strict`
+ * Cookie 属性与注入侧保持一致:网关会话 Cookie 是 `Path=/; HttpOnly; SameSite=Strict`
  * (无 Secure —— 纯 HTTP/LAN 场景),这里刻意沿用,避免两条路径属性分叉。
  */
 export function sessionCookieHeader(
@@ -45,7 +45,7 @@ export function sessionCookieHeader(
 export async function restoreSessionFromVault(
   deps: SessionRestoreDeps,
   instanceId: string,
-  client: Pick<AuthClient, 'jar'>
+  client: Pick<AuthClient, 'jar' | 'adoptSessionCookie'>
 ): Promise<boolean> {
   const now = deps.now ?? (() => Date.now())
   try {
@@ -60,10 +60,10 @@ export async function restoreSessionFromVault(
     }
 
     // 内存态比落盘态新:已有同名 Cookie 就不覆盖
-    if (client.jar.get(stored.name) !== null) return true
-
-    client.jar.store([sessionCookieHeader(stored, now)])
-    return client.jar.get(stored.name) !== null
+    if (client.jar.get(stored.name) === null) {
+      client.jar.store([sessionCookieHeader(stored, now)])
+    }
+    return client.jar.get(stored.name) !== null && client.adoptSessionCookie(stored.name)
   } catch (error) {
     console.error('[session-restore] 复用已记住的登录态失败：', error)
     return false

@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import type { VaultStatusSnapshot } from '@shared/contracts'
-import { canSubmitPolicy, effectivePolicy, policyReady } from './vault-policy'
+import {
+  canSubmitPolicy,
+  effectivePolicy,
+  policyReady,
+  storedPasswordAvailable
+} from './vault-policy'
 
 const snapshot = (
   policies: Record<string, { rememberPassword: boolean; rememberSession: boolean }>
@@ -8,6 +13,7 @@ const snapshot = (
   available: true,
   degraded: false,
   rememberedInstances: Object.keys(policies),
+  rememberedPasswordInstances: [],
   policies
 })
 
@@ -49,5 +55,18 @@ describe('vault-policy', () => {
     expect(effectivePolicy(status, 'a').rememberPassword).toBe(true)
     expect(effectivePolicy(status, 'b').rememberPassword).toBe(false)
     expect(effectivePolicy(status, 'b').rememberSession).toBe(true)
+  })
+
+  it('仅记住会话不能使用已保存密码，只有真正保存密码的实例才可用', () => {
+    const status = snapshot({ i1: { rememberPassword: true, rememberSession: true } })
+    expect(status.rememberedInstances).toEqual(['i1'])
+    expect(storedPasswordAvailable(status, 'i1')).toBe(false)
+
+    const withPassword: VaultStatusSnapshot = {
+      ...status,
+      rememberedPasswordInstances: ['i1']
+    }
+    expect(storedPasswordAvailable(withPassword, 'i1')).toBe(true)
+    expect(storedPasswordAvailable(withPassword, 'i2')).toBe(false)
   })
 })

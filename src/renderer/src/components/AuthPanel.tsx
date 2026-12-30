@@ -15,7 +15,9 @@ import {
   startRelogin
 } from '../lib/auth-panel-state'
 import type { AuthPanelModel } from '../lib/auth-panel-state'
+import { createAuthSignalGate } from '../lib/auth-signal-gate'
 import { Icon } from '../lib/icons'
+import { storedPasswordAvailable } from '../lib/vault-policy'
 import { Modal } from './Modal'
 import { useAppStore } from '../store'
 
@@ -36,6 +38,9 @@ async function instanceNameOf(instanceId: string): Promise<string> {
  * 没有守卫就会对同一实例并发打 N 次网关(并发闸只限流不合并)。
  */
 const probing = new Set<string>()
+
+/** 用户关闭面板后，后台视图的认证失败信号不得立即再次自动弹窗。 */
+const signalGate = createAuthSignalGate()
 
 /**
  * 显式重新登录成功后的落点：连接过工作区且不在前台时重新打开并刷新，
@@ -106,14 +111,12 @@ export default function AuthPanel(): ReactNode {
   // 主进程仍会验证此条件，渲染层不能绕过该检查。
   const targetId = model.target?.id ?? null
   const targetPhase = model.state?.phase ?? null
-  const storedAvailable =
-    targetId !== null &&
-    vaultStatus?.policies[targetId]?.rememberPassword === true &&
-    vaultStatus.rememberedInstances.includes(targetId)
+  const storedAvailable = targetId !== null && storedPasswordAvailable(vaultStatus, targetId)
 
   useEffect(() => {
     if (!BRIDGE) return
     return BRIDGE.auth.onState((event: AuthStateEvent) => {
+      if (event.state.phase === 'connected') signalGate.clear(event.instanceId)
       setModel((current) => applyAuthState(current, event))
       setError(null)
     })
@@ -145,6 +148,7 @@ export default function AuthPanel(): ReactNode {
   useEffect(() => {
     const open = (event: Event): void => {
       const detail = (event as CustomEvent<{ id: string; name: string }>).detail
+      signalGate.clear(detail.id)
       // 已连接时点「重新登录」：不先探测——有效会话或已存密码静默登录都会以
       // connected 结束并把面板自动关掉；直接进入密码屏，只有本次提交成功才关闭。
       if (useAppStore.getState().authPhases[detail.id] === 'connected') {
@@ -173,6 +177,7 @@ export default function AuthPanel(): ReactNode {
       // 会在导航后的异步探测中到达，此时若自动打开 Modal，fixed overlay 会覆盖整个 Hub。
       // 工作区关闭后，来自详情页/后台资源的信号仍可打开全局认证面板。
       if (current.workspaceOpen || current.workspaceOpening) return
+      if (!signalGate.shouldOpen(event.instanceId)) return
       void openAndProbe(event.instanceId, setModel)
     })
   }, [])
@@ -220,7 +225,12 @@ export default function AuthPanel(): ReactNode {
         ? await BRIDGE.auth.loginStored(target.id, code)
         : await BRIDGE.auth.login(target.id, effectivePassword, code)
       const value = result.ok ? result.value : null
-      if (value?.phase === 'connected') {
+      const succeeded =
+        value !== null &&
+        value.phase === 'connected' &&
+        value.message === null &&
+        value.lastErrorCode === null
+      if (succeeded && value) {
         setModel((current) => applyAuthSnapshot(endRelogin(current), target.id, value))
       } else if (value) {
         setModel((current) => applyAuthSnapshot(current, target.id, value))
@@ -229,7 +239,7 @@ export default function AuthPanel(): ReactNode {
       }
       // 登录成功时主进程已把密码写入保险库（写盘在 IPC 返回前完成），这里就地刷新
       // 「凭据存储」，否则详情页要等到重新挂载才显示「已记住」。
-      if (value?.phase === 'connected') {
+      if (succeeded) {
         if (relogin) refreshWorkspaceAfterRelogin(target.id)
         await refreshVault()
       }
@@ -247,6 +257,7 @@ export default function AuthPanel(): ReactNode {
   const submitStored = (): Promise<void> => runLogin(true)
 
   const close = (): void => {
+    if (state.phase !== 'connected') signalGate.dismiss(target.id)
     setModel(closeAuthPanel())
     setPassword('')
     setOtpPassword('')

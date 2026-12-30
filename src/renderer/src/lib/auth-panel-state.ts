@@ -89,7 +89,16 @@ export function applyAuthState(
   if (event.instanceId !== target.id) return model
 
   if (event.state.phase === 'connected') {
-    return model.relogin ? model : closeAuthPanel()
+    if (!model.relogin) return closeAuthPanel()
+    // 已连接实例重登失败时主进程保留真实 connected 相位并带错误信息；
+    // 面板保持打开并展示错误，后台探测得到的无错误 connected 仍不打断重登。
+    if (event.state.message === null && event.state.lastErrorCode === null) return model
+    return {
+      target,
+      state: event.state,
+      lockUntil: event.state.lockedForMs > 0 ? now + event.state.lockedForMs : null,
+      relogin: true
+    }
   }
 
   return {

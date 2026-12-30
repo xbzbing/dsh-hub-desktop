@@ -85,6 +85,24 @@ describe('auth-panel-state', () => {
     expect(during.relogin).toBe(true)
   })
 
+  it('重新登录失败保留连接态并显示错误，不关闭面板', () => {
+    const opened = startRelogin(initialAuthPanelModel, { id: 'inst-a', name: '甲' })
+    const failed = applyAuthSnapshot(
+      opened,
+      'inst-a',
+      snapshot({
+        phase: 'connected',
+        message: '账号或验证码错误',
+        lastErrorCode: 'invalid-credentials'
+      }),
+      T0
+    )
+    expect(failed.target?.id).toBe('inst-a')
+    expect(failed.relogin).toBe(true)
+    expect(failed.state?.phase).toBe('connected')
+    expect(failed.state?.message).toBe('账号或验证码错误')
+  })
+
   it('重新登录面板已打开时,同实例的打开事件不重置面板', () => {
     const opened = startRelogin(initialAuthPanelModel, { id: 'inst-a', name: '甲' })
     expect(openAuthPanel(opened, { id: 'inst-a', name: '甲' })).toBe(opened)

@@ -31,6 +31,7 @@ import { listLocalSpaces, trashLocalSpaceDir } from './local-runtime/local-space
 import type { SshTunnelManager } from './transport/ssh-tunnel'
 import type { HttpEndpointManager } from './transport/http-endpoint'
 import { buildOpenViewPlan, classifyViewResponse } from './webview/open-view-plan'
+import { createInternalRequestTracker } from './internal-request'
 import { planPartitionClear } from './webview/partition-clear-plan'
 import {
   createOncePerSession,
@@ -519,14 +520,18 @@ void app.whenReady().then(async () => {
       openInstanceDir({ dataRoot, openPath: (path) => shell.openPath(path) }, record),
     openInstanceLogDir: (record) =>
       openInstanceLogDir({ dataRoot, openPath: (path) => shell.openPath(path) }, record),
-    clearPartitionSession: async (instanceId) => {
+    clearPartitionSession: async (instanceId, cookieName) => {
       instanceProxy.forget(instanceId)
       const record = await instanceStore.get(instanceId)
       // 否则「先停隧道再清 Cookie」会静默 no-op
       const plan = planPartitionClear(record, tunnels?.statusOf(instanceId)?.port)
       if (!plan) return
       const target = session.fromPartition(plan.partition)
-      await clearSessionCookie(target.cookies, { origin: plan.origin, basePath: plan.basePath })
+      await clearSessionCookie(target.cookies, {
+        origin: plan.origin,
+        basePath: plan.basePath,
+        cookieName
+      })
     },
     promptBroker: promptBroker as PromptBroker,
     openInstanceView: async (instance, url) => {
@@ -540,7 +545,16 @@ void app.whenReady().then(async () => {
           installIntercept: (win) => {
             const targetSession = win.webContents.session
             if (!shouldInstallIntercept(targetSession)) return
+            const internalRequests = createInternalRequestTracker()
+            targetSession.webRequest.onBeforeSendHeaders((details, callback) => {
+              internalRequests.track(details)
+              callback({ requestHeaders: details.requestHeaders })
+            })
             targetSession.webRequest.onHeadersReceived((details, callback) => {
+              if (internalRequests.isInternal(details.id)) {
+                callback({})
+                return
+              }
               // 默认 '/' 只能匹配根路径实例,带路径的实例(如 /dsh)永不产生信号
               const signal = classifyViewResponse(plan, {
                 statusCode: details.statusCode,
@@ -553,7 +567,9 @@ void app.whenReady().then(async () => {
                   void authProbeController
                     ?.probe(instance.id)
                     .then((state) => {
-                      if (state?.phase === 'connected') workspaceHost.reload()
+                      if (state?.phase !== 'connected') return
+                      const cookie = auth?.sessionCookie(instance.id)
+                      if (cookie) return workspaceHost.reloadSession(instance.id, cookie)
                     })
                     .catch((error: unknown) => console.error('[main] 静默重探失败：', error))
                     .finally(() => reprobeInFlight.delete(instance.id))
@@ -570,6 +586,10 @@ void app.whenReady().then(async () => {
               }
               callback({ responseHeaders: details.responseHeaders ?? {} })
             })
+            targetSession.webRequest.onCompleted((details) => internalRequests.release(details.id))
+            targetSession.webRequest.onErrorOccurred((details) =>
+              internalRequests.release(details.id)
+            )
           }
         },
         {

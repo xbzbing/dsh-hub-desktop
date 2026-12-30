@@ -1,7 +1,8 @@
 /**
  *
  * 逐条核对自真实网关源码(v0.7.2 `lib/gateway.js`/`lib/auth.js`):
- * - `POST /login/auth {password, otp?, backupCode?}` → 200 `{ok:true}` + `Set-Cookie: dsh_auth=…`
+ * - `POST /login/auth {password, otp?, backupCode?}` → 200 `{ok:true}` + 会话 `Set-Cookie`
+ *   (名称由网关 `cookieName` 决定,默认 `dsh_auth`;本客户端按响应识别)
  *   (OTP 启用时**同一次请求**即可完成 2FA);
  * - 400 `{error:'otp-required'}` = 密码正确但缺验证码(进入 TOTP 提问的权威信号);
  * - 401 `{error:'invalid-credentials'}` = 密码/验证码/备份码错误**一律统一**(不得据此区分,
@@ -12,7 +13,7 @@
  * - 500 `{error:'otp-secret-missing'}` 等 = 实例配置异常;
  * - 413 `{error:'payload-too-large'}` 防御性处理。
  */
-import { createCookieJar, type CookieJar } from './cookie-jar'
+import { createCookieJar, parseSetCookie, type CookieJar, type CookieRecord } from './cookie-jar'
 
 export const COOKIE_NAME = 'dsh_auth'
 
@@ -81,6 +82,10 @@ export interface GatewayClient {
   jar: CookieJar
   /** 是否持有会话 Cookie(不校验服务端有效性) */
   hasSession(): boolean
+  /** 当前会话 Cookie(名称随网关配置变化);无会话返回 null */
+  sessionCookie(): { name: string; value: string; expiresAt: number | null } | null
+  /** 显式记录从 vault 恢复的会话 Cookie 名称；仅当 Cookie 罐中存在该 Cookie 时生效 */
+  adoptSessionCookie(name: string): boolean
   login(input: LoginInput): Promise<GatewayResult<{ otpVerified: boolean }>>
   logout(): Promise<GatewayResult<null>>
   /** 静默恢复探测:带已存 Cookie 打 `GET /login-api/settings` */
@@ -128,6 +133,37 @@ export function createGatewayClient(options: GatewayClientOptions): GatewayClien
   const timeoutMs = options.timeoutMs ?? 10_000
   const fetchImpl = options.fetchImpl ?? fetch
   const jar = options.jar ?? createCookieJar()
+  /** 网关实际下发的会话 Cookie 名;登录前为 null,默认名作为无响应时的兼容回退 */
+  let sessionCookieName: string | null = null
+
+  function resolveSessionCookie(): CookieRecord | null {
+    if (sessionCookieName !== null) {
+      const tracked = jar.get(sessionCookieName)
+      if (tracked) return tracked
+      sessionCookieName = null
+    }
+    const legacy = jar.get(COOKIE_NAME)
+    return legacy
+  }
+
+  function trackSessionCookie(setCookies: string[]): boolean {
+    const candidates: CookieRecord[] = []
+    for (const header of setCookies) {
+      const record = parseSetCookie(header)
+      if (!record || record.value === '') continue
+      if (!record.attributes.split(';').some((attr) => attr.trim().toLowerCase() === 'httponly')) {
+        continue
+      }
+      const stored = jar.get(record.name)
+      if (stored && stored.value === record.value) {
+        candidates.push(record)
+      }
+    }
+    // 网关登录 200 只下发一个 HttpOnly 会话 Cookie；多个候选时不做猜测。
+    if (candidates.length !== 1) return false
+    sessionCookieName = candidates[0]!.name
+    return true
+  }
 
   function setCookieHeaders(response: Response): string[] {
     // undici 支持 getSetCookie();退化路径用原始头拆分
@@ -140,7 +176,7 @@ export function createGatewayClient(options: GatewayClientOptions): GatewayClien
   async function request(
     path: string,
     init: { method: 'GET' | 'POST'; body?: unknown }
-  ): Promise<GatewayResult<{ status: number; json: unknown }>> {
+  ): Promise<GatewayResult<{ status: number; json: unknown; setCookies: string[] }>> {
     const headers: Record<string, string> = { accept: 'application/json' }
     if (init.method === 'POST') headers['content-type'] = 'application/json'
     const cookieHeader = jar.header()
@@ -154,7 +190,8 @@ export function createGatewayClient(options: GatewayClientOptions): GatewayClien
         ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
         signal: AbortSignal.timeout(timeoutMs)
       })
-      jar.store(setCookieHeaders(response))
+      const setCookies = setCookieHeaders(response)
+      jar.store(setCookies)
       let json: unknown = null
       try {
         const text = await response.text()
@@ -162,7 +199,7 @@ export function createGatewayClient(options: GatewayClientOptions): GatewayClien
       } catch {
         json = null
       }
-      return { ok: true, value: { status: response.status, json } }
+      return { ok: true, value: { status: response.status, json, setCookies } }
     } catch (error) {
       return {
         ok: false,
@@ -194,7 +231,17 @@ export function createGatewayClient(options: GatewayClientOptions): GatewayClien
 
   const client: GatewayClient = {
     jar,
-    hasSession: () => jar.get(COOKIE_NAME) !== null,
+    hasSession: () => resolveSessionCookie() !== null,
+    sessionCookie() {
+      const record = resolveSessionCookie()
+      return record ? { name: record.name, value: record.value, expiresAt: record.expiresAt } : null
+    },
+    adoptSessionCookie(name) {
+      const record = jar.get(name)
+      if (record === null) return false
+      sessionCookieName = record.name
+      return true
+    },
 
     async login(input) {
       const result = await request('/login/auth', {
@@ -209,8 +256,8 @@ export function createGatewayClient(options: GatewayClientOptions): GatewayClien
       const { status, json } = result.value
       if (status === 200) {
         const otpVerified = !(input.otp === undefined && input.backupCode === undefined)
-        // 200 但无 Cookie = 协议异常(应带 Set-Cookie)
-        if (!client.hasSession()) {
+        // 200 但无会话 Cookie = 协议异常(应带 Set-Cookie)
+        if (!trackSessionCookie(result.value.setCookies)) {
           return {
             ok: false,
             status,
@@ -227,6 +274,7 @@ export function createGatewayClient(options: GatewayClientOptions): GatewayClien
     async logout() {
       const result = await request('/login/logout', { method: 'POST', body: {} })
       jar.clear()
+      sessionCookieName = null
       if (!result.ok) return result
       const { status, json } = result.value
       if (status === 200) return { ok: true, value: null }

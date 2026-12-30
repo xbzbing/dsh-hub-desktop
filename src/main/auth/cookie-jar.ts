@@ -1,7 +1,7 @@
 /**
  *
  * 手写而非依赖 fetch 的自动 Cookie 管理:
- * - 会话 Cookie `dsh_auth` 是 HttpOnly 的,必须由主进程显式持有并注入分区;
+ * - 会话 Cookie(网关默认 `dsh_auth`,可自定义)是 HttpOnly 的,必须由主进程显式持有并注入分区;
  * - 请求显式带 Cookie 头,响应显式解析 Set-Cookie(禁用自动重定向与隐式状态)。
  */
 

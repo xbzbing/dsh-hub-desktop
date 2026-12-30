@@ -9,12 +9,18 @@ import { InstanceStoreError } from '../registry/instance-store'
 import type { AuthRegistry } from '../auth/auth-registry'
 import type { Vault } from '../vault/vault'
 import type { AuditEntry } from '../audit/audit-log'
-import { parseId, probeWithStoredPassword, type IpcWrap, type StoredLoginMemory } from './ipc-utils'
+import {
+  parseId,
+  probeWithStoredPassword,
+  resolveSessionCookieName,
+  type IpcWrap,
+  type StoredLoginMemory
+} from './ipc-utils'
 
 export interface AuthHandlerDeps {
   auth: AuthRegistry
   vault: Vault
-  clearPartitionSession?: (instanceId: string) => Promise<void>
+  clearPartitionSession?: (instanceId: string, cookieName?: string) => Promise<void>
   audit?: (entry: AuditEntry) => void
 }
 
@@ -134,6 +140,7 @@ export function registerAuthHandlers(deps: AuthHandlerDeps, wrap: IpcWrap): Auth
         // 分区 Cookie 与 vault 会话清理完成后窗口才结束。
         deps.auth.beginLogout(instanceId)
         try {
+          const sessionCookieName = await resolveSessionCookieName(deps, instanceId)
           const snapshot = await deps.auth.logout(instanceId)
           // 「登出 → 任何探测」会立刻用已存密码复活会话。手动登录成功才解除。
           memory.logoutSuppressed.add(instanceId)
@@ -141,7 +148,8 @@ export function registerAuthHandlers(deps: AuthHandlerDeps, wrap: IpcWrap): Auth
           // 但失败必须留痕——console 记原因，审计把 cookie-cleared 如实标 failed。
           let cookieCleared = true
           try {
-            await deps.clearPartitionSession?.(instanceId)
+            if (sessionCookieName === null) await deps.clearPartitionSession?.(instanceId)
+            else await deps.clearPartitionSession?.(instanceId, sessionCookieName)
           } catch (error) {
             cookieCleared = false
             console.error('[ipc] 登出时清理分区会话失败：', instanceId, error)

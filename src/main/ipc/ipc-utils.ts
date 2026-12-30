@@ -195,6 +195,26 @@ export interface StoredLoginMemory {
   logoutSuppressed: Set<string>
 }
 
+/**
+ * 取得清理分区会话时要删除的 Cookie 名：优先使用认证客户端当前会话，
+ * 无客户端时回退到保险库中保存的会话记录；读取失败按无会话处理。
+ */
+export async function resolveSessionCookieName(
+  deps: {
+    auth: Pick<AuthRegistry, 'sessionCookie'>
+    vault: Pick<Vault, 'getSession'>
+  },
+  instanceId: string
+): Promise<string | null> {
+  const current = deps.auth.sessionCookie(instanceId)?.name ?? null
+  if (current !== null) return current
+  try {
+    return (await deps.vault.getSession(instanceId))?.name ?? null
+  } catch {
+    return null
+  }
+}
+
 /** 认证状态快照（可空）；静默登录与探测共用这一别名，避免重复展开返回类型。 */
 type AuthState = Awaited<ReturnType<AuthRegistry['stateOf']>>
 
