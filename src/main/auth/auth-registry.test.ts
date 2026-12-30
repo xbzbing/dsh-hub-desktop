@@ -34,6 +34,7 @@ function fakeClient(): AuthClient {
     logout: vi.fn(async () => initialState()),
     hasSession: () => false,
     sessionCookie: () => null,
+    adoptSessionCookie: () => false,
     tick: () => initialState()
   }
 }

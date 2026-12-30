@@ -31,6 +31,7 @@ import { listLocalSpaces, trashLocalSpaceDir } from './local-runtime/local-space
 import type { SshTunnelManager } from './transport/ssh-tunnel'
 import type { HttpEndpointManager } from './transport/http-endpoint'
 import { buildOpenViewPlan, classifyViewResponse } from './webview/open-view-plan'
+import { createInternalRequestTracker } from './internal-request'
 import { planPartitionClear } from './webview/partition-clear-plan'
 import {
   createOncePerSession,
@@ -544,8 +545,13 @@ void app.whenReady().then(async () => {
           installIntercept: (win) => {
             const targetSession = win.webContents.session
             if (!shouldInstallIntercept(targetSession)) return
+            const internalRequests = createInternalRequestTracker()
+            targetSession.webRequest.onBeforeSendHeaders((details, callback) => {
+              internalRequests.track(details)
+              callback({ requestHeaders: details.requestHeaders })
+            })
             targetSession.webRequest.onHeadersReceived((details, callback) => {
-              if ((details.webContentsId ?? 0) <= 0) {
+              if (internalRequests.isInternal(details.id)) {
                 callback({})
                 return
               }
@@ -580,6 +586,10 @@ void app.whenReady().then(async () => {
               }
               callback({ responseHeaders: details.responseHeaders ?? {} })
             })
+            targetSession.webRequest.onCompleted((details) => internalRequests.release(details.id))
+            targetSession.webRequest.onErrorOccurred((details) =>
+              internalRequests.release(details.id)
+            )
           }
         },
         {

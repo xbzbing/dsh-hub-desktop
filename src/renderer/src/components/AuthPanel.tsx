@@ -225,7 +225,12 @@ export default function AuthPanel(): ReactNode {
         ? await BRIDGE.auth.loginStored(target.id, code)
         : await BRIDGE.auth.login(target.id, effectivePassword, code)
       const value = result.ok ? result.value : null
-      if (value?.phase === 'connected') {
+      const succeeded =
+        value !== null &&
+        value.phase === 'connected' &&
+        value.message === null &&
+        value.lastErrorCode === null
+      if (succeeded && value) {
         setModel((current) => applyAuthSnapshot(endRelogin(current), target.id, value))
       } else if (value) {
         setModel((current) => applyAuthSnapshot(current, target.id, value))
@@ -234,7 +239,7 @@ export default function AuthPanel(): ReactNode {
       }
       // 登录成功时主进程已把密码写入保险库（写盘在 IPC 返回前完成），这里就地刷新
       // 「凭据存储」，否则详情页要等到重新挂载才显示「已记住」。
-      if (value?.phase === 'connected') {
+      if (succeeded) {
         if (relogin) refreshWorkspaceAfterRelogin(target.id)
         await refreshVault()
       }

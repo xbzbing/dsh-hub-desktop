@@ -311,7 +311,7 @@ describe('AuthClient（/ 编排）', () => {
     })
   })
 
-  it('从 vault 恢复的自定义会话 Cookie 可被识别并静默恢复', async () => {
+  it('从 vault 恢复的自定义会话 Cookie 显式登记后可识别并静默恢复', async () => {
     const jar = createCookieJar()
     jar.store(['dsh_auth_3081=restored; Path=/; HttpOnly; SameSite=Strict'])
     const fetchImpl = fakeFetch((url) =>
@@ -328,9 +328,62 @@ describe('AuthClient（/ 编排）', () => {
       jar,
       fetchImpl
     })
+    expect(client.adoptSessionCookie('dsh_auth_3081')).toBe(true)
     await client.probeAndRestore()
     expect(client.state().phase).toBe('connected')
     expect(client.sessionCookie()?.name).toBe('dsh_auth_3081')
+  })
+
+  it('未显式登记的非默认 Cookie 不会被猜成会话 Cookie', async () => {
+    const jar = createCookieJar()
+    jar.store(['theme=dark; Path=/', 'locale=zh; Path=/'])
+    const client = createAuthClient({
+      instanceId: 'i1',
+      endpointUrl: 'https://gw/dsh',
+      jar,
+      fetchImpl: fakeFetch(() => htmlResponse(302, '', '/login'))
+    })
+    expect(client.hasSession()).toBe(false)
+    expect(client.sessionCookie()).toBeNull()
+  })
+
+  it('登录响应含多个 Cookie 时只选择带 HttpOnly 的会话', async () => {
+    const client = createAuthClient({
+      instanceId: 'i1',
+      endpointUrl: 'https://gw/dsh',
+      fetchImpl: fakeFetch((url) => {
+        if (!url.includes('/login/auth')) return htmlResponse(302, '', '/login')
+        const response = jsonResponse(200, { ok: true })
+        response.headers.append(
+          'set-cookie',
+          'dsh_auth_3081=fresh; Path=/; HttpOnly; SameSite=Strict'
+        )
+        response.headers.append('set-cookie', 'theme=dark; Path=/')
+        return response
+      })
+    })
+    await client.probeAndRestore()
+    const state = await client.login('pw')
+    expect(state.phase).toBe('connected')
+    expect(client.sessionCookie()?.name).toBe('dsh_auth_3081')
+  })
+
+  it('多个 HttpOnly Cookie 无法唯一确定会话名时不猜测', async () => {
+    const client = createAuthClient({
+      instanceId: 'i1',
+      endpointUrl: 'https://gw/dsh',
+      fetchImpl: fakeFetch((url) => {
+        if (!url.includes('/login/auth')) return htmlResponse(302, '', '/login')
+        const response = jsonResponse(200, { ok: true })
+        response.headers.append('set-cookie', 'dsh_auth_3081=a; Path=/; HttpOnly')
+        response.headers.append('set-cookie', 'prefs=b; Path=/; HttpOnly')
+        return response
+      })
+    })
+    await client.probeAndRestore()
+    const state = await client.login('pw')
+    expect(state.phase).not.toBe('connected')
+    expect(client.sessionCookie()).toBeNull()
   })
 
   it('仅登录成功触发 onLoginSucceeded(失败不触发；回调时罐中已是新会话)', async () => {
@@ -383,13 +436,57 @@ describe('AuthClient（/ 编排）', () => {
     })
     await client.probeAndRestore()
     expect(client.state().phase).toBe('connected')
-    expect((await client.login('wrong')).lastErrorCode).toBe('invalid-credentials')
+    const wrong = await client.login('wrong')
+    expect(wrong.phase).toBe('connected')
+    expect(wrong.lastErrorCode).toBe('invalid-credentials')
     expect((await client.login('pw')).phase).toBe('await-otp')
     expect((await client.login('pw', '123456')).phase).toBe('connected')
     expect(client.sessionCookie()?.name).toBe('dsh_auth_3081')
   })
 
-  it('重登响应未设置会话时不能用旧 Cookie 判定成功', async () => {
+  it('已连接重登密码错误或网络失败时保留有效会话', async () => {
+    const jar = createCookieJar()
+    jar.store(['dsh_auth=old; Path=/; HttpOnly; SameSite=Strict'])
+    let networkFailure = false
+    const client = createAuthClient({
+      instanceId: 'i1',
+      endpointUrl: 'https://gw.example.com',
+      jar,
+      fetchImpl: fakeFetch((url) => {
+        if (url.endsWith('/login/auth')) {
+          if (networkFailure) throw new Error('connection reset')
+          return jsonResponse(401, { error: 'invalid-credentials' })
+        }
+        if (url.endsWith('/login-api/settings')) {
+          return jsonResponse(200, {
+            ok: true,
+            config: { 'dsh-auth-gateway': { otpEnabled: false } }
+          })
+        }
+        return new Response('<html></html>', {
+          status: 200,
+          headers: { 'content-type': 'text/html' }
+        })
+      })
+    })
+    await client.probeAndRestore()
+    expect(client.state().phase).toBe('connected')
+
+    const wrong = await client.login('bad')
+    expect(wrong.phase).toBe('connected')
+    expect(wrong.lastErrorCode).toBe('invalid-credentials')
+    expect(wrong.message).not.toBeNull()
+    expect(client.sessionCookie()?.value).toBe('old')
+
+    networkFailure = true
+    const network = await client.login('pw')
+    expect(network.phase).toBe('connected')
+    expect(network.lastErrorCode).toBe('network')
+    expect(network.message).toContain('网络错误')
+    expect(client.sessionCookie()?.value).toBe('old')
+  })
+
+  it('重登响应未设置会话时不能判定本次成功，保留旧会话并返回错误', async () => {
     const client = createAuthClient({
       instanceId: 'i1',
       endpointUrl: 'https://gw.example.com',
@@ -398,7 +495,10 @@ describe('AuthClient（/ 编排）', () => {
     client.jar.store(['dsh_auth=old; Path=/; HttpOnly'])
     await client.probeAndRestore()
     expect(client.state().phase).toBe('connected')
-    expect((await client.login('pw')).phase).not.toBe('connected')
+    const result = await client.login('pw')
+    expect(result.lastErrorCode).toBe('unexpected')
+    expect(result.message).toContain('缺少会话 Cookie')
+    expect(client.sessionCookie()?.value).toBe('old')
   })
 
   it('400 otp-required → await-otp(验证码阶段)', async () => {

@@ -28,9 +28,14 @@ const SESSION: StoredSession = {
   expiresAt: NOW + 86_400_000
 }
 
-const freshClient = (): { jar: ReturnType<typeof createCookieJar> } => ({
-  jar: createCookieJar(() => NOW)
-})
+const freshClient = (): {
+  jar: ReturnType<typeof createCookieJar>
+  adoptSessionCookie: (name: string) => boolean
+} => {
+  const jar = createCookieJar(() => NOW)
+  const adoptSessionCookie = vi.fn((name: string): boolean => jar.get(name) !== null)
+  return { jar, adoptSessionCookie }
+}
 
 describe('session-restore（/重启静默复用登录态）', () => {
   it('勾选且记录未过期 → 会话被恢复到 Cookie 罐', async () => {
@@ -43,6 +48,15 @@ describe('session-restore（/重启静默复用登录态）', () => {
     expect(client.jar.get('dsh_auth')?.value).toBe('sess-token')
     // 恢复后探测才会走 hasSession() 的静默分支
     expect(client.jar.header()).toContain('dsh_auth=sess-token')
+    expect(client.adoptSessionCookie).toHaveBeenCalledWith('dsh_auth')
+  })
+
+  it('恢复自定义 Cookie 名时显式告知客户端采用该会话名', async () => {
+    const { vault } = fakeVault({ session: { ...SESSION, name: 'dsh_auth_3081' } })
+    const client = freshClient()
+    expect(await restoreSessionFromVault({ vault, now: () => NOW }, 'i1', client)).toBe(true)
+    expect(client.adoptSessionCookie).toHaveBeenCalledWith('dsh_auth_3081')
+    expect(client.jar.get('dsh_auth_3081')?.value).toBe('sess-token')
   })
 
   it('未勾选「记住登录态」→ 不复用(与写入侧对称的前置条件)', async () => {

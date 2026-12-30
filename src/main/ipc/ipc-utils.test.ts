@@ -3,6 +3,7 @@ import {
   defaultVerifyExternalAccess,
   externalAccessToken,
   externalAccessUrl,
+  resolveSessionCookieName,
   tokenFromAccessUrl,
   upgradeEligibility,
   wrap
@@ -115,6 +116,37 @@ describe('upgradeEligibility', () => {
 
   it('非本地不可升级', () => {
     expect(upgradeEligibility(ssh, undefined)).toEqual({ canUpgrade: false, reason: 'not-local' })
+  })
+})
+
+describe('resolveSessionCookieName', () => {
+  it('优先使用认证客户端当前会话 Cookie 名', async () => {
+    const getSession = vi.fn(async () => null)
+    const auth = {
+      sessionCookie: () => ({ name: 'dsh_auth_3081', value: 'ticket', expiresAt: null })
+    }
+    expect(await resolveSessionCookieName({ auth, vault: { getSession } }, 'i1')).toBe(
+      'dsh_auth_3081'
+    )
+    expect(getSession).not.toHaveBeenCalled()
+  })
+
+  it('无认证客户端时回退保险库保存的会话记录', async () => {
+    const auth = { sessionCookie: () => null }
+    const vault = {
+      getSession: vi.fn(async () => ({ name: 'dsh_auth_3081', value: 'ticket', expiresAt: null }))
+    }
+    expect(await resolveSessionCookieName({ auth, vault }, 'i1')).toBe('dsh_auth_3081')
+  })
+
+  it('保险库读取异常时返回 null', async () => {
+    const auth = { sessionCookie: () => null }
+    const vault = {
+      getSession: vi.fn(async () => {
+        throw new Error('vault corrupt')
+      })
+    }
+    expect(await resolveSessionCookieName({ auth, vault }, 'i1')).toBeNull()
   })
 })
 

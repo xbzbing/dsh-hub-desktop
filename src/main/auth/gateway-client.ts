@@ -84,6 +84,8 @@ export interface GatewayClient {
   hasSession(): boolean
   /** 当前会话 Cookie(名称随网关配置变化);无会话返回 null */
   sessionCookie(): { name: string; value: string; expiresAt: number | null } | null
+  /** 显式记录从 vault 恢复的会话 Cookie 名称；仅当 Cookie 罐中存在该 Cookie 时生效 */
+  adoptSessionCookie(name: string): boolean
   login(input: LoginInput): Promise<GatewayResult<{ otpVerified: boolean }>>
   logout(): Promise<GatewayResult<null>>
   /** 静默恢复探测:带已存 Cookie 打 `GET /login-api/settings` */
@@ -141,30 +143,26 @@ export function createGatewayClient(options: GatewayClientOptions): GatewayClien
       sessionCookieName = null
     }
     const legacy = jar.get(COOKIE_NAME)
-    if (legacy) return legacy
-    // 从 vault 恢复的会话只注入一个 Cookie;仅在这种情况下按唯一 Cookie 识别其名称。
-    const names = jar
-      .describe()
-      .map((cookie) => cookie.name)
-      .filter((name) => jar.get(name) !== null)
-    if (names.length !== 1) return null
-    const recovered = jar.get(names[0] as string)
-    if (!recovered) return null
-    sessionCookieName = recovered.name
-    return recovered
+    return legacy
   }
 
   function trackSessionCookie(setCookies: string[]): boolean {
-    for (const header of [...setCookies].reverse()) {
+    const candidates: CookieRecord[] = []
+    for (const header of setCookies) {
       const record = parseSetCookie(header)
       if (!record || record.value === '') continue
+      if (!record.attributes.split(';').some((attr) => attr.trim().toLowerCase() === 'httponly')) {
+        continue
+      }
       const stored = jar.get(record.name)
       if (stored && stored.value === record.value) {
-        sessionCookieName = record.name
-        return true
+        candidates.push(record)
       }
     }
-    return false
+    // 网关登录 200 只下发一个 HttpOnly 会话 Cookie；多个候选时不做猜测。
+    if (candidates.length !== 1) return false
+    sessionCookieName = candidates[0]!.name
+    return true
   }
 
   function setCookieHeaders(response: Response): string[] {
@@ -237,6 +235,12 @@ export function createGatewayClient(options: GatewayClientOptions): GatewayClien
     sessionCookie() {
       const record = resolveSessionCookie()
       return record ? { name: record.name, value: record.value, expiresAt: record.expiresAt } : null
+    },
+    adoptSessionCookie(name) {
+      const record = jar.get(name)
+      if (record === null) return false
+      sessionCookieName = record.name
+      return true
     },
 
     async login(input) {

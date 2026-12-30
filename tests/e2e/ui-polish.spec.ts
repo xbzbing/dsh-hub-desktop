@@ -852,7 +852,15 @@ test('工作区返回详情后，主进程 401 探测不会再触发登录弹窗
   const server = createServer((req, res) => {
     if (req.url === '/login') {
       res.writeHead(200, { 'content-type': 'text/html' })
-      res.end('<title>gateway</title>')
+      res.end('<title>gateway</title><script>navigator.serviceWorker.register("/sw.js")</script>')
+    } else if (req.url === '/sw.js') {
+      res.writeHead(200, { 'content-type': 'application/javascript' })
+      res.end(
+        "self.addEventListener('install', e => self.skipWaiting()); self.addEventListener('activate', e => e.waitUntil(self.clients.claim())); self.addEventListener('message', e => { e.waitUntil(fetch('/api-auth').then(r => e.source.postMessage({ status: r.status }))) })"
+      )
+    } else if (req.url === '/api-auth') {
+      res.writeHead(401, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ error: 'unauthenticated' }))
     } else if (req.headers.accept?.includes('text/html')) {
       res.writeHead(302, { location: '/login' })
       res.end()
@@ -895,7 +903,43 @@ test('工作区返回详情后，主进程 401 探测不会再触发登录弹窗
       }
     }, id)
     expect(signals).toBe(0)
-    await win.getByTestId('login-btn').click()
+    await win.evaluate((instanceId) => {
+      const state = { count: 0, stop: null as (() => void) | null }
+      state.stop = window.dshHub.auth.onSignal((event) => {
+        if (event.instanceId === instanceId) state.count += 1
+      })
+      ;(window as unknown as { __swAuthSignals?: typeof state }).__swAuthSignals = state
+    }, id)
+    const swResult = await app.evaluate(async ({ BrowserWindow }, endpointPort) => {
+      const workspace = BrowserWindow.getAllWindows()
+        .flatMap((candidate) => candidate.contentView.children)
+        .find((child) => {
+          const wc = (child as { webContents?: { getURL?: () => string } }).webContents
+          return wc?.getURL?.().startsWith('http://127.0.0.1:' + endpointPort + '/')
+        }) as
+        { webContents?: { executeJavaScript?: (code: string) => Promise<unknown> } } | undefined
+      if (!workspace) return 'no-workspace'
+      const script =
+        "new Promise((resolve) => { navigator.serviceWorker.ready.then((registration) => { const worker = registration.active; if (!worker) return resolve('no-active'); const timer = setTimeout(() => resolve('timeout'), 5000); navigator.serviceWorker.addEventListener('message', (event) => { clearTimeout(timer); resolve(event.data) }, { once: true }); worker.postMessage('auth-probe') }).catch((error) => resolve('error:' + error.message)) })"
+      return await workspace?.webContents?.executeJavaScript?.(script)
+    }, address.port)
+    expect(swResult).toEqual({ status: 401 })
+    await expect
+      .poll(() =>
+        win.evaluate(
+          () =>
+            (window as unknown as { __swAuthSignals?: { count: number } }).__swAuthSignals?.count ??
+            -1
+        )
+      )
+      .toBeGreaterThan(0)
+    await win.evaluate(() => {
+      const state = (window as unknown as { __swAuthSignals?: { stop: (() => void) | null } })
+        .__swAuthSignals
+      state?.stop?.()
+      delete (window as unknown as { __swAuthSignals?: unknown }).__swAuthSignals
+    })
+    // Service Worker 发出的认证信号经拦截层送达 Hub，按既有逻辑打开认证面板。
     await expect(win.getByTestId('auth-panel')).toBeVisible()
     await win.keyboard.press('Escape')
     await win.evaluate((instanceId) => window.dshHub.auth.probe(instanceId), id)
@@ -1054,6 +1098,11 @@ test('已连接时点「重新登录」不被探测结果自动关闭', async ()
     if (url.pathname.endsWith('/login/auth') && req.method === 'POST') {
       submissions += 1
       if (submissions === 2) {
+        res.writeHead(401, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ error: 'invalid-credentials' }))
+        return
+      }
+      if (submissions === 3) {
         res.writeHead(400, { 'content-type': 'application/json' })
         res.end(JSON.stringify({ error: 'otp-required' }))
         return
@@ -1111,11 +1160,17 @@ test('已连接时点「重新登录」不被探测结果自动关闭', async ()
     // 提交后关闭面板，仍处于已连接态
     await win.getByTestId('auth-password').fill('pw5678')
     await win.getByTestId('auth-submit').click()
+    // 错误密码：真实会话仍有效，按钮与相位保持已连接，面板不关闭并显示错误。
+    await expect(win.getByTestId('auth-message')).toContainText('账号或验证码错误')
+    await expect(win.getByTestId('auth-panel')).toBeVisible()
+    await expect(win.getByTestId('login-btn')).toContainText('重新登录')
+    // 再次提交触发 OTP，完成后才关闭面板。
+    await win.getByTestId('auth-submit').click()
     await expect(win.getByTestId('auth-otp')).toBeVisible()
     await win.getByTestId('auth-otp').fill('654321')
     await win.getByTestId('auth-submit').click()
     await expect(win.getByTestId('auth-panel')).toBeHidden({ timeout: 10_000 })
-    expect(submissions).toBe(3)
+    expect(submissions).toBe(4)
     await expect(win.getByTestId('login-btn')).toContainText('重新登录')
   } finally {
     server.close()

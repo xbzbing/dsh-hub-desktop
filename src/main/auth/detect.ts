@@ -154,7 +154,7 @@ export interface DetectOptions {
   /** 端点 scheme（http 明文 / https） */
   scheme?: EndpointScheme
   /**
-   * 已有会话的 Cookie 头（`dsh_auth=...`）。
+   * 已有会话的 Cookie 头（名称由网关 `cookieName` 决定，默认 `dsh_auth`）。
    *
    * **必须带**:网关 `Gateway#route` 的判定是**有序门禁** —— 先 `!isValid(token)` → `302 <base>/login`,
    * 之后才轮到 `isNeedsOnboarding` → `302 /onboarding`、`isOTPVerified` → `302 /otp/verify`

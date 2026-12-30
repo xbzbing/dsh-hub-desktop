@@ -57,6 +57,8 @@ export interface AuthClient {
   hasSession(): boolean
   /** 当前会话 Cookie(名称随网关配置变化);无会话返回 null */
   sessionCookie(): { name: string; value: string; expiresAt: number | null } | null
+  /** 显式记录从 vault 恢复的会话 Cookie 名称；仅当 Cookie 罐中存在该 Cookie 时生效 */
+  adoptSessionCookie(name: string): boolean
   /** 刷新锁定剩余量(供 UI 倒计时调用;锁定由 backoff 单一计时来源派生) */
   tick(): AuthState
 }
@@ -110,6 +112,7 @@ export function createAuthClient(options: AuthClientOptions): AuthClient {
     state: () => syncLock(),
     hasSession: () => gateway.hasSession(),
     sessionCookie: () => gateway.sessionCookie(),
+    adoptSessionCookie: (name) => gateway.adoptSessionCookie(name),
 
     async probeAndRestore() {
       apply({ type: 'probe-started' })
@@ -186,11 +189,8 @@ export function createAuthClient(options: AuthClientOptions): AuthClient {
     async login(password, otp) {
       const current = syncLock()
       if (!backoff.canAttempt() || current.lockedForMs > 0) return current
-      if (current.phase === 'connected') {
-        state = transition(current, { type: 'session-absent' }).state
-      } else if (!canSubmit(current)) {
-        return current
-      }
+      if (current.phase !== 'connected' && !canSubmit(current)) return current
+      const wasConnected = current.phase === 'connected'
       const result = await gateway.login({ password, ...(otp === undefined ? {} : { otp }) })
       if (result.ok) {
         backoff.recordSuccess()
@@ -198,6 +198,11 @@ export function createAuthClient(options: AuthClientOptions): AuthClient {
         // 罐中此时已持有新会话 Cookie（gateway.login 在返回前完成 store）
         options.onLoginSucceeded?.()
         return next
+      }
+      const failureEvent = eventFromFailure(result)
+      if (wasConnected && failureEvent.type === 'failed') {
+        // 已连接状态下的网络/未知错误不改变真实会话相位，只把错误交给面板展示。
+        return publish({ ...current, message: result.message, lastErrorCode: result.code })
       }
       return handleFailure(result)
     },

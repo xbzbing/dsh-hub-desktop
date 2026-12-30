@@ -45,7 +45,7 @@ export function sessionCookieHeader(
 export async function restoreSessionFromVault(
   deps: SessionRestoreDeps,
   instanceId: string,
-  client: Pick<AuthClient, 'jar'>
+  client: Pick<AuthClient, 'jar' | 'adoptSessionCookie'>
 ): Promise<boolean> {
   const now = deps.now ?? (() => Date.now())
   try {
@@ -60,10 +60,10 @@ export async function restoreSessionFromVault(
     }
 
     // 内存态比落盘态新:已有同名 Cookie 就不覆盖
-    if (client.jar.get(stored.name) !== null) return true
-
-    client.jar.store([sessionCookieHeader(stored, now)])
-    return client.jar.get(stored.name) !== null
+    if (client.jar.get(stored.name) === null) {
+      client.jar.store([sessionCookieHeader(stored, now)])
+    }
+    return client.jar.get(stored.name) !== null && client.adoptSessionCookie(stored.name)
   } catch (error) {
     console.error('[session-restore] 复用已记住的登录态失败：', error)
     return false
