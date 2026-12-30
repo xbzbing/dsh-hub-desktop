@@ -545,6 +545,10 @@ void app.whenReady().then(async () => {
             const targetSession = win.webContents.session
             if (!shouldInstallIntercept(targetSession)) return
             targetSession.webRequest.onHeadersReceived((details, callback) => {
+              if ((details.webContentsId ?? 0) <= 0) {
+                callback({})
+                return
+              }
               // 默认 '/' 只能匹配根路径实例,带路径的实例(如 /dsh)永不产生信号
               const signal = classifyViewResponse(plan, {
                 statusCode: details.statusCode,
@@ -557,7 +561,9 @@ void app.whenReady().then(async () => {
                   void authProbeController
                     ?.probe(instance.id)
                     .then((state) => {
-                      if (state?.phase === 'connected') workspaceHost.reload()
+                      if (state?.phase !== 'connected') return
+                      const cookie = auth?.sessionCookie(instance.id)
+                      if (cookie) return workspaceHost.reloadSession(instance.id, cookie)
                     })
                     .catch((error: unknown) => console.error('[main] 静默重探失败：', error))
                     .finally(() => reprobeInFlight.delete(instance.id))

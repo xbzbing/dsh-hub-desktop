@@ -154,16 +154,17 @@ export function createGatewayClient(options: GatewayClientOptions): GatewayClien
     return recovered
   }
 
-  function trackSessionCookie(setCookies: string[]): void {
+  function trackSessionCookie(setCookies: string[]): boolean {
     for (const header of [...setCookies].reverse()) {
       const record = parseSetCookie(header)
       if (!record || record.value === '') continue
       const stored = jar.get(record.name)
       if (stored && stored.value === record.value) {
         sessionCookieName = record.name
-        return
+        return true
       }
     }
+    return false
   }
 
   function setCookieHeaders(response: Response): string[] {
@@ -251,9 +252,8 @@ export function createGatewayClient(options: GatewayClientOptions): GatewayClien
       const { status, json } = result.value
       if (status === 200) {
         const otpVerified = !(input.otp === undefined && input.backupCode === undefined)
-        trackSessionCookie(result.value.setCookies)
         // 200 但无会话 Cookie = 协议异常(应带 Set-Cookie)
-        if (!client.hasSession()) {
+        if (!trackSessionCookie(result.value.setCookies)) {
           return {
             ok: false,
             status,

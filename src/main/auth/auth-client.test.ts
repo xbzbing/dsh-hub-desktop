@@ -133,6 +133,21 @@ describe('AuthClient（/ 编排）', () => {
     expect(client.state().needsOnboarding).toBe(false)
   })
 
+  it('settings 200 但入口返回 401 JSON 时仍须重新登录', async () => {
+    const client = createAuthClient({
+      instanceId: 'i1',
+      endpointUrl: 'https://gw.example.com',
+      fetchImpl: fakeFetch((url) =>
+        url.endsWith('/login-api/settings')
+          ? jsonResponse(200, { ok: true })
+          : jsonResponse(401, { error: 'unauthenticated' })
+      )
+    })
+    client.jar.store(['dsh_auth=old; Path=/; HttpOnly'])
+    await client.probeAndRestore()
+    expect(client.state().phase).toBe('await-credentials')
+  })
+
   it('settings 200 但页面 302 → /login 时不得进入 connected', async () => {
     // settings 端点无需会话即返回 200;会话失效的唯一证据是页面重定向到登录页。
     const jar = {
@@ -350,6 +365,40 @@ describe('AuthClient（/ 编排）', () => {
     expect(onLoginSucceeded).toHaveBeenCalledTimes(1)
     // 回调时刻罐里已是登录响应写入的新会话，可供工作区刷新直接读取
     expect(jarHeaderAtCallback).toEqual(['dsh_auth=new'])
+  })
+
+  it('已连接时重登仍须提交并处理拒绝、OTP 和新会话', async () => {
+    const responses = [
+      jsonResponse(401, { error: 'invalid-credentials' }),
+      jsonResponse(400, { error: 'otp-required' }),
+      jsonResponse(200, { ok: true }, 'dsh_auth_3081=fresh; Path=/; HttpOnly')
+    ]
+    const client = createAuthClient({
+      instanceId: 'i1',
+      endpointUrl: 'https://gw.example.com',
+      fetchImpl: fakeFetch((url) => {
+        if (!url.endsWith('/login/auth')) return htmlResponse(200, '')
+        return responses.shift() ?? jsonResponse(500, {})
+      })
+    })
+    await client.probeAndRestore()
+    expect(client.state().phase).toBe('connected')
+    expect((await client.login('wrong')).lastErrorCode).toBe('invalid-credentials')
+    expect((await client.login('pw')).phase).toBe('await-otp')
+    expect((await client.login('pw', '123456')).phase).toBe('connected')
+    expect(client.sessionCookie()?.name).toBe('dsh_auth_3081')
+  })
+
+  it('重登响应未设置会话时不能用旧 Cookie 判定成功', async () => {
+    const client = createAuthClient({
+      instanceId: 'i1',
+      endpointUrl: 'https://gw.example.com',
+      fetchImpl: fakeFetch(() => jsonResponse(200, { ok: true }))
+    })
+    client.jar.store(['dsh_auth=old; Path=/; HttpOnly'])
+    await client.probeAndRestore()
+    expect(client.state().phase).toBe('connected')
+    expect((await client.login('pw')).phase).not.toBe('connected')
   })
 
   it('400 otp-required → await-otp(验证码阶段)', async () => {

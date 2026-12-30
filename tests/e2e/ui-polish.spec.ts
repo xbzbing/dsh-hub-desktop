@@ -848,15 +848,80 @@ test('认证链路:按钮状态化 + 密码屏/OTP 屏 + 无 OTP 直连 + pill h
   }
 })
 
+test('工作区返回详情后，主进程 401 探测不会再触发登录弹窗', async () => {
+  const server = createServer((req, res) => {
+    if (req.url === '/login') {
+      res.writeHead(200, { 'content-type': 'text/html' })
+      res.end('<title>gateway</title>')
+    } else if (req.headers.accept?.includes('text/html')) {
+      res.writeHead(302, { location: '/login' })
+      res.end()
+    } else {
+      res.writeHead(401, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ error: 'unauthenticated' }))
+    }
+  })
+  await new Promise<void>((ready) => server.listen(0, '127.0.0.1', ready))
+  try {
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('无测试端口')
+    const id = await win.evaluate(async (port) => {
+      const result = await window.dshHub.instances.create({
+        transport: 'http',
+        name: '分区探测实例',
+        authMode: 'gateway',
+        endpointUrl: `http://127.0.0.1:${port}`
+      })
+      if (!result.ok) throw new Error(result.message)
+      return result.value.id
+    }, address.port)
+    await win.reload()
+    await backToOverview(win)
+    await win.getByTestId('instances-table').getByText('分区探测实例', { exact: true }).click()
+    await win.getByTestId('open-view-btn').click()
+    await win.getByTestId('workspace-back-btn').click()
+    await expect(win.getByTestId('view-detail')).toBeVisible()
+    const signals = await win.evaluate(async (instanceId) => {
+      let count = 0
+      const stop = window.dshHub.auth.onSignal((event) => {
+        if (event.instanceId === instanceId) count += 1
+      })
+      try {
+        const result = await window.dshHub.auth.probe(instanceId)
+        if (!result.ok) throw new Error(result.message)
+        return count
+      } finally {
+        stop()
+      }
+    }, id)
+    expect(signals).toBe(0)
+    await win.getByTestId('login-btn').click()
+    await expect(win.getByTestId('auth-panel')).toBeVisible()
+    await win.keyboard.press('Escape')
+    await win.evaluate((instanceId) => window.dshHub.auth.probe(instanceId), id)
+    await expect(win.getByTestId('auth-panel')).toBeHidden()
+  } finally {
+    server.close()
+  }
+})
+
 test('从已连接的工作区重新登录成功后自动重开工作区', async () => {
   // 有状态假网关：带 cookie 且会话有效时 GET / 返回 200 受保护页面（工作区正常展示）；
   // gate.authed 置回 false 模拟远端 dsh 重启导致会话失效，此后探测回落到登录态。
   const gate = { authed: false }
+  let loginRequests = 0
+  let cookieName = 'dsh_auth'
+  let reopenedWithNewSession = false
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://x')
-    const hasCookie = (req.headers.cookie ?? '').includes('dsh_auth=')
+    const hasCookie = (req.headers.cookie ?? '')
+      .split('; ')
+      .includes(`${cookieName}=session${loginRequests}`)
     if (url.pathname === '/' || url.pathname === '/dsh' || url.pathname === '/dsh/') {
       if (hasCookie && gate.authed) {
+        if (loginRequests === 2 && req.headers.accept?.includes('text/html')) {
+          reopenedWithNewSession = true
+        }
         res.writeHead(200, { 'content-type': 'text/html' })
         res.end('<!doctype html><title>ws</title><p>authed workspace</p>')
         return
@@ -876,10 +941,11 @@ test('从已连接的工作区重新登录成功后自动重开工作区', async
       return
     }
     if (url.pathname.endsWith('/login/auth') && req.method === 'POST') {
+      loginRequests += 1
       gate.authed = true
       res.writeHead(200, {
         'content-type': 'application/json',
-        'set-cookie': 'dsh_auth=ticket123; Path=/; HttpOnly'
+        'set-cookie': `${cookieName}=session${loginRequests}; Path=/; HttpOnly`
       })
       res.end(JSON.stringify({ ok: true }))
       return
@@ -936,6 +1002,7 @@ test('从已连接的工作区重新登录成功后自动重开工作区', async
 
     // 模拟远端 dsh 重启：现有会话失效，探测将回落到登录态。
     gate.authed = false
+    cookieName = 'dsh_auth_3081'
 
     // 从详情页触发重新登录：已连接态直接进入密码屏，用已存密码提交；登录成功后
     // 工作区应自动重开，无需再手动点「打开工作区」。
@@ -945,6 +1012,8 @@ test('从已连接的工作区重新登录成功后自动重开工作区', async
     await expect(win.getByTestId('auth-panel')).toBeHidden({ timeout: 10_000 })
     // 关键断言：出现工作区返回按钮 = 已自动回到工作区，而非停在详情页
     await expect(win.getByTestId('workspace-back-btn')).toBeVisible({ timeout: 20_000 })
+    expect(loginRequests).toBe(2)
+    await expect.poll(() => reopenedWithNewSession).toBe(true)
   } finally {
     server.close()
   }
@@ -954,6 +1023,7 @@ test('已连接时点「重新登录」不被探测结果自动关闭', async ()
   // 有状态假网关：登录成功后 settings 延迟 500ms 返回。修复前打开面板会先探测，
   // 密码屏短暂出现后由 connected 自动关闭；修复后已连接时直接进入密码屏并保持打开。
   const gate = { authed: false }
+  let submissions = 0
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://x')
     const hasCookie = (req.headers.cookie ?? '').includes('dsh_auth=')
@@ -982,6 +1052,12 @@ test('已连接时点「重新登录」不被探测结果自动关闭', async ()
       return
     }
     if (url.pathname.endsWith('/login/auth') && req.method === 'POST') {
+      submissions += 1
+      if (submissions === 2) {
+        res.writeHead(400, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ error: 'otp-required' }))
+        return
+      }
       gate.authed = true
       res.writeHead(200, {
         'content-type': 'application/json',
@@ -1035,7 +1111,11 @@ test('已连接时点「重新登录」不被探测结果自动关闭', async ()
     // 提交后关闭面板，仍处于已连接态
     await win.getByTestId('auth-password').fill('pw5678')
     await win.getByTestId('auth-submit').click()
+    await expect(win.getByTestId('auth-otp')).toBeVisible()
+    await win.getByTestId('auth-otp').fill('654321')
+    await win.getByTestId('auth-submit').click()
     await expect(win.getByTestId('auth-panel')).toBeHidden({ timeout: 10_000 })
+    expect(submissions).toBe(3)
     await expect(win.getByTestId('login-btn')).toContainText('重新登录')
   } finally {
     server.close()

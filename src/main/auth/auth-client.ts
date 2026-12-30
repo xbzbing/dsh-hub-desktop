@@ -135,7 +135,10 @@ export function createAuthClient(options: AuthClientOptions): AuthClient {
           }
           // settings 200 只说明该端点本身不需要会话；页面 302 → /login 才是会话失效的证据。
           // 在此消费该证据，否则会被误判为「已恢复」而跳过调用方的已存密码静默登录。
-          if (gate.mode === 'gateway' && gate.gatewayEvidence === 'login-page') {
+          if (
+            gate.mode === 'gateway' &&
+            (gate.gatewayEvidence === 'login-page' || gate.gatewayEvidence === 'api-401')
+          ) {
             apply({ type: 'probe-gateway' })
             apply({ type: 'session-absent' })
             return gate
@@ -181,7 +184,13 @@ export function createAuthClient(options: AuthClientOptions): AuthClient {
     },
 
     async login(password, otp) {
-      if (!backoff.canAttempt() || !canSubmit(syncLock())) return syncLock()
+      const current = syncLock()
+      if (!backoff.canAttempt() || current.lockedForMs > 0) return current
+      if (current.phase === 'connected') {
+        state = transition(current, { type: 'session-absent' }).state
+      } else if (!canSubmit(current)) {
+        return current
+      }
       const result = await gateway.login({ password, ...(otp === undefined ? {} : { otp }) })
       if (result.ok) {
         backoff.recordSuccess()
