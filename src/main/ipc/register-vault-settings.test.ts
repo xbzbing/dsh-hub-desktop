@@ -38,6 +38,7 @@ describe('registerIpc：vault 与偏好设置', () => {
   it('vault:status 返回降级与已记住实例', async () => {
     vaultFake['status']!.mockReturnValueOnce({ available: false, degraded: true, instanceCount: 2 })
     vaultFake['rememberedIds']!.mockReturnValueOnce(['a', 'b'])
+    vaultFake['hasPassword']!.mockImplementation((id: string) => id === 'a')
     vaultFake['policyIds']!.mockReturnValueOnce(['a', 'b', 'c'])
     vaultFake['getPolicy']!.mockReturnValue({ rememberPassword: true, rememberSession: false })
     const result = (await invoke('vault:status')) as {
@@ -46,6 +47,7 @@ describe('registerIpc：vault 与偏好设置', () => {
         available: boolean
         degraded: boolean
         rememberedInstances: string[]
+        rememberedPasswordInstances: string[]
         policies: Record<string, unknown>
       }
     }
@@ -54,6 +56,7 @@ describe('registerIpc：vault 与偏好设置', () => {
       available: false,
       degraded: true,
       rememberedInstances: ['a', 'b'],
+      rememberedPasswordInstances: ['a'],
       policies: {
         a: { rememberPassword: true, rememberSession: false },
         b: { rememberPassword: true, rememberSession: false },

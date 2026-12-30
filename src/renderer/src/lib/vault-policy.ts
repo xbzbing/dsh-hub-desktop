@@ -24,3 +24,15 @@ export function effectivePolicy(
 export function canSubmitPolicy(status: VaultStatusSnapshot | null, busy: boolean): boolean {
   return policyReady(status) && !busy
 }
+
+/** 该实例是否确实保存了可用密码：仅记住会话不能提供「使用已保存的密码登录」。 */
+export function storedPasswordAvailable(
+  status: VaultStatusSnapshot | null,
+  instanceId: string
+): boolean {
+  return (
+    status !== null &&
+    status.policies[instanceId]?.rememberPassword === true &&
+    status.rememberedPasswordInstances.includes(instanceId)
+  )
+}

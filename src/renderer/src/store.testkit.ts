@@ -52,7 +52,13 @@ function installGlobals(): void {
   sessionValues = {}
   vaultResult = {
     ok: true,
-    value: { available: true, degraded: false, rememberedInstances: [], policies: {} }
+    value: {
+      available: true,
+      degraded: false,
+      rememberedInstances: [],
+      rememberedPasswordInstances: [],
+      policies: {}
+    }
   }
 
   const media = {

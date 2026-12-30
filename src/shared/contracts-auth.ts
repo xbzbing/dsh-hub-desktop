@@ -59,6 +59,8 @@ export interface VaultStatusSnapshot {
   degraded: boolean
   /** 已记住凭据的实例 id */
   rememberedInstances: string[]
+  /** 其中确实保存了密码的实例 id(仅记住会话时不应显示「使用已保存的密码登录」) */
+  rememberedPasswordInstances: string[]
   /** 当前实例的勾选策略，用于避免以过时状态覆盖另一个开关。 */
   policies: Record<string, VaultPolicy>
 }

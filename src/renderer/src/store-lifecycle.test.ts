@@ -20,6 +20,7 @@ describe('store vault', () => {
         available: true,
         degraded: false,
         rememberedInstances: ['instance-1'],
+        rememberedPasswordInstances: [],
         policies: { 'instance-1': { rememberPassword: true, rememberSession: true } }
       }
     }
@@ -35,6 +36,7 @@ describe('store vault', () => {
         available: true,
         degraded: false,
         rememberedInstances: ['instance-1'],
+        rememberedPasswordInstances: [],
         policies: {}
       }
     }
