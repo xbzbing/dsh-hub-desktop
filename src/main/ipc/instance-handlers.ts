@@ -53,7 +53,7 @@ export interface InstanceHandlerDeps {
   promptBroker: PromptBroker
   externalDshScanner?: ExternalDshScanner
   verifyExternalAccess?: (url: string) => Promise<boolean>
-  clearPartitionSession?: (instanceId: string) => Promise<void>
+  clearPartitionSession?: (instanceId: string, cookieName?: string) => Promise<void>
   listLocalSpaces?: () => Promise<Array<{ id: string; sizeBytes: number; modifiedAt: string }>>
   trashLocalSpace?: (instanceId: string) => Promise<void>
   localHomePath?: (record: InstanceRecord) => string
@@ -308,6 +308,14 @@ export function registerInstanceHandlers(
           await deps.trashLocalSpace(instanceId)
         }
         deps.hideInstanceView?.()
+        let sessionCookieName = deps.auth.sessionCookie(instanceId)?.name ?? null
+        if (sessionCookieName === null) {
+          try {
+            sessionCookieName = (await deps.vault.getSession(instanceId))?.name ?? null
+          } catch {
+            sessionCookieName = null
+          }
+        }
         deps.auth.forget(instanceId)
         // 凭据/分区会话清理是尽力而为：单步失败只留痕，绝不阻断实例记录移除 ——
         // 否则 vault 落盘（Windows 上可能因文件占用/权限偶发失败）会让用户「删不掉实例」。
@@ -321,7 +329,11 @@ export function registerInstanceHandlers(
           .catch((error: unknown) =>
             console.error('[ipc] 删除时清理保险库条目失败：', instanceId, error)
           )
-        await deps.clearPartitionSession?.(instanceId).catch(() => undefined)
+        if (sessionCookieName === null) {
+          await deps.clearPartitionSession?.(instanceId).catch(() => undefined)
+        } else {
+          await deps.clearPartitionSession?.(instanceId, sessionCookieName).catch(() => undefined)
+        }
         return { removed: await store.remove(instanceId) }
       })
   )

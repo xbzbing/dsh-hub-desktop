@@ -100,7 +100,7 @@ export interface InstanceViewDeps {
 /** 认证通道依赖。 */
 export interface AuthDeps {
   auth: AuthRegistry
-  clearPartitionSession?: (instanceId: string) => Promise<void>
+  clearPartitionSession?: (instanceId: string, cookieName?: string) => Promise<void>
 }
 
 /** 保险库通道依赖。 */

@@ -33,6 +33,7 @@ function fakeClient(): AuthClient {
     login: vi.fn(async () => initialState()),
     logout: vi.fn(async () => initialState()),
     hasSession: () => false,
+    sessionCookie: () => null,
     tick: () => initialState()
   }
 }
@@ -143,6 +144,22 @@ describe('auth-registry（每实例客户端）', () => {
     })
     await registry.client('i1')
     expect(registry.sessionCookie('i1')).toBeNull()
+  })
+
+  it('sessionCookie 返回客户端当前的会话 Cookie 名(可自定义)', async () => {
+    const registry = createAuthRegistry({
+      resolveEndpoint: async () => 'https://gw',
+      factory: () => ({
+        ...fakeClient(),
+        sessionCookie: () => ({ name: 'dsh_auth_3081', value: 'ticket', expiresAt: null })
+      })
+    })
+    await registry.client('i1')
+    expect(registry.sessionCookie('i1')).toEqual({
+      name: 'dsh_auth_3081',
+      value: 'ticket',
+      expiresAt: null
+    })
   })
 
   it('restore 钩子在返回客户端之前被 await(重启静默复用的顺序前提)', async () => {

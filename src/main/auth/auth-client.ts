@@ -55,6 +55,8 @@ export interface AuthClient {
   logout(): Promise<AuthState>
   /** 是否持有会话 Cookie(不代表服务端仍有效) */
   hasSession(): boolean
+  /** 当前会话 Cookie(名称随网关配置变化);无会话返回 null */
+  sessionCookie(): { name: string; value: string; expiresAt: number | null } | null
   /** 刷新锁定剩余量(供 UI 倒计时调用;锁定由 backoff 单一计时来源派生) */
   tick(): AuthState
 }
@@ -107,6 +109,7 @@ export function createAuthClient(options: AuthClientOptions): AuthClient {
     backoff,
     state: () => syncLock(),
     hasSession: () => gateway.hasSession(),
+    sessionCookie: () => gateway.sessionCookie(),
 
     async probeAndRestore() {
       apply({ type: 'probe-started' })

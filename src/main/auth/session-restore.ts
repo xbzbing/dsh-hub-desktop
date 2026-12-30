@@ -23,7 +23,7 @@ export interface SessionRestoreDeps {
 
 /**
  * 把会话记录转成 `Set-Cookie` 头。
- * Cookie 属性与注入侧保持一致:网关的 `dsh_auth` 是 `Path=/; HttpOnly; SameSite=Strict`
+ * Cookie 属性与注入侧保持一致:网关会话 Cookie 是 `Path=/; HttpOnly; SameSite=Strict`
  * (无 Secure —— 纯 HTTP/LAN 场景),这里刻意沿用,避免两条路径属性分叉。
  */
 export function sessionCookieHeader(

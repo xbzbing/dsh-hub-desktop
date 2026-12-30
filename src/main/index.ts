@@ -519,14 +519,18 @@ void app.whenReady().then(async () => {
       openInstanceDir({ dataRoot, openPath: (path) => shell.openPath(path) }, record),
     openInstanceLogDir: (record) =>
       openInstanceLogDir({ dataRoot, openPath: (path) => shell.openPath(path) }, record),
-    clearPartitionSession: async (instanceId) => {
+    clearPartitionSession: async (instanceId, cookieName) => {
       instanceProxy.forget(instanceId)
       const record = await instanceStore.get(instanceId)
       // 否则「先停隧道再清 Cookie」会静默 no-op
       const plan = planPartitionClear(record, tunnels?.statusOf(instanceId)?.port)
       if (!plan) return
       const target = session.fromPartition(plan.partition)
-      await clearSessionCookie(target.cookies, { origin: plan.origin, basePath: plan.basePath })
+      await clearSessionCookie(target.cookies, {
+        origin: plan.origin,
+        basePath: plan.basePath,
+        cookieName
+      })
     },
     promptBroker: promptBroker as PromptBroker,
     openInstanceView: async (instance, url) => {

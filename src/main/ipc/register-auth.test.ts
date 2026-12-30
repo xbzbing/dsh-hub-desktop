@@ -45,6 +45,23 @@ describe('registerIpc：认证与登出', () => {
     expect(clearPartitionSession).toHaveBeenCalledWith(created.value.id)
   })
 
+  it('删除实例按当前会话 Cookie 名清理分区会话', async () => {
+    const created = (await invoke('instances:create', {
+      transport: 'http',
+      name: '远程自定义会话',
+      endpointUrl: 'https://gw.example.com/dsh'
+    })) as { ok: boolean; value: { id: string } }
+    if (!created.ok) throw new Error('创建失败')
+    authFake.sessionCookie.mockReturnValue({
+      name: 'dsh_auth_3081',
+      value: 'ticket',
+      expiresAt: null
+    })
+    const result = (await invoke('instances:delete', created.value.id)) as { ok: boolean }
+    expect(result.ok).toBe(true)
+    expect(clearPartitionSession).toHaveBeenCalledWith(created.value.id, 'dsh_auth_3081')
+  })
+
   it('logout 后清理实例分区会话 Cookie(否则 webview 仍带旧会话)', async () => {
     const id = 'f47ac10b-58cc-4372-a567-0e02b2c3d479'
     const result = (await invoke('auth:logout', id)) as { ok: boolean }
@@ -61,6 +78,31 @@ describe('registerIpc：认证与登出', () => {
       event: 'cookie-cleared',
       result: 'logout'
     })
+  })
+
+  it('logout 按当前会话 Cookie 名清理实例分区', async () => {
+    const id = 'f47ac10b-58cc-4372-a567-0e02b2c3d479'
+    authFake.sessionCookie.mockReturnValue({
+      name: 'dsh_auth_3081',
+      value: 'ticket',
+      expiresAt: null
+    })
+    const result = (await invoke('auth:logout', id)) as { ok: boolean }
+    expect(result.ok).toBe(true)
+    expect(clearPartitionSession).toHaveBeenCalledWith(id, 'dsh_auth_3081')
+  })
+
+  it('logout 在无认证客户端时从保险库会话记录取 Cookie 名清理分区', async () => {
+    const id = 'f47ac10b-58cc-4372-a567-0e02b2c3d479'
+    authFake.sessionCookie.mockReturnValue(null)
+    vaultFake.getSession = vi.fn(async () => ({
+      name: 'dsh_auth_3081',
+      value: 'ticket',
+      expiresAt: null
+    }))
+    const result = (await invoke('auth:logout', id)) as { ok: boolean }
+    expect(result.ok).toBe(true)
+    expect(clearPartitionSession).toHaveBeenCalledWith(id, 'dsh_auth_3081')
   })
 
   it('logout 全程覆盖登出窗口:begin 先于登出,end 在 vault 会话清理之后', async () => {

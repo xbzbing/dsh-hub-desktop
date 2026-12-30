@@ -39,6 +39,24 @@ describe('GatewayClient integration', () => {
     expect(settings.ok).toBe(true)
   })
 
+  it('自定义 cookieName → 登录后按响应识别会话 Cookie,会话可静默恢复', async () => {
+    const custom = (await startGatewayFixture({
+      password: 'contract-pass-123!',
+      cookieName: 'dsh_auth_3081'
+    })) as Fixture
+    try {
+      const client = createGatewayClient({ baseUrl: custom.baseUrl })
+      const login = await client.login({ password: custom.password })
+      expect(login.ok).toBe(true)
+      expect(client.hasSession()).toBe(true)
+      expect(client.sessionCookie()?.name).toBe('dsh_auth_3081')
+      const settings = await client.settings()
+      expect(settings.ok).toBe(true)
+    } finally {
+      await custom.stop()
+    }
+  }, 30_000)
+
   it('错误密码 → 401 invalid-credentials(统一错误码)', async () => {
     const client = createGatewayClient({ baseUrl: fixture.baseUrl })
     const login = await client.login({ password: 'wrong-password-xxx' })

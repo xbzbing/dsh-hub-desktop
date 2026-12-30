@@ -275,6 +275,49 @@ describe('AuthClient（/ 编排）', () => {
     expect(client.hasSession()).toBe(true)
   })
 
+  it('自定义会话 Cookie 名:登录成功按响应识别会话 Cookie 并进入 connected', async () => {
+    const client = createAuthClient({
+      instanceId: 'i1',
+      endpointUrl: 'https://gw/dsh',
+      fetchImpl: fakeFetch((url) =>
+        url.includes('/login/auth')
+          ? jsonResponse(200, { ok: true }, 'dsh_auth_3081=tok; Path=/; HttpOnly; SameSite=Strict')
+          : htmlResponse(302, '', '/login')
+      )
+    })
+    await client.probeAndRestore()
+    const state = await client.login('pw')
+    expect(state.phase).toBe('connected')
+    expect(client.hasSession()).toBe(true)
+    expect(client.sessionCookie()).toEqual({
+      name: 'dsh_auth_3081',
+      value: 'tok',
+      expiresAt: null
+    })
+  })
+
+  it('从 vault 恢复的自定义会话 Cookie 可被识别并静默恢复', async () => {
+    const jar = createCookieJar()
+    jar.store(['dsh_auth_3081=restored; Path=/; HttpOnly; SameSite=Strict'])
+    const fetchImpl = fakeFetch((url) =>
+      url.includes('/login-api/settings')
+        ? jsonResponse(200, { ok: true, config: { 'dsh-auth-gateway': { otpEnabled: false } } })
+        : new Response('<html></html>', {
+            status: 200,
+            headers: { 'content-type': 'text/html' }
+          })
+    )
+    const client = createAuthClient({
+      instanceId: 'i1',
+      endpointUrl: 'https://gw/dsh',
+      jar,
+      fetchImpl
+    })
+    await client.probeAndRestore()
+    expect(client.state().phase).toBe('connected')
+    expect(client.sessionCookie()?.name).toBe('dsh_auth_3081')
+  })
+
   it('仅登录成功触发 onLoginSucceeded(失败不触发；回调时罐中已是新会话)', async () => {
     const onLoginSucceeded = vi.fn()
     const jarHeaderAtCallback: Array<string | null> = []
